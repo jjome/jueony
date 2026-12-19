@@ -180,7 +180,7 @@ impl EngineDocument {
                 || row.checked_add(cell.row_span).is_none_or(|end| end > table.row_count)
                 || col.checked_add(cell.col_span).is_none_or(|end| end > table.col_count)
                 || (span != (1, 1) && super::cell_geometry::is_repeating_heading(table, cell))
-                || table.common.locked || cell.cell_protect() || cell.text_direction != 0
+                || table.common.locked || cell.cell_protect()
             {
                 return None;
             }
@@ -295,7 +295,7 @@ impl EngineDocument {
         let paragraph = cell.paragraphs.get(position.paragraph)?;
         let text = paragraph.text.as_str();
         let scalar = text.get(..position.byte)?.chars().count();
-        let layout_path = if !position.owners.is_empty() && cell.text_direction == 0 && paragraph.controls.is_empty() {
+        let layout_path = if !position.owners.is_empty() && paragraph.controls.is_empty() {
             let (mut path, control) = self.view_path(position.root, &position.owners)?;
             let index = self.view_table(position.root, &position.owners)?.cells.iter()
                 .position(|candidate| std::ptr::eq(candidate, cell))?;
@@ -304,6 +304,15 @@ impl EngineDocument {
         } else {
             None
         };
+        if cell.text_direction != 0 {
+            let (mut path, control) = self.view_path(position.root, &position.owners)?;
+            let index = self.view_table(position.root, &position.owners)?.cells.iter()
+                .position(|candidate| std::ptr::eq(candidate, cell))?;
+            path.push((control, index, position.paragraph));
+            let anchor = position.root.anchor;
+            let (page_index, caret) = self.core.vertical_story_caret_anywhere(anchor.section, anchor.paragraph, &path, scalar)?;
+            return Some(CaretRect { page_index, x: caret.x, y: caret.y, height: caret.length, turned: true });
+        }
         // Preserve native hit-tested carets where an exact logical boundary can be hit.
         for page in 0..self.core.page_count() {
             let regions = self.view_table_regions(page, position.root, &position.owners);
@@ -347,7 +356,7 @@ impl EngineDocument {
         None
     }
 
-    fn view_path(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<(Vec<PathEntry>, usize)> {
+    pub(super) fn view_path(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<(Vec<PathEntry>, usize)> {
         let mut table = body_table(&self.core, root)?;
         let mut control = root.control;
         let mut path = Vec::new();
@@ -388,7 +397,7 @@ fn run_caret(
     };
     let x = bounds.x + advance;
     (x.is_finite() && bounds.y.is_finite() && bounds.height.is_finite() && bounds.height > 0.0)
-        .then_some(CaretRect { page_index, x, y: bounds.y, height: bounds.height })
+        .then_some(CaretRect { page_index, x, y: bounds.y, height: bounds.height, turned: false })
 }
 
 fn visit(node: &RenderNode, visit_node: &mut impl FnMut(&RenderNode)) {

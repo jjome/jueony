@@ -289,7 +289,7 @@ mod tests {
         let mut view = View::fit();
         view.actual_size();
         let page = example_page(sheet);
-        let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0 };
+        let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0, turned: false };
         let frame = |view| Frame {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
             caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],
@@ -360,7 +360,7 @@ mod tests {
             }
         }).collect();
         DocumentPage {
-            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(),
+            index: 0, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(), drawings: Default::default(),
             cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(),
             paragraph_borders: Vec::new(),
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },

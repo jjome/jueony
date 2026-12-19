@@ -2,6 +2,7 @@
 //! Alt+Shift+1…0·- to run a slot): Jueony's macros are keyboard macros. 정의 records the keys
 //! pressed in the document, with Ctrl, Alt and Shift, until Alt+Shift+X; running a slot plays them
 //! back to Jueony through Windows' input queue, so the input method composes Hangul as it did.
+//! A macro can be shown and changed as a script (`macro_script.rs`).
 //! The 22 slots are kept in Jueony's data folder as `macros.json`.
 
 use serde::{Deserialize, Serialize};
@@ -28,11 +29,14 @@ pub(crate) struct MacroSlot {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) keys: Vec<MacroKey>,
+    /// The macro's script once its code was changed (코드 편집); it then runs in place of `keys`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) script: Option<String>,
 }
 
 impl MacroSlot {
     pub(crate) fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.keys.is_empty() && self.script.is_none()
     }
 }
 
@@ -176,7 +180,7 @@ mod tests {
         assert_eq!(slots.len(), SLOT_COUNT);
         let a = MacroKey { vk: 0x41, scan: 0x1E, ..MacroKey::default() };
         let save = MacroKey { vk: 0x53, scan: 0x1F, alt: true, ..MacroKey::default() };
-        slots[0] = MacroSlot { name: "인사".to_owned(), description: "a와 저장".to_owned(), keys: vec![a, save] };
+        slots[0] = MacroSlot { name: "인사".to_owned(), description: "a와 저장".to_owned(), keys: vec![a, save], script: None };
         assert_eq!(parse(&render(&slots)), slots);
         // Held Alt and Shift go up first; Alt+S presses and releases its Alt around it.
         let events = playback(&slots[0].keys, 2, [false, true, true]);

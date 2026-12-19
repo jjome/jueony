@@ -1,3 +1,15 @@
+current_section_line_numbers 1
+apply_section_line_numbers 1
+apply_section_columns 1
+section_column_separator 1
+section_column_direction 1
+set_section_column_separator 1
+set_section_column_direction 1
+section_column_kind 1
+set_section_column_kind 1
+section_column_widths 1
+set_section_column_widths 1
+set_captured_section_columns 1
 #[derive(Clone, Copy)]
 pub(crate) enum ManualTargetKind { Body, Alignment, Table, InlinePng, Rectangle, SectionPaper, SectionBackground, MasterPosition, SectionTabs, SectionLineNumbers, SectionColumns, SectionColumnsRemap, MasterLine }
 
@@ -11,10 +23,22 @@ mod character_shape;
 pub(crate) use character_shape::{CharacterShape, CharacterShapeTarget};
 #[path = "preview/search_list.rs"]
 mod search_list;
+#[path = "preview/annotations.rs"]
+pub(crate) mod annotations;
 #[path = "preview/ruby_editing.rs"]
 mod ruby_editing;
+#[cfg(windows)]
+#[path = "preview/story_screens.rs"]
+mod story_screens;
+#[cfg(windows)]
+pub(crate) use story_screens::StoryBackdrop;
+#[path = "preview/section_tools.rs"]
+mod section_tools;
+pub(crate) use section_tools::MarginPreset;
 #[path = "preview/story_conversion.rs"]
 mod story_conversion;
+pub(crate) mod text_format;
+mod cell_insertion;
 pub(crate) use story_conversion::StoryBlockOwner;
 #[path = "preview/cell_paragraphs.rs"]
 mod cell_paragraphs;
@@ -33,12 +57,17 @@ pub(crate) use self::pane_lists::{Heading, ListedObject};
 mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
+#[path = "preview/selected_object.rs"]
+mod selected_object;
+pub(crate) mod object_looks;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
 mod track_changes;
 #[path = "preview/document_info.rs"]
 mod document_info;
+#[path = "preview/output.rs"]
+mod output;
 pub(crate) use track_changes::ChangeMarks;
 #[path = "preview/paragraph_shape.rs"]
 mod paragraph_shape;
@@ -54,12 +83,20 @@ mod object_box;
 mod object_group;
 #[path = "preview/object_links.rs"]
 mod object_links;
+pub(crate) mod object_mouse;
 #[path = "preview/drawn_text_box.rs"]
 pub(crate) mod drawn_text_box;
 #[path = "preview/column_block.rs"]
 pub(crate) mod column_block;
 #[path = "preview/page_border.rs"]
 mod page_border;
+#[path = "preview/cell_looks.rs"]
+mod cell_looks;
+pub(crate) use cell_looks::CellsTarget;
+#[path = "preview/table_ops.rs"]
+mod table_ops;
+#[path = "preview/table_mouse.rs"]
+pub(crate) mod table_mouse;
 #[path = "preview/table_properties.rs"]
 mod table_properties;
 pub(crate) use table_properties::TableProperties;
@@ -115,8 +152,9 @@ mod equation_properties_test;
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
-#[path = "preview/protected_conversion.rs"]
-mod protected_conversion;
+#[path = "preview/security.rs"]
+mod security;
+pub(crate) use security::FoundDetail;
 #[cfg(test)]
 #[path = "preview/agent_port_harness_test.rs"]
 mod agent_port_harness_test;
@@ -138,7 +176,7 @@ mod section_settings_test;
 #[cfg(test)]
 #[path = "preview/g070_agent_terminal_owner_test.rs"]
 mod g070_agent_terminal_owner_test;
-pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
+
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -186,6 +224,14 @@ use std::sync::Arc;
 pub(crate) mod body_font_menu;
 #[path = "preview/paste_choice.rs"]
 mod paste_choice;
+#[path = "preview/clip_piece.rs"]
+pub(crate) mod clip_piece;
+#[path = "preview/span_format.rs"]
+mod span_format;
+#[path = "preview/text_direction.rs"]
+mod text_direction;
+#[path = "preview/office_formats.rs"]
+mod office_formats;
 #[path = "preview/cell_block_span.rs"]
 mod cell_block_span;
 #[path = "preview/hangul_editing.rs"]
@@ -339,6 +385,8 @@ pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
+    /// Typed for the encrypted draft about to be restored; taken by the restore.
+    draft_password: Option<zeroize::Zeroizing<Vec<u8>>>,
     bookmark_history: bookmark_navigation::BookmarkHistory,
     caret: TextPosition,
     selection: BodySelection,
@@ -371,6 +419,8 @@ pub struct Preview {
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     /// The OLE object chosen with the pointer, and the caret that choice placed.
     ole_focus: Option<(DocumentVersion, u32, BodyObjectAddress, TextPosition)>,
+    /// An object in a cell, text box or note chosen with the pointer (`preview/selected_object.rs`).
+    object_focus: Option<(DocumentVersion, u32, jueony_editor_native::ObjectPath, TextPosition)>,
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
@@ -396,6 +446,9 @@ pub struct Preview {
     draft_text_box: Option<(DocumentVersion, u32, DraftTextBoxSelection)>,
     /// The block a 머리말/꼬리말, 각주/미주 or 글상자 box held when it applied, for 편집 > 글자 바꾸기.
     story_block: Option<story_conversion::StoryBlock>,
+    /// On a 바탕쪽 or 머리말/꼬리말 editing screen: the page behind it.
+    #[cfg(windows)]
+    story_backdrop: Option<Arc<StoryBackdrop>>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -637,6 +690,7 @@ impl Preview {
             editor,
             version,
             saved_version: Some(version),
+            draft_password: None,
             bookmark_history: bookmark_navigation::BookmarkHistory::default(),
             caret: START,
             selection: BodySelection::default(),
@@ -657,6 +711,7 @@ impl Preview {
             pending_mixed_object_restore: std::cell::Cell::new(None),
             equation_focus: None,
             ole_focus: None,
+            object_focus: None,
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
@@ -672,6 +727,8 @@ impl Preview {
             text_box_focus: None,
             draft_text_box: None,
             story_block: None,
+            #[cfg(windows)]
+            story_backdrop: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -1171,7 +1228,7 @@ impl Preview {
     pub(crate) fn current_section_line_numbers(
         &self,
     ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let section = at.paragraph.section;
         Ok((version, section, self.editor.section_line_numbers(version, section)?))
     }
@@ -1255,7 +1312,7 @@ impl Preview {
         if version == self.version {
             return Ok(false);
         }
-        self.refresh_formatted_body(version);
+        self.refresh_section_edit(version);
         Ok(true)
     }
 
@@ -1548,12 +1605,12 @@ impl Preview {
     }
 
     pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {
-        let Ok((version, at)) = self.body_insertion() else {
+        let Ok((version, at)) = self.section_target() else {
             self.show_notice("본문에 캐럿을 놓고 단을 설정하세요.");
             return;
         };
         match self.editor.set_section_columns(version, at.paragraph.section, count, gap) {
-            Ok(updated) if updated != version => self.refresh_formatted_body(updated),
+            Ok(updated) if updated != version => self.refresh_section_edit(updated),
             Ok(_) => {}
             Err(_) => self.show_notice("현재 구역의 단 설정을 바꿀 수 없습니다."),
         }
@@ -1631,7 +1688,7 @@ impl Preview {
 
     /// Whether the caret's section draws a 구분선 between its columns.
     pub(crate) fn section_column_separator(&self) -> Result<Option<(u8, u8, u32)>, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_separator(version, at.paragraph.section)
     }
 
@@ -1660,16 +1717,16 @@ impl Preview {
 
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     pub(crate) fn section_column_direction(&self) -> Result<u8, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_direction(version, at.paragraph.section)
     }
 
     /// Draws or removes the 구분선 between the columns of the caret's section.
     pub(crate) fn set_section_column_separator(&mut self, line: Option<(u8, u8, u32)>) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_separator(version, at.paragraph.section, line)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -1686,42 +1743,42 @@ impl Preview {
 
     /// 단 방향: 0 왼쪽부터, 1 오른쪽부터, 2 맞쪽.
     pub(crate) fn set_section_column_direction(&mut self, direction: u8) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_direction(version, at.paragraph.section, direction)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
 
     /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
     pub(crate) fn section_column_kind(&self) -> Result<u8, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_kind(version, at.paragraph.section)
     }
 
     /// 단 종류: 0 일반 단, 1 배분 단, 2 평행 단.
     pub(crate) fn set_section_column_kind(&mut self, kind: u8) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_kind(version, at.paragraph.section, kind)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
 
     /// 단별 너비: each column's width and the gap after it, in HWPUNIT; the last gap is 0.
     pub(crate) fn section_column_widths(&self) -> Result<Vec<(u32, u32)>, DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         self.editor.section_column_widths(version, at.paragraph.section)
     }
 
     /// Gives the caret section's columns widths of their own (단 너비 동일하게 off).
     pub(crate) fn set_section_column_widths(&mut self, columns: &[(u32, u32)]) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
+        let (version, at) = self.section_target()?;
         let updated = self.editor.set_section_column_widths(version, at.paragraph.section, columns)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -1729,13 +1786,13 @@ impl Preview {
     pub(crate) fn set_captured_section_columns(
         &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
     ) -> Result<(), DocumentError> {
-        if self.body_insertion()? != target {
+        if self.section_target()? != target {
             return Err(DocumentError::StaleVersion);
         }
         let (version, at) = target;
         let updated = self.editor.set_section_columns(version, at.paragraph.section, count, gap)?;
         if updated != version {
-            self.refresh_formatted_body(updated);
+            self.refresh_section_edit(updated);
         }
         Ok(())
     }
@@ -2872,27 +2929,6 @@ impl Preview {
         Ok(target)
     }
 
-    pub(crate) fn move_between_notes(
-        &mut self, kind: jueony_editor_native::note_editing::BodyNoteKind, forward: bool,
-    ) -> Result<bool, DocumentError> {
-        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
-            return Err(DocumentError::InvalidRange);
-        }
-        let from = self.body_note_at(self.caret, kind)?.ok_or(DocumentError::InvalidRange)?;
-        let Some(target) = self.editor.adjacent_body_note(self.version, from, forward)? else {
-            return Ok(false);
-        };
-        let caret = self.editor.body_note_return_position(self.version, target)?;
-        if self.body_note_at(caret, kind)? != Some(target) {
-            return Err(DocumentError::Unsupported);
-        }
-        let page_index = self.editor.caret_rect(self.version, caret)?.page_index;
-        let page = document_page(&self.editor, self.version, page_index)?;
-        self.set_pointer_selection(caret, caret).ok_or(DocumentError::InvalidRange)?;
-        self.page = Some(page);
-        Ok(true)
-    }
-
     pub(crate) fn apply_body_note_text(
         &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
         original: &str, edited: &str,
@@ -3043,6 +3079,7 @@ impl Preview {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub(crate) fn body_memo_at_caret(
         &self,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::memo_editing::BodyMemo)>, DocumentError> {
@@ -3053,62 +3090,6 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         Ok(target.map(|memo| (version, memo)))
-    }
-
-    pub(crate) fn navigate_body_memo(
-        &mut self, query: Option<&str>, forward: bool,
-    ) -> Result<Option<BodyCaretRect>, DocumentError> {
-        let (version, caret) = self.body_insertion()?;
-        let mut memos = self.editor.body_memos(version)?;
-        memos.sort_by_key(|memo| body_order(memo.position));
-        let target = match query {
-            Some(query) => {
-                let query = query.trim().to_lowercase();
-                if query.is_empty() {
-                    return Err(DocumentError::InvalidRange);
-                }
-                memos.iter().find(|memo| {
-                    memo.text.to_lowercase().contains(&query) || memo.author.to_lowercase().contains(&query)
-                })
-            }
-            None if forward => memos.iter().find(|memo| body_order(memo.position) > body_order(caret)),
-            None => memos.iter().rev().find(|memo| body_order(memo.position) < body_order(caret)),
-        };
-        let Some(target) = target else { return Ok(None) };
-        let position = target.position;
-        if memos.iter().filter(|memo| memo.position == position).count() != 1 {
-            return Err(DocumentError::Unsupported);
-        }
-        let bounds = self.editor.caret_rect(version, position)?;
-        let page = document_page(&self.editor, version, bounds.page_index)?;
-        self.set_pointer_selection(position, position).ok_or(DocumentError::InvalidRange)?;
-        self.page = Some(page);
-        Ok(Some(bounds))
-    }
-
-    pub(crate) fn update_body_memo(
-        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo, text: &str,
-    ) -> Result<bool, DocumentError> {
-        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
-            return Err(DocumentError::StaleVersion);
-        }
-        let updated = self.editor.update_body_memo(version, memo.address, text)?;
-        if updated == version {
-            return Ok(false);
-        }
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
-        Ok(true)
-    }
-
-    pub(crate) fn delete_body_memo(
-        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo,
-    ) -> Result<(), DocumentError> {
-        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
-            return Err(DocumentError::StaleVersion);
-        }
-        let updated = self.editor.delete_body_memo(version, memo.address)?;
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
-        Ok(())
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
@@ -3690,6 +3671,16 @@ impl Preview {
         let (version, caret) = self.body_insertion()?;
         let setup = self.editor.section_page_setup(self.version, self.caret.paragraph.section)?;
         Ok((version, caret, setup))
+    }
+
+    /// [`Self::picture_insertion`], or the same for a caret in a cell, where the position is the
+    /// table's paragraph.
+    pub(crate) fn picture_or_cell_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
+        if !self.inserts_in_cell() {
+            return self.picture_insertion();
+        }
+        let setup = self.editor.section_page_setup(self.version, self.active_section())?;
+        Ok((self.version, self.caret, setup))
     }
 
     pub(crate) fn preview_final_two_line_macro(
@@ -4350,6 +4341,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.text_box_focus = None;
         self.equation_focus = None;
         self.ole_focus = None;
+        self.object_focus = None;
         self.picture_focus = None;
         self.clear_picture_pair_focus();
     }
@@ -4357,6 +4349,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         self.clear_pointer_object_focus();
         let version = self.version;
+        if self.finish_text_box_link(x, y) {
+            return Some(TextDrag { version: self.version, anchor: PointerPosition::Picture });
+        }
         // A click on a group chooses the whole group, as Hangul does (개체 풀기 then applies).
         if self.choose_group_at(x, y) {
             return Some(TextDrag { version, anchor: PointerPosition::Picture });
@@ -4408,6 +4403,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if self.choose_inner_object_at(x, y) {
             PointerPosition::Picture
         } else if let Some((page, owner)) = self.page().and_then(|page| {
             // Rotated boxes are hit inside their rotated frame and stay read-only for F2 input.
@@ -4744,14 +4741,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
         let page = if follow_caret || caret.paragraph != anchor.paragraph {
+            // A paragraph that only holds a table or picture may have no caret of its own.
             self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index)
+                .or_else(|| self.page().map(|page| page.index).filter(|_| caret.paragraph != anchor.paragraph))
         } else {
             None
         };
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
             let page = page?;
-            if !follow_caret && page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+            if !follow_caret && self.editor.caret_rect(self.version, anchor).is_ok_and(|rect| rect.page_index != page) {
                 return None;
             }
             let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
@@ -5013,6 +5012,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// table keeps its paragraphs but loses their text, as Hangul leaves them empty. Returns
     /// whether a cell changed.
     pub(crate) fn clear_cell_block(&mut self) -> Result<bool, DocumentError> {
+        if let Ok(changed) = self.clear_table_block() {
+            return Ok(changed);
+        }
         let (path, location) = self.cell_view_location().ok_or(DocumentError::Unsupported)?;
         let CellViewLocation::Block { anchor, focus } = location else { return Err(DocumentError::Unsupported) };
         if !path.owners().is_empty() {
@@ -5050,6 +5052,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if !path.owners().is_empty() {
             return false;
         }
+        if self.insert_table_strips(true, true, 1).is_ok() {
+            return true;
+        }
         let bottom = CellCoordinate { row: anchor.row.max(focus.row), column: focus.column };
         if self.set_cell_view(path, CellViewLocation::Caret { cell: bottom, paragraph: 0, byte: 0 }).is_none() {
             return false;
@@ -5072,6 +5077,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() else { return false };
         if !path.owners().is_empty() {
             return false;
+        }
+        if self.delete_table_strips(true).is_ok() {
+            return true;
         }
         let top = CellCoordinate { row: anchor.row.min(focus.row), column: anchor.column.min(focus.column) };
         if self.set_cell_view(path, CellViewLocation::Caret { cell: top, paragraph: 0, byte: 0 }).is_none() {
@@ -5132,9 +5140,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let mut text_anchor = None;
         let next = match focus.location {
             CellViewLocation::Block { anchor, focus } => {
-                let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
-                let Ok(column) = (i32::from(focus.column) + dx).try_into() else { return };
-                CellViewLocation::Block { anchor, focus: CellCoordinate { row, column } }
+                let Some(focus) = self.step_block_focus(&path, focus, dx, dy) else { return };
+                CellViewLocation::Block { anchor, focus }
             }
             CellViewLocation::Caret { cell, paragraph, byte } => {
                 if dx == 0 { return; }
@@ -5668,7 +5675,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn insert_table_row(&mut self, below: bool) {
         let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
-            return self.show_notice("행을 넣을 표 셀을 선택하세요.");
+            return self.insert_strip_or_say(true, below);
         };
         let address = caret.paragraph;
         let Some(next_row) = address.row.checked_add(1) else {
@@ -5685,9 +5692,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.version, address.table, jueony_editor_native::MergedTableEdit::InsertRow { index: row },
             ) {
                 Ok((version, _)) => (version, address.table),
-                Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+                Err(_) => return self.insert_strip_or_say(true, below),
             },
-            Err(_) => return self.show_notice("현재 표에 행을 넣을 수 없습니다."),
+            Err(_) => return self.insert_strip_or_say(true, below),
         };
         let paragraph = CellParagraph {
             table, row: if below { address.row } else { next_row }, ..address
@@ -5697,7 +5704,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
         let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
-            return self.show_notice("열을 넣을 표 셀을 선택하세요.");
+            return self.insert_strip_or_say(false, side == TableColumnSide::Right);
         };
         let source = caret.paragraph;
         if !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
@@ -5706,7 +5713,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let (version, table, inserted_column) = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
             Ok(receipt) => (receipt.version, receipt.table, receipt.inserted_column),
             Err(DocumentError::TableColumnWouldChangeLayout) => {
-                return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+                return self.insert_strip_or_say(false, side == TableColumnSide::Right);
             }
             // A merged table keeps every span through its verified grid edit.
             Err(DocumentError::Unsupported) => {
@@ -5715,10 +5722,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                     self.version, source.table, jueony_editor_native::MergedTableEdit::InsertColumn { index },
                 ) {
                     Ok((version, _)) => (version, source.table, index),
-                    Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+                    Err(_) => return self.insert_strip_or_say(false, side == TableColumnSide::Right),
                 }
             }
-            Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+            Err(_) => return self.insert_strip_or_say(false, side == TableColumnSide::Right),
         };
         let paragraph = CellParagraph {
             table,
@@ -5765,6 +5772,12 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn toggle_character_format(&mut self, command: CharacterCommand) {
+        if self.toggle_block_format(command) {
+            return;
+        }
+        if self.story_format_target().is_some() {
+            return self.toggle_story_character(command);
+        }
         // With nothing selected Hangul switches the format for the text typed next at the caret.
         let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
         if empty && self.cell_focus.is_none() {
@@ -5809,18 +5822,25 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         };
         match result {
             Ok(version) => self.refresh_formatted_body(version),
-            Err(_) => self.show_notice("선택 범위의 글자 서식을 바꿀 수 없습니다."),
+            Err(_) => self.toggle_story_character(command),
         }
     }
 
     pub(crate) fn align_body_paragraph(&mut self, alignment: ParagraphAlignment) {
-        if self.cell_focus.is_some() {
-            return self.show_notice("정렬할 일반 본문 문단에 캐럿을 놓으세요.");
+        let change = jueony_editor_native::text_format::ParagraphChange { alignment: Some(alignment), ..Default::default() };
+        if self.story_format_target().is_some() {
+            self.change_paragraphs(change);
+            return;
+        }
+        if self.align_block(alignment) {
+            return;
         }
         match self.editor.set_paragraph_alignment(self.version, self.caret.paragraph, alignment) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => self.show_notice("현재 문단에 같은 정렬이 적용되어 있습니다."),
-            Err(_) => self.show_notice("현재 문단의 정렬을 바꿀 수 없습니다."),
+            Err(_) => {
+                self.change_paragraphs(change);
+            }
         }
     }
 
@@ -5841,6 +5861,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub(crate) fn adjust_body_paragraph_measure(&mut self, left: i32, right: i32, indent: i32) {
+        if (self.cell_focus.is_some() || self.cell_view_active() || self.text_box_focus.is_some() || self.chosen_merged_cell().is_some())
+            && self.story_format_target().is_some()
+        {
+            self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange {
+                measure_step: (left, right, indent), ..Default::default()
+            });
+            return;
+        }
         if self.block_selection_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.merged_cell.is_some()
             || self.pending_high_surrogate.is_some()
@@ -6903,12 +6931,22 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn clipboard_with_tab_guard(
         &mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard, tab_unchanged: impl Fn() -> bool,
     ) {
+        if command != ClipboardCommand::Paste && !self.copy_allowed() {
+            return self.show_notice("복사를 제한한 배포용 문서입니다.");
+        }
+        crate::clipboard::set_copy_blocked(false);
         let result = match command {
             ClipboardCommand::Copy | ClipboardCommand::Cut =>
                 self.copy_or_cut(clipboard, command == ClipboardCommand::Cut, &tab_unchanged),
             ClipboardCommand::Paste => self.paste(clipboard, &tab_unchanged),
         };
         if let Err(error) = result {
+            self.show_clipboard_error(error);
+        }
+    }
+
+    pub(crate) fn show_clipboard_error(&mut self, error: ClipboardError) {
+        {
             self.show_notice(match error {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
@@ -6933,6 +6971,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool, tab_unchanged: &impl Fn() -> bool)
         -> Result<(), ClipboardError>
     {
+        match self.copy_piece(clipboard, cut, tab_unchanged) {
+            Err(ClipboardError::UnsupportedFormat) => {}
+            done => return done,
+        }
         if let Some([MixedObjectOwner::Equation(first), MixedObjectOwner::Equation(second)]) = self.mixed_object_owners() {
             if cut {
                 return Err(ClipboardError::UnsupportedTarget);
@@ -7394,11 +7436,42 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Ok(())
     }
 
+    /// 붙이기 tries the clipboard's forms best first until one goes in.
     fn paste(&mut self, clipboard: &mut impl TextClipboard, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
+        let mut failure = None;
+        for attempt in 0.. {
+            let Some(read) = clipboard.read_next_paste(attempt) else { break };
+            let version = self.version;
+            let Err(error) = read.and_then(|input| self.paste_input(input, tab_unchanged)) else { return Ok(()) };
+            if self.version != version || error == ClipboardError::Busy || !tab_unchanged() {
+                return Err(error);
+            }
+            failure.get_or_insert(error);
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn paste_input(&mut self, input: PasteInput, tab_unchanged: &impl Fn() -> bool) -> Result<(), ClipboardError> {
+        use jueony_editor_native::clip_model::ClipContent;
+        match &input {
+            PasteInput::Piece { document, cells } => return self.paste_content(ClipContent::Piece(document), *cells),
+            PasteInput::Document(document) => return self.paste_content(ClipContent::Document(document), false),
+            PasteInput::Markup(html) => return self.paste_content(ClipContent::Html(html), input.is_cells() && self.pastes_on_cells()),
+            PasteInput::Picture(picture) => return self.paste_picture_anywhere(picture),
+            PasteInput::Text(Some(text)) if !self.has_paste_target() || (self.cell_focus.is_some() && text.contains(['\r', '\n'])) => {
+                let text = text.clone();
+                return self.paste_text_anywhere(&text);
+            }
+            PasteInput::Png(png) if self.picture_insertion().is_err() || self.cell_focus.is_some() => return self.paste_picture_anywhere(png),
+            _ => {}
+        }
         if !self.has_paste_target() {
             return Err(ClipboardError::UnsupportedTarget);
         }
-        let input = match clipboard.read_paste()? {
+        let input = match input {
+            PasteInput::Piece { .. } | PasteInput::Document(_) | PasteInput::Markup(_) | PasteInput::Picture(_) => {
+                return Err(ClipboardError::UnsupportedFormat);
+            }
             PasteInput::Equation(script) => {
                 let (version, at) = self.equation_paste_insertion()?;
                 if !tab_unchanged() { return Err(ClipboardError::UnsupportedTarget); }
@@ -7467,6 +7540,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
             if result.is_ok() {
                 self.cancel_pending_input();
+            } else if self.paste_text_anywhere(&text).is_ok() {
+                return Ok(());
             }
             self.apply_edit(result);
         }
@@ -7517,6 +7592,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 replacement: &edit.replacement,
             });
             self.apply_cell_edit(result, Some(edit.caret));
+            self.give_pending_shape(edit.bytes.start);
             self.restore_tsf_anchor(&edit);
             return;
         }
@@ -7928,7 +8004,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let location = CellViewLocation::Block { anchor: cell, focus: cell };
         let bounds = [region.x, region.x + region.width].map(|x| BodyCaretRect {
-            page_index: owner_page, x, y: region.y, height: region.height,
+            page_index: owner_page, x, y: region.y, height: region.height, turned: false
         });
         Some((CellViewFocus {
             version, path, location, text_anchor: None, page: owner_page, caret: None, block, input_field: None,
@@ -8181,7 +8257,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn restore_untitled(&mut self, snapshot: &DraftSnapshot) -> Result<(), DocumentError> {
-        let version = snapshot.restore(&mut self.editor)?;
+        let version = self.restore_snapshot(snapshot)?;
         self.activate_document(version)?;
         self.saved_version = None;
         self.file = None;
@@ -8428,13 +8504,17 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             // Already saved in that format there.
             return Some(target);
         }
+        // A plain file beside a protected one would give its content away.
+        if self.protection().open_password && matches!(kind, 0 | 3) {
+            return None;
+        }
         if kind == 3 {
             return self.save_html_copy(&target).then_some(target);
         }
         let bytes = match kind {
             0 => self.editor.pdf_bytes(self.version, 0..self.page_count().ok()?).ok()?,
-            1 => self.editor.encode_document(self.version, DocumentFormat::Hwp).ok()?,
-            _ => self.editor.encode_document(self.version, DocumentFormat::Hwpx).ok()?,
+            1 => self.editor.encode_companion(self.version, DocumentFormat::Hwp).ok()?,
+            _ => self.editor.encode_companion(self.version, DocumentFormat::Hwpx).ok()?,
         };
         std::fs::write(&target, bytes).ok()?;
         Some(target)
@@ -8494,6 +8574,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn committed_unit(&mut self, unit: u16) -> bool {
+        if unit == 8 && self.delete_chosen() {
+            return true;
+        }
         if self.has_ordered_object_selection() {
             return false;
         }
@@ -8575,7 +8658,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return false;
         }
         self.cancel_pending_input();
+        let nested_start = self.nested_typing_start();
         if let Some(typed) = self.type_in_nested_cell(character.encode_utf8(&mut [0; 4])) {
+            if let Some(start) = nested_start {
+                self.give_pending_shape(start);
+            }
             return typed;
         }
         let at = self.active_byte();
@@ -8624,6 +8711,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         if let Some(done) = self.erase_in_nested_cell(true) {
             return done;
         }
+        if self.delete_chosen() {
+            return true;
+        }
         if self.delete_body_selection() || self.delete_cell_span() {
             return true;
         }
@@ -8655,7 +8745,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         }
         let TextPosition { paragraph, byte } = self.caret;
         if byte == 0 {
-            let Some(index) = paragraph.index.checked_sub(1) else { return false };
+            let Some(index) = paragraph.index.checked_sub(1) else { return self.join_section_backward() };
             let first = Paragraph { index, ..paragraph };
             let result = self.editor.join_paragraphs(self.version, first);
             self.apply_edit(result);
@@ -8709,6 +8799,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn delete(&mut self) {
+        if self.delete_chosen() {
+            return;
+        }
         if self.has_read_only_direct_objects() {
             return;
         }
@@ -8748,7 +8841,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             // On a cell's 각주/미주 mark's back side the letter after it goes without the mark (12-18).
             Ok(Some(range)) if side == Some(true) && self.erase_after_cell_note(range.clone()) => {}
             Ok(Some(range)) => self.replace(range, ""),
-            Ok(None) => {}
+            Ok(None) => self.join_body_forward(),
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         self.keep_ruby_side(side);
@@ -8758,6 +8851,11 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     /// A character typed over a block that runs across paragraphs (Ctrl+A, Shift+↓) replaces the
     /// whole block in one edit, as in Hangul. Enter and read-only spans are left alone.
     fn type_over_body_span(&mut self, unit: u16) -> bool {
+        if self.has_read_only_body_span() && unit != 13 {
+            // A block over sections goes as a whole for the typed letter.
+            return self.decode_unit(unit).filter(|character| !character.is_control() || *character == '\t')
+                .is_some_and(|character| self.paste_text_anywhere(&character.to_string()).is_ok());
+        }
         if self.has_read_only_body_span() || unit == 13 || self.has_read_only_direct_objects() {
             return false;
         }
@@ -8770,6 +8868,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             return false;
         }
         let result = self.editor.paste_body(self.version, anchor, self.caret, character.encode_utf8(&mut [0; 4]));
+        if result.is_err() && self.paste_text_anywhere(&character.to_string()).is_ok() {
+            return true;
+        }
         self.apply_edit(result);
         true
     }

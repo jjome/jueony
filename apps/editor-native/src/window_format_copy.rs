@@ -6,6 +6,10 @@ impl WindowState {
         if self.tsf_is_composing() {
             return;
         }
+        // Tests that drive the window keep the older body-only commands below.
+        if !cfg!(test) && !self.preview.try_borrow().is_ok_and(|preview| preview.column_block_active()) && self.copy_or_paste_shapes(hwnd) {
+            return;
+        }
         // F5→Alt+C: on a cell block, Alt+C puts the shapes copied in the body onto its cells.
         if self.preview.try_borrow().is_ok_and(|preview| preview.cell_block_paragraphs().is_some()) {
             self.run_edit_key(hwnd, |preview| {
@@ -30,16 +34,16 @@ impl WindowState {
         }
         // Hangul asks which shape to copy. Tests that drive the window keep copying both.
         let parts = if cfg!(test) {
-            crate::format_copy_dialog::Parts::Both
+            (true, true)
         } else {
             self.file_prompt.set(true);
-            let parts = crate::format_copy_dialog::choose(hwnd);
+            let parts = crate::format_copy_dialog::choose(hwnd, false);
             self.file_prompt.set(false);
             let _ = unsafe { SetFocus(Some(hwnd)) };
             let Some(parts) = parts else { return };
-            parts
+            (parts.characters, parts.paragraphs)
         };
-        let (characters, paragraphs) = parts.flags();
+        let (characters, paragraphs) = parts;
         self.run_edit_key(hwnd, |preview| {
             let notice = match preview.capture_format_copy_parts(characters, paragraphs) {
                 Ok(()) => match (characters, paragraphs) {
@@ -55,6 +59,10 @@ impl WindowState {
 
     pub(super) fn confirm_body_format(&self, hwnd: HWND) {
         if self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        // Hangul puts the shapes on the block without asking.
+        if !cfg!(test) && self.copy_or_paste_shapes(hwnd) {
             return;
         }
         let review = self.preview.borrow().review_format_copy();

@@ -3,8 +3,6 @@
 //! 새 단축키는 기존 메뉴 명령으로만 이어진다. 대상·보호·조합 검사는 그 명령이 맡는다.
 //! 영역별 동작은 `shortcut_matrix.rs`의 표와 같다.
 
-#[cfg(not(test))]
-use super::window_equation_context::choose_canvas_context_command;
 use super::*;
 use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -18,6 +16,8 @@ const CHORD_MS: u32 = 500;
 const LEAD_N: u16 = VK_N.0;
 const LEAD_K: u16 = VK_K.0;
 const LEAD_G: u16 = VK_G.0;
+/// Ctrl+M: 글자 색 (Ctrl+M,R 빨강 …).
+const LEAD_M: u16 = VK_M.0;
 const LEAD_Q: u16 = windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0;
 /// Ctrl+W: Hangul's 창 lead (Ctrl+W,M 모두 아이콘으로). Alone it keeps Jueony's 탭 닫기, run when
 /// no second key follows within the chord time.
@@ -131,11 +131,21 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, true, false) if system && key == VK_DELETE.0 => HangulAlias::DeleteStrip,
         (false, true, true) if system && key == VK_RETURN.0 => HangulAlias::Menu(MenuCommand::InsertSectionBreak),
         (false, true, true) if system && key == VK_C.0 => HangulAlias::Menu(MenuCommand::NormalCharacterShape),
+        // 자간 좁게·넓게, 장평 좁게·넓게 and 스타일 11~20.
+        (false, true, true) if system && key == VK_N.0 => HangulAlias::Menu(MenuCommand::NarrowerSpacing),
+        (false, true, true) if system && key == LEAD_W => HangulAlias::Menu(MenuCommand::WiderSpacing),
+        (false, true, true) if system && key == VK_J.0 => HangulAlias::Menu(MenuCommand::NarrowerRatio),
+        (false, true, true) if system && key == VK_K.0 => HangulAlias::Menu(MenuCommand::WiderRatio),
+        (true, true, false) if (0x30..=0x39).contains(&key) => {
+            HangulAlias::Menu(super::window_text_format::LATER_STYLES[usize::from((key - 0x30 + 9) % 10)])
+        }
         (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Z.0 => HangulAlias::LineSpacing(10),
         (false, true, true) if system && key == windows::Win32::UI::Input::KeyboardAndMouse::VK_A.0 => HangulAlias::LineSpacing(-10),
         (true, false, true) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_Q.0 => HangulAlias::LineSpacing(-10),
         (true, false, true) if key == VK_RETURN.0 => HangulAlias::ColumnBreak,
         (true, true, false) if key == VK_RETURN.0 => HangulAlias::MultiColumnBreak,
+        (true, true, false) if key == VK_LEFT.0 => HangulAlias::Menu(MenuCommand::MoveToLeftColumn),
+        (true, true, false) if key == VK_RIGHT.0 => HangulAlias::Menu(MenuCommand::MoveToRightColumn),
         (true, false, false) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(true),
         (true, false, true) if key == VK_OEM_PLUS.0 => HangulAlias::CaretHistory(false),
         (false, false, true) if !system && key == VK_TAB.0 => HangulAlias::QuickIndent,
@@ -167,6 +177,7 @@ pub(super) fn hangul_alias(message: u32, key: u16, control: bool, alt: bool, shi
         (false, false, true) if !system && key == VK_F6.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
         (false, false, false) if !system && key == VK_F12.0 => HangulAlias::Menu(MenuCommand::HancomDictionary),
         (true, false, false) if key == VK_F12.0 => HangulAlias::Menu(MenuCommand::Thesaurus),
+        (false, false, false) if !system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::HelpPages),
         (false, true, false) if system && key == VK_F1.0 => HangulAlias::Menu(MenuCommand::ShowKeyboardLayout),
         (false, true, false) if system && key == VK_F2.0 => HangulAlias::Menu(MenuCommand::ChangeKeyboardLayout),
         // 한글로 바꾸기 (Alt+F9) and 간체/번체 바꾸기 (Alt+Shift+F9), as in Hangul.
@@ -264,6 +275,10 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
         (LEAD_W, key) if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_V.0 => ChordAction::Menu(MenuCommand::SplitVertical),
         (LEAD_W, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextSplitPane),
         (lead, key) if missing_chord(lead, key).is_some() => ChordAction::Missing(missing_chord(lead, key).unwrap_or_default()),
+        (LEAD_M, key) => {
+            let (_, command) = super::window_text_format::COLOUR_KEYS.iter().find(|(letter, _)| u16::from(*letter) == key)?;
+            ChordAction::Menu(*command)
+        }
         (LEAD_G, key) if key == VK_P.0 => ChordAction::Menu(MenuCommand::FitPage),
         (LEAD_G, key) if key == VK_W.0 => ChordAction::Menu(MenuCommand::FitWidth),
         (LEAD_G, key) if key == VK_N.0 => ChordAction::Menu(MenuCommand::NextCellFootnote),
@@ -305,16 +320,6 @@ thread_local! {
     static HANGUL_CHORD: Cell<Option<HangulChord>> = const { Cell::new(None) };
     // Ctrl+W waiting for a second key: the window and the tab epoch whose tab it would close.
     static PENDING_CLOSE_TAB: Cell<Option<(isize, u64)>> = const { Cell::new(None) };
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_POPUP_CHOICE: Cell<Option<MenuCommand>> = const { Cell::new(None) };
-}
-
-#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-pub(super) fn choose_listed_item_in_test(command: MenuCommand) {
-    TEST_POPUP_CHOICE.set(Some(command));
 }
 
 /// 포커스 이동이나 메뉴 진입 때 대기 중인 연속키를 버린다.
@@ -655,7 +660,7 @@ impl WindowState {
         let control = pressed(VK_CONTROL.0);
         let modified = pressed(VK_SHIFT.0) || pressed(VK_MENU.0) || flags & (1 << 29) != 0;
         let repeated = flags & PREVIOUS_KEY_STATE != 0;
-        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q, LEAD_W].contains(&key);
+        let lead = control && !modified && [LEAD_N, LEAD_K, LEAD_G, LEAD_Q, LEAD_W, LEAD_M].contains(&key);
 
         if let Some(chord) = pending {
             if chord.chosen == Some(key) && repeated {
@@ -667,7 +672,7 @@ impl WindowState {
                     return false;
                 }
                 if lead && key == chord.lead && repeated {
-                    return chord.lead == LEAD_G || chord.lead == LEAD_W;
+                    return chord.lead == LEAD_G || chord.lead == LEAD_W || chord.lead == LEAD_M;
                 }
                 if !control && !modified && !repeated && !chord.expired(key_time)
                     && self.chord_for(chord.lead, key).is_some() && self.hangul_chord_current(hwnd, chord)
@@ -710,7 +715,7 @@ impl WindowState {
         // Ctrl+N과 Ctrl+K는 기존 처리기가 이어서 받는다. Ctrl+G는 다른 뜻이 없어 여기서 끝낸다.
         // 표 셀 안에서는 Ctrl+N을 기다리는 처리기가 없어 새 문서가 열리므로, 한글처럼 연속키로만 받는다.
         // 표를 고른 상태도 같다(Ctrl+N,C 캡션 넣기).
-        key == LEAD_G || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| {
+        key == LEAD_G || key == LEAD_M || (key == LEAD_N && self.preview.try_borrow().is_ok_and(|preview| {
             preview.cell_has_focus() || preview.cell_view_active() || preview.boxed_table().is_some()
         }))
     }
@@ -718,6 +723,10 @@ impl WindowState {
     fn route_hangul_alias(&self, hwnd: HWND, message: &MSG) -> bool {
         if !matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN) {
             return false;
+        }
+        // Keys of a chosen object, a drag under way or a drawing tool come first.
+        if message.message == WM_KEYDOWN && message.hwnd == hwnd && self.object_key(hwnd, message.wParam, message.lParam) {
+            return true;
         }
         let control = pressed(VK_CONTROL.0);
         let alt = pressed(VK_MENU.0) || message.lParam.0 & (1 << 29) != 0;
@@ -811,6 +820,20 @@ impl WindowState {
             return true;
         }
         if let HangulAlias::FloatingObject(edit) = alias {
+            // 맨 앞·뒤 (Shift+PageUp/PageDown) and 글 앞·뒤 (Shift+Home/End) for any chosen object.
+            let placing = match edit {
+                FloatingPictureEdit::Forward => Some(MenuCommand::ObjectToFront),
+                FloatingPictureEdit::Backward => Some(MenuCommand::ObjectToBack),
+                FloatingPictureEdit::Front => Some(MenuCommand::ObjectWrapFront),
+                FloatingPictureEdit::Back => Some(MenuCommand::ObjectWrapBehind),
+                _ => None,
+            }.filter(|_| self.preview.try_borrow().is_ok_and(|preview| preview.has_chosen_object()));
+            if let Some(command) = placing {
+                if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.run_object_command(hwnd, command);
+                }
+                return true;
+            }
             // 떠 있는 그림을 고르지 않았으면 화살표·Shift+PageUp·Shift+Home 등은 기존 캐럿·선택 키다.
             if !self.preview.try_borrow().is_ok_and(|preview| preview.can_edit_selected_floating_picture()) {
                 return false;
@@ -820,12 +843,7 @@ impl WindowState {
         }
         let Some(command) = self.hangul_alias_command(alias) else { return false };
         if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            match alias {
-                HangulAlias::InsertStrip | HangulAlias::DeleteStrip => self.choose_table_strip(hwnd, alias),
-                _ => {
-                    self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-                }
-            }
+            self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
         }
         true
     }
@@ -838,18 +856,16 @@ impl WindowState {
             HangulAlias::Menu(command) => command,
             HangulAlias::FormatCopy if preview.has_ctrl_t_body_selection() => MenuCommand::ApplyBodyFormat,
             HangulAlias::FormatCopy => MenuCommand::CaptureBodyFormat,
-            HangulAlias::InsertStrip if preview.cell_has_focus() => MenuCommand::InsertRowBelow,
-            HangulAlias::DeleteStrip if preview.cell_has_focus() || preview.cell_view_active() => MenuCommand::DeleteTableRow,
+            HangulAlias::InsertStrip if preview.table_op_target().is_some() => MenuCommand::InsertTableStrips,
+            HangulAlias::DeleteStrip if preview.table_op_target().is_some() => MenuCommand::DeleteTableStrips,
             // 글자를 받는 셀 캐럿에서는 M과 S를 명령으로 받지 않는다. 병합은 캐럿이 없는 셀 블록,
             // 나누기는 병합 셀 선택이나 최상위 한 칸 블록에서만 받는다.
             HangulAlias::BlockMerge
                 if preview.cell_view_active() && !preview.cell_has_focus() && preview.can_edit_table_span(false) =>
                     MenuCommand::MergeTableCells,
             HangulAlias::BlockSplit
-                if !preview.cell_has_focus()
-                    && ((preview.selected_merged_cell().is_some() && !preview.cell_view_active())
-                        || preview.direct_cell_block_for_size_shortcut())
-                    && preview.can_edit_table_span(true) => MenuCommand::SplitTableCell,
+                if !preview.cell_has_focus() && (preview.table_block_active() || preview.chosen_merged_cell().is_some()) =>
+                    MenuCommand::SplitTableCells,
             HangulAlias::QuickIndent if preview.can_quick_hanging_indent() => MenuCommand::QuickHangingIndent,
             HangulAlias::ColumnBreak if !preview.cell_has_focus() && !preview.cell_view_active() =>
                 MenuCommand::InsertColumnBreak,
@@ -865,63 +881,6 @@ impl WindowState {
         };
         // 읽기 선택에서는 선택과 무관한 명령만 받는다. 나머지 키는 기존 처리기가 막는다.
         (!read_only_view || independent_section_selection_menu(command)).then_some(command)
-    }
-
-    fn choose_table_strip(&self, hwnd: HWND, alias: HangulAlias) {
-        if !self.active_document_allows_cell_edit() {
-            return self.set_notice(hwnd, "보호된 문서의 표는 바꿀 수 없습니다.");
-        }
-        let insert = [
-            (MenuCommand::InsertRowAbove, w!("위에 행 넣기")),
-            (MenuCommand::InsertRowBelow, w!("아래에 행 넣기")),
-            (MenuCommand::InsertColumnLeft, w!("왼쪽에 열 넣기")),
-            (MenuCommand::InsertColumnRight, w!("오른쪽에 열 넣기")),
-        ];
-        let delete = [
-            (MenuCommand::DeleteTableRow, w!("선택한 행 삭제")),
-            (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
-        ];
-        let actions: &[(MenuCommand, PCWSTR)] = if alias == HangulAlias::InsertStrip { &insert } else { &delete };
-        self.choose_listed_command(hwnd, actions, "표 메뉴를 연 뒤 문서나 선택이 바뀌었습니다.");
-    }
-
-    /// 캐럿 옆에 작은 메뉴를 열고, 고른 명령을 같은 문서 상태에서만 실행한다.
-    fn choose_listed_command(&self, hwnd: HWND, actions: &[(MenuCommand, PCWSTR)], stale: &str) {
-        let Some(point) = self.caret_screen_point(hwnd).or_else(|| self.document_anchor_point(hwnd)) else { return };
-        let tab_epoch = self.manual_model_tab_epoch.get();
-        let Some(version) = self.preview.try_borrow().ok().map(|preview| preview.document_version()) else { return };
-        self.file_prompt.set(true);
-        let chosen = self.track_listed_command(hwnd, point, actions);
-        self.end_file_prompt(hwnd);
-        match chosen {
-            Ok(Some(command)) => {
-                let current = self.hangul_shortcut_ready(hwnd) && self.manual_model_tab_epoch.get() == tab_epoch
-                    && self.preview.try_borrow().is_ok_and(|preview| preview.document_version() == version);
-                if current {
-                    self.menu_command(hwnd, WPARAM(command as usize), LPARAM(0));
-                } else {
-                    self.set_notice(hwnd, stale);
-                }
-            }
-            Ok(None) => {}
-            Err(_) => self.set_notice(hwnd, "메뉴를 열 수 없습니다."),
-        }
-    }
-
-    #[cfg(not(test))]
-    fn track_listed_command(
-        &self, hwnd: HWND, point: POINT, actions: &[(MenuCommand, PCWSTR)],
-    ) -> Result<Option<MenuCommand>> {
-        choose_canvas_context_command(hwnd, point, actions)
-    }
-
-    /// 시험은 모달 메뉴 대신 미리 고른 항목을 쓴다. 고르지 않은 시험에서는 메뉴를 띄우지 않는다.
-    #[cfg(test)]
-    fn track_listed_command(
-        &self, _hwnd: HWND, _point: POINT, actions: &[(MenuCommand, PCWSTR)],
-    ) -> Result<Option<MenuCommand>> {
-        let choice = TEST_POPUP_CHOICE.take();
-        Ok(actions.iter().map(|(command, _)| *command).find(|command| Some(*command) == choice))
     }
 }
 

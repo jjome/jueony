@@ -33,10 +33,18 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_security.rs"]
+mod security;
 #[path = "jueony_recipe_extension.rs"]
 mod recipe_extension;
+#[path = "jueony_cell_looks.rs"]
+mod cell_looks;
+#[path = "jueony_section_tools.rs"]
+mod section_tools;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
+#[path = "jueony_story_screens.rs"]
+mod story_screens;
 // N012: public API for a named character style's stored link.
 #[path = "jueony_character_style_definition.rs"]
 mod character_style_definition;
@@ -749,6 +757,21 @@ impl Jueony {
         self.host.set_selected_sections_settings(version, first, last, settings)
     }
 
+    /// 글자 방향 of a target, and whether its headers and footers are vertical with it.
+    pub fn text_direction(
+        &self, version: DocumentVersion, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.host.text_direction(version, target)
+    }
+
+    /// 글자 방향: writes a section, cells or a text box across or down the page. Returns also the
+    /// start of the section made for it, if one was.
+    pub fn set_text_direction(
+        &mut self, version: DocumentVersion, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        self.host.set_text_direction(version, target, direction, vertical_headers)
+    }
+
     /// 구역 설정의 적용 범위 '선택된 문자열': 블록 `start..end`만의 구역을 만들어 설정을 쓴다.
     /// 캐럿은 그 구역의 처음이다.
     pub fn set_selected_text_section_settings(
@@ -1023,6 +1046,19 @@ impl Jueony {
         self.host.insert_document(version, at, bytes)
     }
 
+    /// A copied piece of the document in every clipboard form, or a sample of 모양 복사.
+    pub fn clip_read(&self, version: DocumentVersion, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.host.clip_read(version, read)
+    }
+
+    /// Pastes or deletes a piece, or puts copied shapes on a selection, as one undo step; the new
+    /// version and where the caret goes.
+    pub fn clip_edit(
+        &mut self, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        self.host.clip_edit(version, edit)
+    }
+
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP
     /// units at `at`, as one edit.
     pub fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {
@@ -1062,6 +1098,29 @@ impl Jueony {
     /// Sets the 개체 속성 of the OLE object at `owner`, as one edit.
     pub fn set_ole_object_frame(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, frame: &crate::OleFrame) -> Result<DocumentVersion, DocumentError> {
         self.host.set_ole_object_frame(version, owner, frame)
+    }
+
+    /// 개체 속성 of the drawing object, picture, group, equation or OLE object at `owner`.
+    pub fn object_look(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.host.object_look(version, owner)
+    }
+
+    /// The picture the shape at `owner` is filled with.
+    pub fn object_fill_picture(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.host.object_fill_picture(version, owner)
+    }
+
+    /// 이전 글상자 and 다음 글상자 the text box at `owner` is linked to.
+    pub fn linked_text_boxes(
+        &self, version: DocumentVersion, owner: crate::BodyObjectAddress,
+    ) -> Result<(Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>), DocumentError> {
+        self.host.linked_text_boxes(version, owner)
+    }
+
+    /// Applies one change to body objects (개체 속성, 순서, 맞춤, 글상자) as one edit; the same version
+    /// back when nothing changed.
+    pub fn change_objects(&mut self, version: DocumentVersion, change: &crate::ObjectChange) -> Result<DocumentVersion, DocumentError> {
+        self.host.change_objects(version, change)
     }
 
     /// 메일 머지 필드 넣기: a mail merge field named `name` showing `{{name}}`, as one edit.
@@ -1630,6 +1689,65 @@ impl Jueony {
         self.host.replace_story_characters(version, replacements)
     }
 
+    /// The character and paragraph shape where `target` starts, in the body or any other story.
+    pub fn text_look(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.host.text_look(version, target)
+    }
+
+    /// Every paragraph a target reaches, with the bytes taken.
+    pub fn format_places(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.host.format_places(version, target)
+    }
+
+    /// Every run of highlighted text in the body and in body tables' cells, in text order.
+    pub fn highlighted_runs(&self, version: DocumentVersion) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.host.highlighted_runs(version)
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph, as one undo step.
+    pub fn tab_paragraphs(
+        &mut self, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.tab_paragraphs(version, places, add)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one undo step.
+    pub fn apply_style_set(
+        &mut self, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.apply_style_set(version, entries)
+    }
+
+    /// The first seven levels of a numbering the document defines (ids count from 1).
+    pub fn numbering_spec(&self, version: DocumentVersion, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.host.numbering_spec(version, id)
+    }
+
+    /// The document's picture bullets: each one's id and its stored picture.
+    pub fn picture_bullets(&self, version: DocumentVersion) -> Vec<(u16, Vec<u8>)> {
+        self.host.picture_bullets(version)
+    }
+
+    /// Changes the shapes of everything a request reaches, as one undo step; the version stays the
+    /// same when nothing changed.
+    pub fn format_text(
+        &mut self, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.format_text(version, request)
+    }
+
+    /// Puts a picture, shape, form object or field in a paragraph outside the body (a table's
+    /// cell, a text box, a 머리말/꼬리말 or a note), as one undo step; returns the byte after it.
+    pub fn insert_in_story(
+        &mut self, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_in_story(version, place, byte, object)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` (pictures, drawings, text boxes,
     /// tables, equations) as one undo step.
     pub fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
@@ -1656,6 +1774,23 @@ impl Jueony {
     /// bounds and whether each is a group.
     pub fn page_drawing_objects(&self, version: DocumentVersion, page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
         self.host.page_drawing_objects(version, page)
+    }
+
+    /// One pointer or key edit of body objects (move, copy, resize, turn, reshape, draw) as one
+    /// undo step; the new version and the objects to choose.
+    pub fn edit_object_geometry(
+        &mut self, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        self.host.edit_object_geometry(version, edit)
+    }
+
+    pub fn object_geometry(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        self.host.object_geometry(version, object)
+    }
+
+    /// The paper points of an unturned line, 연결선, 다각형 or 곡선, and whether it is closed.
+    pub fn object_points(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.host.object_points(version, object)
     }
 
     /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
@@ -1702,6 +1837,16 @@ impl Jueony {
     /// 인터넷 문서 (*.htm): the document as one HTML page.
     pub fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
         self.host.export_html(version, title)
+    }
+
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    pub fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
+        self.host.conversion_hwpx(version)
+    }
+
+    /// `part` of the document in `bytes` (HWP, HWPX, HWPML or Hangul 97) as a file of its own.
+    pub fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        self.host.document_copy(bytes, part, format)
     }
 
     /// 개체 설명문 of a body picture, table or drawing object; none when it has none.
@@ -1752,6 +1897,31 @@ impl Jueony {
     /// Replaces the six summary strings as one undo step; the version stays when they are the same.
     pub fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<DocumentVersion, DocumentError> {
         self.host.set_document_summary(version, values)
+    }
+
+    /// 문서 정보 › 글꼴 정보: every font the document names, the ones its text uses first.
+    pub fn document_fonts(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        self.host.document_fonts(version)
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    pub fn document_picture_files(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        self.host.document_picture_files(version)
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    pub fn custom_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        self.host.custom_properties(version)
+    }
+
+    /// Replaces the 사용자 지정 pairs as one undo step; the version stays when they are the same.
+    pub fn set_custom_properties(&mut self, version: DocumentVersion, properties: &[(String, String)]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_custom_properties(version, properties)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. It records no edit.
+    pub fn set_hwp_compression(&mut self, version: DocumentVersion, compressed: bool) -> Result<bool, DocumentError> {
+        self.host.set_hwp_compression(version, compressed)
     }
 
     /// 문서 요약 a document just made starts with (Hangul 2024 gives a new document 지은이 and the
@@ -2600,6 +2770,30 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.replace_inline_equation_script(version, format, page, owner, original, script)
     }
 
+    /// 수식 at `byte` of a body, table cell, text box, 머리말/꼬리말, note or nested cell paragraph,
+    /// as one undo step. The new version and the equation's control index.
+    pub fn insert_equation_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        self.host.insert_equation_in(version, place, byte, script)
+    }
+
+    /// 수식 고치기 on the equation at `path`, wherever it is, as one undo step; `None` deletes it.
+    pub fn set_equation_script(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_equation_script(version, path, script)
+    }
+
+    pub fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
+        self.host.equation_script(version, path)
+    }
+
+    /// The equations right at `byte` of a paragraph, in order.
+    pub fn equations_at(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        self.host.equations_at(version, place, byte)
+    }
+
     pub fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2885,6 +3079,29 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         &mut self, version: DocumentVersion, address: BodyBookmarkAddress,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.delete_body_bookmark(version, address)
+    }
+
+    /// Every memo, 각주/미주 and 양식 개체 of the body, table cells and text boxes.
+    pub fn annotations(&self, version: DocumentVersion) -> Result<crate::annotations::Annotations, DocumentError> {
+        self.host.annotations(version)
+    }
+
+    /// The memos and 양식 개체 on a page, with where they are drawn.
+    pub fn page_annotations(&self, version: DocumentVersion, page: u32) -> Result<crate::annotations::PageAnnotations, DocumentError> {
+        self.host.page_annotations(version, page)
+    }
+
+    pub fn form_font(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace,
+    ) -> Result<Option<crate::annotations::FormFont>, DocumentError> {
+        self.host.form_font(version, place)
+    }
+
+    /// One change to memos, notes or form objects, as one undo step.
+    pub fn edit_annotation(
+        &mut self, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_annotation(version, edit)
     }
 
     pub fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
@@ -3682,6 +3899,32 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     /// as one edit.
     pub fn flip_table(&mut self, version: DocumentVersion, table: TableAddress, flip: u8) -> Result<DocumentVersion, DocumentError> {
         self.host.flip_table(version, table, flip)
+    }
+
+    /// The grid of a body or nested table: every cell's place, shown size and text.
+    pub fn table_grid(&self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.host.table_grid(version, path)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    pub fn table_sort_rows(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.host.table_sort_rows(version, path, first, last)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included, as one edit.
+    pub fn apply_table_op(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        self.host.apply_table_op(version, path, op)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size (HWPUNIT), as one edit.
+    pub fn insert_drawn_table(
+        &mut self, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        self.host.insert_drawn_table(version, at, offset, size)
     }
 
     /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table, as one edit.

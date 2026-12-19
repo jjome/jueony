@@ -93,6 +93,8 @@ mod window_basic_list_agent;
 mod window_body_font;
 #[path = "window_equation_context.rs"]
 mod window_equation_context;
+#[path = "window_equation_edit.rs"]
+mod window_equation_edit;
 #[path = "window_picture_context.rs"]
 mod window_picture_context;
 #[path = "window_table_calculation.rs"]
@@ -142,6 +144,8 @@ mod window_own_keyboard;
 mod window_scroll_bars;
 #[path = "window_shape_dialogs.rs"]
 mod window_shape_dialogs;
+#[path = "window_text_format.rs"]
+mod window_text_format;
 #[path = "window_track_changes.rs"]
 mod window_track_changes;
 #[path = "window_find_pane.rs"]
@@ -271,7 +275,7 @@ use crate::{
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::{select_printer, select_printer_with_order},
-    print_preview::show_print_preview,
+    print_preview::{PreviewOutcome, show_preview},
     print_sink::{PrintScale, QueuedPrintJob},
     print_workflow::{PageOrder, PrintWorkflowError, start_print_preview, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory, ProfileError},
@@ -391,7 +395,6 @@ enum FileCommand {
     AddBodyBookmark,
     NavigateBookmark(crate::preview::BookmarkNavigation),
     EditBodyInputField,
-    EditBodyMemo,
     DeleteBodyMemo,
     FindBodyMemo,
     MoveBodyMemo { forward: bool },
@@ -405,6 +408,8 @@ enum FileCommand {
     EditEquation,
     DeleteEquation,
     InspectRectangle,
+    /// 개체 속성 of the chosen drawing objects, pictures, groups or equations.
+    ObjectProperties,
     /// 개체 속성 of the chosen OLE object.
     OleObjectProperties,
     CreateStory(HeaderFooterKind),
@@ -421,6 +426,8 @@ enum StoryFormat {
     Bold,
 }
 
+#[path = "window_clip_piece.rs"]
+mod window_clip_piece;
 #[path = "window_edit_clipboard.rs"]
 mod window_edit_clipboard;
 
@@ -553,11 +560,17 @@ mod window_body_input_field;
 #[path = "window_hidden_comment.rs"]
 mod window_hidden_comment;
 
+#[path = "window_story_screens.rs"]
+mod window_story_screens;
+
 #[path = "window_print_output.rs"]
 mod window_print_output;
 
 #[path = "window_mail_merge_output.rs"]
 mod window_mail_merge_output;
+
+#[path = "window_cell_looks.rs"]
+mod window_cell_looks;
 
 #[path = "window_object_caption.rs"]
 mod window_object_caption;
@@ -728,6 +741,8 @@ struct WindowState {
     hidden_comment_closed: RefCell<Option<window_hidden_comment::ClosedHiddenCommentScreen>>,
     /// A 숨은 설명 screen undo left with redo steps of its own (redo goes back into it).
     hidden_comment_left: RefCell<Option<window_hidden_comment::LeftHiddenCommentScreen>>,
+    /// The section the 바탕쪽 commands work on: it may go on with the 바탕쪽 of a section before it.
+    master_section: Cell<usize>,
     page_number_prefix: RefCell<Option<window_page_number_position::PageNumberPrefix>>,
     page_number_prefix_key_held: Cell<bool>,
     calendar_prefix: Cell<Option<window_calendar_stamp::CalendarPrefix>>,
@@ -735,6 +750,9 @@ struct WindowState {
     group_text_highlight: RefCell<Option<GroupTextHighlight>>,
     /// 매크로 정의 in progress: the slot being recorded and what it has so far.
     key_macro: RefCell<Option<(usize, crate::keyboard_macro::MacroSlot)>>,
+    /// 일시 중지 of the macro being defined, and the macro being run.
+    key_macro_paused: Cell<bool>,
+    macro_run: RefCell<Option<window_macro_run::MacroRun>>,
     rectangle_caret: Cell<Option<crate::render::SelectedTextBoxFrame>>,
     rectangle_caret_acp: Cell<u32>,
     rectangle_caret_undo: Cell<Option<(crate::render::SelectedTextBoxFrame, DocumentVersion, u32)>>,
@@ -851,6 +869,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     // 금칙 문자 설정 before the first document is laid out on this thread.
     crate::phrases::apply_line_break_rules();
+    window_object_looks::load_new_object_look();
     let window = Window::start(launch, Window::draw_initial_frame)?;
     unsafe {
         let mut message = MSG::default();
@@ -872,22 +891,33 @@ mod window_key_input;
 
 #[path = "window_key_macro.rs"]
 mod window_key_macro;
+#[path = "window_macro_run.rs"]
+mod window_macro_run;
+#[path = "window_security.rs"]
+mod window_security;
+#[path = "window_privacy_protection.rs"]
+mod window_privacy_protection;
 #[path = "window_shift_space.rs"]
 mod window_shift_space;
 
 #[path = "window_hangul_file.rs"]
 mod window_hangul_file;
+#[path = "window_output_commands.rs"]
+mod window_output_commands;
 
 #[path = "window_document_audit.rs"]
 mod window_document_audit;
 
 #[path = "window_document_open.rs"]
 mod window_document_open;
+#[path = "window_office_formats.rs"]
+mod window_office_formats;
 
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
-        New | NewWindow | DocumentInfo | DocumentMadang | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SavePasswordCopy | ProtectOriginal
+        New | NewWindow | DocumentInfo | DocumentMadang | StartAssistant | PrintWatermark | SavePagesAsPictures | SaveSettings | HelpPages | AboutJueony | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SaveBlock | SaveHangul97 | SavePhoneCopy | ConvertPdf | ConvertPictures | SavePasswordCopy | ProtectOriginal | ChangeDocumentPassword | UnlockWriting | SaveDistribution
+        | EditDistribution | ChangeDistributionPassword | DocumentSecurityLevel | MacroSecurityLevel | DocumentMacros
         | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
@@ -929,8 +959,10 @@ fn section_selection_keeps_independent_menu_commands_available() {
 #[path = "window_group_highlight.rs"]
 mod window_group_highlight;
 
-#[path = "window_body_memos.rs"]
-mod window_body_memos;
+#[path = "window_annotations.rs"]
+mod window_annotations;
+#[path = "window_forms.rs"]
+mod window_forms;
 
 fn configure_dpi() -> Result<()> {
     match unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
@@ -969,7 +1001,10 @@ impl Window {
 
     fn open_initial_document(&self, launch: LaunchArguments) {
         match launch {
-            LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
+            LaunchArguments::Blank => {
+                self.state.restore_on_startup(self.hwnd);
+                self.state.offer_start_assistant(self.hwnd);
+            }
             LaunchArguments::NewWindow => self.state.start_new_window(self.hwnd),
             LaunchArguments::Open(path) => self.open_launch_document(path, None),
             LaunchArguments::OpenAt(path, place) => self.open_launch_document(path, Some(place)),
@@ -1038,12 +1073,15 @@ impl Window {
             hidden_comment_screen: RefCell::new(None),
             hidden_comment_closed: RefCell::new(None),
             hidden_comment_left: RefCell::new(None),
+            master_section: Cell::new(0),
             page_number_prefix: RefCell::new(None),
             page_number_prefix_key_held: Cell::new(false),
             calendar_prefix: Cell::new(None),
             group_paint_frame: Cell::new(None),
             group_text_highlight: RefCell::new(None),
             key_macro: RefCell::new(None),
+            key_macro_paused: Cell::new(false),
+            macro_run: RefCell::new(None),
             rectangle_caret: Cell::new(None),
             rectangle_caret_acp: Cell::new(0),
             rectangle_caret_undo: Cell::new(None),
@@ -1236,6 +1274,8 @@ unsafe extern "system" fn window_proc(
         WM_KILLFOCUS => {
             state.finish_own_keyboard(hwnd);
             state.page_number_prefix_key_held.set(false);
+            state.cancel_shape_drawing(hwnd);
+            state.cancel_object_mouse(hwnd);
             state.cancel_text_box_draw(hwnd);
             if state.tsf_attaching.get() {
                 state.tsf_attach_lost_focus.set(true);
@@ -1261,6 +1301,9 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // A hand over a link a click would follow, as Hangul shows it.
         WM_SETCURSOR if state.link_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        // Handles, objects that can be moved and the drawing tools.
+        WM_SETCURSOR if state.object_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        WM_SETCURSOR if state.table_pointer(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
@@ -1272,15 +1315,31 @@ unsafe extern "system" fn window_proc(
             state.cancel_text_box_draw(hwnd);
             false
         } => {}
+        // A memo box is typed in and a form object used or chosen where it is pressed.
+        WM_LBUTTONDOWN if state.annotation_click(hwnd, wparam, lparam) => {}
+        // 도형 그리기, and moving, resizing and turning chosen objects.
+        WM_LBUTTONDOWN if state.begin_object_mouse(hwnd, wparam, lparam) => {}
+        WM_MOUSEMOVE if state.move_object_mouse(hwnd, wparam, lparam) => {}
+        WM_LBUTTONUP if state.end_object_mouse(hwnd, wparam, lparam) => {}
         // 개체 선택: a box drag chooses objects instead of placing the caret.
         WM_LBUTTONDOWN if state.begin_object_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_object_box(hwnd, lparam) => {}
+        // A cell border dragged, and 표 그리기 and 표 지우개.
+        WM_LBUTTONDOWN if state.begin_table_drag(hwnd, wparam, lparam) => {}
+        WM_MOUSEMOVE if state.extend_table_drag(hwnd, lparam) => {}
+        WM_LBUTTONUP if state.end_table_drag(hwnd, lparam) => {}
+        WM_KEYDOWN if wparam.0 == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0) && state.end_table_tool(hwnd) => (),
+        WM_CANCELMODE | WM_CAPTURECHANGED if window_table_ops::table_drag_active() && {
+            state.drop_table_drag(hwnd);
+            false
+        } => {}
         WM_LBUTTONDOWN if {
             if state.clear_rectangle_caret() { invalidate(hwnd); }
             state.begin_text_drag(hwnd, wparam, lparam)
         } => {
             if wparam.0 & (MK_CONTROL | MK_SHIFT) == 0 {
                 state.double_click_word(hwnd, lparam);
+                state.arm_object_move(hwnd, wparam, lparam);
             }
         }
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => {
@@ -1291,6 +1350,8 @@ unsafe extern "system" fn window_proc(
         0x02A3 if { window_pointer_drag::hide_document_tip(hwnd); false } => {}
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => {
+            state.drop_stroke(hwnd);
+            state.cancel_object_mouse(hwnd);
             state.text_drag.set(None);
             state.stop_body_drag_edge(hwnd);
         }
@@ -1325,6 +1386,7 @@ unsafe extern "system" fn window_proc(
             || state.text_box_read_context_menu(hwnd, wparam, lparam)
             || state.table_cell_size_context_menu(hwnd, wparam, lparam)
             || state.quick_context_menu(hwnd, wparam, lparam) => (),
+        WM_KEYDOWN if state.annotation_key(hwnd, wparam) => (),
         WM_KEYDOWN if state.rectangle_caret_key(hwnd, wparam, lparam) => (),
         WM_CHAR if state.rectangle_caret.get().is_some() => state.rectangle_caret_character(hwnd, wparam, lparam),
         windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN if state.rectangle_caret.get().is_some() =>
@@ -1350,6 +1412,7 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
+        WM_COMMAND if state.box_editor_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.full_screen_button_command(hwnd, wparam, lparam) => (),
@@ -1392,7 +1455,9 @@ unsafe extern "system" fn window_proc(
         }
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == window_macro_run::MACRO_TIMER => state.macro_tick(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
+        WM_TIMER if wparam.0 == window_object_mouse::OBJECT_DRAG_TIMER => state.object_drag_timer(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER if wparam.0 == window_hangul_shortcuts::CLOSE_TAB_CHORD_TIMER => state.expire_close_tab_chord(hwnd),
@@ -1538,6 +1603,9 @@ fn file_error_message(error: FileError) -> &'static str {
 
 #[path = "window_object_commands.rs"]
 mod window_object_commands;
+
+#[path = "window_object_looks.rs"]
+mod window_object_looks;
 
 #[path = "window_ole_object.rs"]
 mod window_ole_object;
@@ -1699,6 +1767,12 @@ mod window_link_save_box;
 
 #[path = "window_draw_text_box.rs"]
 mod window_draw_text_box;
+#[path = "window_object_mouse.rs"]
+mod window_object_mouse;
+#[path = "window_shape_drawing.rs"]
+mod window_shape_drawing;
+#[path = "window_table_ops.rs"]
+mod window_table_ops;
 
 #[path = "window_model_completion.rs"]
 mod window_model_completion;
@@ -1753,6 +1827,8 @@ fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect
     Some(CaretRect { position: caret.position, screen, clipped })
 }
 
+#[path = "window_text_direction.rs"]
+mod window_text_direction;
 #[path = "window_section_structure.rs"]
 mod window_section_structure;
 
@@ -1817,6 +1893,8 @@ mod window_section_columns_test;
 
 #[path = "window_section_design.rs"]
 mod window_section_design;
+#[path = "window_section_tools.rs"]
+mod window_section_tools;
 
 #[path = "window_section_agent.rs"]
 mod window_section_agent;

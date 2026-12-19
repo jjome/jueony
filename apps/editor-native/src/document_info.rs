@@ -162,7 +162,7 @@ pub(crate) fn grouped(value: u64) -> String {
 
 /// "2026년 12월 12일 토요일 오후 3:01:40" in local time.
 #[cfg(windows)]
-fn local_time(time: SystemTime) -> String {
+pub(crate) fn local_time(time: SystemTime) -> String {
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
     windows::core::link!("kernel32.dll" "system" fn FileTimeToSystemTime(
         file_time: *const FILETIME, system_time: *mut SYSTEMTIME
@@ -187,7 +187,7 @@ fn local_time(time: SystemTime) -> String {
 }
 
 #[cfg(not(windows))]
-fn local_time(_: SystemTime) -> String {
+pub(crate) fn local_time(_: SystemTime) -> String {
     String::new()
 }
 

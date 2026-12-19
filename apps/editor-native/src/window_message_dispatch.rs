@@ -5,6 +5,9 @@ impl Window {
         if self.state.route_customized_key(self.hwnd, message) || self.state.route_own_keyboard(self.hwnd, message) {
             return;
         }
+        // In vertical text the arrow keys keep their places on the page.
+        let turned = self.state.turned_arrow(self.hwnd, message);
+        let message = turned.as_ref().unwrap_or(message);
         if self.state.route_shift_space(self.hwnd, message) {
             return;
         }
@@ -33,7 +36,8 @@ impl Window {
         if self.state.route_find_dialog(message) {
             return;
         }
-        if self.state.route_canvas_file_shortcut(self.hwnd, message)
+        if self.state.route_table_block_key(self.hwnd, message)
+            || self.state.route_canvas_file_shortcut(self.hwnd, message)
             || self.state.route_canvas_page_shortcut(self.hwnd, message)
             || self.state.route_body_viewport_shortcut(self.hwnd, message)
             || self.state.route_body_navigation_shortcut(self.hwnd, message)
@@ -56,6 +60,7 @@ impl Window {
         if self.state.route_text_box_enter(self.hwnd, message)
             || self.state.route_cell_block_edit_key(self.hwnd, message)
             || self.state.route_table_equal_size_shortcut(self.hwnd, message)
+            || self.state.route_cell_look_key(self.hwnd, message)
             || self.state.route_clipboard_alias_shortcut(self.hwnd, message)
             || self.state.route_tsf_key(message) || self.state.route_object_properties_key(self.hwnd, message)
         {

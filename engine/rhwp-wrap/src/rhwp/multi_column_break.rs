@@ -17,7 +17,7 @@ use ::rhwp::DocumentCore;
 
 use super::columns::read_columns;
 use super::preservation::{
-    character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
 };
 use super::{EngineDocument, parse_body_caret_rect, scalar_json_field, structurally_editable_paragraph};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, PageLength, TextPosition};
@@ -80,7 +80,7 @@ impl EngineDocument {
         let section_index = at.paragraph.section;
         let section = &self.core.document().sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0 {
+        if !super::page_setup::valid_geometry(setup) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         // 한 단이면 간격은 뜻이 없다. 단 사이 간격을 합친 폭이 본문 폭을 넘으면 거절한다.
@@ -134,9 +134,6 @@ impl MultiColumnBreak {
     fn expected_section(&self, section: &Section) -> Result<Section, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let original = &section.paragraphs[self.at.paragraph.paragraph];
         let original_shapes = character_shapes(original).ok_or(unsupported)?;
         if !original.char_offsets.is_sorted()

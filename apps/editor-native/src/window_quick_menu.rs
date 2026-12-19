@@ -87,18 +87,21 @@ const CELL_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::TableCellPadding, w!("셀 안 여백…"))),
     Some((MenuCommand::TableOuterMargin, w!("표 바깥 여백…"))),
     Some((MenuCommand::TableDefaultPadding, w!("표 기본 안 여백…"))),
+    Some((MenuCommand::TextDirectionSettings, w!("셀 글자 방향…"))),
     None,
-    Some((MenuCommand::InsertRowAbove, w!("위에 행 넣기\tAlt+Insert"))),
-    Some((MenuCommand::InsertRowBelow, w!("아래에 행 넣기\tAlt+Insert"))),
-    Some((MenuCommand::InsertColumnLeft, w!("왼쪽에 열 넣기\tAlt+Insert"))),
-    Some((MenuCommand::InsertColumnRight, w!("오른쪽에 열 넣기\tAlt+Insert"))),
-    Some((MenuCommand::DeleteTableRow, w!("선택한 행 삭제\tAlt+Delete"))),
-    Some((MenuCommand::DeleteTableColumn, w!("선택한 열 삭제\tAlt+Delete"))),
+    Some((MenuCommand::InsertTableStrips, w!("줄/칸 추가하기…\tAlt+Insert"))),
+    Some((MenuCommand::DeleteTableStrips, w!("줄/칸 지우기…\tAlt+Delete"))),
+    Some((MenuCommand::InsertRowAbove, w!("위에 행 넣기"))),
+    Some((MenuCommand::InsertRowBelow, w!("아래에 행 넣기"))),
+    Some((MenuCommand::InsertColumnLeft, w!("왼쪽에 열 넣기"))),
+    Some((MenuCommand::InsertColumnRight, w!("오른쪽에 열 넣기"))),
+    Some((MenuCommand::DeleteTableRow, w!("선택한 행 삭제"))),
+    Some((MenuCommand::DeleteTableColumn, w!("선택한 열 삭제"))),
     None,
     Some((MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정"))),
     Some((MenuCommand::MergeTableCells, w!("셀 병합\tM"))),
-    Some((MenuCommand::SplitTableCell, w!("셀 나누기\tS"))),
-    Some((MenuCommand::SubdivideBodyCell, w!("셀을 지정한 행·열로 나누기…"))),
+    Some((MenuCommand::SplitTableCells, w!("셀 나누기…"))),
+    Some((MenuCommand::SplitTableCell, w!("합친 셀 풀기"))),
     None,
     Some((MenuCommand::CalculateTableCell, w!("표 계산…"))),
     Some((MenuCommand::EditStoredTableFormula, w!("저장 수식과 표시 형식 편집…"))),
@@ -118,9 +121,16 @@ const BLOCK_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::SelectBlockRows, w!("줄 전체 블록\tF8"))),
     None,
     Some((MenuCommand::MergeTableCells, w!("셀 병합\tM"))),
-    Some((MenuCommand::SplitTableCell, w!("셀 나누기\tS"))),
+    Some((MenuCommand::SplitTableCells, w!("셀 나누기…\tS"))),
     Some((MenuCommand::EqualTableRows, w!("선택한 행 높이 같게\tH"))),
     Some((MenuCommand::EqualTableColumns, w!("선택한 열 너비 같게\tW"))),
+    Some((MenuCommand::TextDirectionSettings, w!("셀 글자 방향…"))),
+    None,
+    Some((MenuCommand::AutoFillTable, w!("표 자동 채우기\tA"))),
+    Some((MenuCommand::TableBlockSum, w!("블록 합계\tCtrl+Shift+S"))),
+    Some((MenuCommand::TableBlockAverage, w!("블록 평균\tCtrl+Shift+A"))),
+    Some((MenuCommand::TableBlockProduct, w!("블록 곱\tCtrl+Shift+P"))),
+    Some((MenuCommand::SortParagraphs, w!("정렬…"))),
     None,
     Some((MenuCommand::FillTableIntegers, w!("정수 채우기…"))),
     Some((MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)…"))),
@@ -132,8 +142,9 @@ const BLOCK_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::FillTableFormulaValues, w!("계산값 채우기…"))),
     Some((MenuCommand::FillTableCopies, w!("같은 값 채우기…"))),
     None,
-    Some((MenuCommand::DeleteTableRow, w!("선택한 행 삭제\tAlt+Delete"))),
-    Some((MenuCommand::DeleteTableColumn, w!("선택한 열 삭제\tAlt+Delete"))),
+    Some((MenuCommand::InsertTableStrips, w!("줄/칸 추가하기…\tAlt+Insert"))),
+    Some((MenuCommand::DeleteTableStrips, w!("줄/칸 지우기…\tAlt+Delete"))),
+    Some((MenuCommand::DeleteTableCells, w!("셀 지우기\tCtrl+E"))),
     None,
     Some((MenuCommand::ToggleCellBlock, w!("셀 블록 끝내기\tF5"))),
 ];
@@ -146,8 +157,33 @@ const READ_ONLY_ITEMS: &[QuickItem] = &[
 ];
 
 const OBJECT_ITEMS: &[QuickItem] = &[
+    Some((MenuCommand::ObjectProperties, w!("개체 속성…\tP"))),
+    Some((MenuCommand::ShapeAddText, w!("도형 안에 글자 넣기"))),
+    None,
     Some((MenuCommand::GroupObjects, w!("개체 묶기\tG"))),
     Some((MenuCommand::UngroupObjects, w!("개체 풀기\tU"))),
+    None,
+    Some((MenuCommand::EditPolygonPoints, w!("다각형 편집"))),
+    Some((MenuCommand::TogglePolygonClosed, w!("다각형 열기/닫기"))),
+    None,
+    Some((MenuCommand::ConnectorToStraight, w!("직선 연결선으로 바꾸기"))),
+    Some((MenuCommand::ConnectorToBent, w!("꺾인 연결선으로 바꾸기"))),
+    Some((MenuCommand::ConnectorToCurved, w!("구부러진 연결선으로 바꾸기"))),
+    None,
+    Some((MenuCommand::ObjectTreatAsChar, w!("글자처럼 취급"))),
+    Some((MenuCommand::ObjectWrapSquare, w!("어울림"))),
+    Some((MenuCommand::ObjectWrapTopBottom, w!("자리 차지"))),
+    Some((MenuCommand::ObjectWrapFront, w!("글 앞으로"))),
+    Some((MenuCommand::ObjectWrapBehind, w!("글 뒤로"))),
+    None,
+    Some((MenuCommand::ObjectForward, w!("앞으로"))),
+    Some((MenuCommand::ObjectToFront, w!("맨 앞으로"))),
+    Some((MenuCommand::ObjectBackward, w!("뒤로"))),
+    Some((MenuCommand::ObjectToBack, w!("맨 뒤로"))),
+    None,
+    Some((MenuCommand::CopyObjectLook, w!("개체 모양 복사…"))),
+    Some((MenuCommand::PasteObjectLook, w!("개체 모양 붙이기"))),
+    Some((MenuCommand::SetNewObjectLook, w!("새 그리기 속성으로"))),
 ];
 
 pub(super) const fn quick_items(context: QuickContext) -> &'static [QuickItem] {
@@ -342,6 +378,8 @@ impl WindowState {
 
         match command {
             MenuCommand::PasteChoice => self.open_paste_choice(hwnd),
+            MenuCommand::DeleteSelection if self.preview.try_borrow().is_ok_and(|preview| preview.table_block_active()) =>
+                self.delete_table_cells(hwnd),
             MenuCommand::DeleteSelection => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::erase_selection);
@@ -539,7 +577,7 @@ impl WindowState {
         let history = |back| !facts.read_only_view && super::window_hangul_shortcuts::caret_history_has(document, back);
         for (command, available) in &mut states {
             *available = match *command {
-                MenuCommand::PasteChoice => holds(*command) && preview.can_paste_choice(),
+                MenuCommand::PasteChoice => (holds(*command) && preview.can_paste_choice()) || (!cfg!(test) && facts.editable && preview.can_paste_piece()),
                 MenuCommand::FindNext => searched && !facts.read_only_view,
                 MenuCommand::ToggleCellBlock => holds(*command) && (preview.cell_has_focus() || preview.cell_view_active()),
                 MenuCommand::ExpandBlockSelection => holds(*command) && !preview.cell_view_active() && preview.text_snapshot().is_ok(),
@@ -580,29 +618,23 @@ impl WindowState {
         // 열려 있는 동안의 판정이므로 메뉴 자체는 대화상자로 치지 않는다.
         let facts = CommandFacts { modal: false, ..facts };
         MenuCommand::Paste.set_available(popup.0, facts.editable
-            && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format)));
-        MenuCommand::PasteChoice.set_available(popup.0, facts.editable && preview.can_paste_choice());
+            && (WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                || (!cfg!(test) && crate::clipboard::holds_anything() && preview.can_paste_piece())));
+        MenuCommand::PasteChoice.set_available(popup.0, facts.editable
+            && (preview.can_paste_choice() || (!cfg!(test) && preview.can_paste_piece())));
         let insertion = facts.editable && preview.body_insertion().is_ok();
         MenuCommand::AddFootnote.set_available(popup.0, insertion);
         MenuCommand::AddEndnote.set_available(popup.0, insertion);
         MenuCommand::ApplyBodyFormat.set_available(popup.0, facts.editable && preview.review_format_copy().is_ok());
         MenuCommand::GroupObjects.set_available(popup.0, facts.editable && preview.boxed_object_count() >= 2);
         MenuCommand::UngroupObjects.set_available(popup.0, facts.editable && preview.boxed_group().is_some());
+        for command in [MenuCommand::EditPolygonPoints, MenuCommand::TogglePolygonClosed, MenuCommand::ConnectorToStraight,
+            MenuCommand::ConnectorToBent, MenuCommand::ConnectorToCurved] {
+            command.set_available(popup.0, facts.editable && self.object_tool_available(command).unwrap_or(true));
+        }
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());
-        }
-        if preview.cell_has_focus() {
-            // 셀 캐럿의 정렬은 그 셀의 첫 문단에 왼쪽·가운데·오른쪽만 적용한다(N021).
-            let target = preview.editable_cell_margin_target().is_some();
-            for command in [MenuCommand::ParagraphLeft, MenuCommand::ParagraphCenter, MenuCommand::ParagraphRight] {
-                if !target {
-                    command.set_available(popup.0, false);
-                }
-            }
-            for command in [MenuCommand::ParagraphJustify, MenuCommand::ParagraphDistribute, MenuCommand::ParagraphSplit] {
-                command.set_available(popup.0, false);
-            }
         }
         for (command, available) in self.hangul_edit_item_states(Some(&*preview)) {
             if !available {

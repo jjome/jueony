@@ -35,6 +35,13 @@ impl WindowState {
     pub(super) fn edit_ole_object(&self, hwnd: HWND, object: jueony_editor_native::BodyOleObject, new: bool) {
         // 연결: Hangul opens the linked file itself; the document keeps only the link.
         if object.link {
+            let source = crate::ole_insert::link_source(&object.storage).unwrap_or_default();
+            if crate::security_level::runs_when_opened(&source) {
+                return self.set_notice(hwnd, "보안을 위해 실행 파일로 연결된 개체는 열지 않습니다.");
+            }
+            if !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, &source) {
+                return;
+            }
             if let Err(message) = crate::ole_insert::open_link(hwnd, &object.storage) {
                 self.set_notice(hwnd, message);
             }
@@ -71,6 +78,10 @@ impl WindowState {
         let linked: Vec<_> = self.preview.borrow().body_ole_objects().into_iter().filter(|object| object.link).collect();
         if linked.is_empty() {
             return self.set_notice(hwnd, "이 문서에는 연결된 OLE 개체가 없습니다.");
+        }
+        let sources: Vec<String> = linked.iter().filter_map(|object| crate::ole_insert::link_source(&object.storage)).collect();
+        if !self.security_allows(hwnd, crate::security_level::Act::OutsideObject, &sources.join("\n")) {
+            return;
         }
         let (mut updated, mut failed) = (0, 0);
         for object in linked {

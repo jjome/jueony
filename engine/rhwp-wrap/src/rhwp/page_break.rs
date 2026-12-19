@@ -7,7 +7,7 @@ use ::rhwp::model::{
 use ::rhwp::DocumentCore;
 
 use super::preservation::{
-    character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
 };
 use super::{EngineDocument, parse_body_caret_rect, scalar_json_field, structurally_editable_paragraph};
 use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
@@ -51,7 +51,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0
+        if !super::page_setup::valid_geometry(setup)
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
                 // 평행 다단은 한글 2024 처럼 다음 쪽의 같은 단에서 잇는다(12-16).
                 matches!(control, Control::ColumnDef(columns) if columns.column_count > 1
@@ -79,9 +79,6 @@ impl PageBreak {
     fn expected_section(&self, section: &Section) -> Result<Section, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let mut expected = copy_section_model(section);
-        if !raw_section_can_rebuild(section, &expected) {
-            return Err(unsupported);
-        }
         let original = &section.paragraphs[self.at.paragraph.paragraph];
         let original_shapes = character_shapes(original).ok_or(unsupported)?;
         if !original.char_offsets.is_sorted()

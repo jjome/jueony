@@ -74,7 +74,7 @@ impl WindowState {
     pub(super) fn change_section_columns(&self, hwnd: HWND) {
         let captured = {
             let preview = self.preview.borrow();
-            preview.body_insertion().and_then(|target| preview.section_columns_at(target).map(|value| (target, value)))
+            preview.section_target().and_then(|target| preview.section_columns_at(target).map(|value| (target, value)))
         };
         let Ok((target, (count, gap))) = captured else {
             return self.set_notice(hwnd, "현재 본문 구역의 단 설정을 읽을 수 없습니다.");

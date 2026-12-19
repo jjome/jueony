@@ -30,8 +30,14 @@ type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <Rhwp
 
 #[path = "host_recipe_extension.rs"]
 mod recipe_extension;
+#[path = "host_cell_looks.rs"]
+mod cell_looks;
+#[path = "host_section_tools.rs"]
+mod section_tools;
 #[path = "host_form_fill.rs"]
 mod form_fill;
+#[path = "host_story_screens.rs"]
+mod story_screens;
 // N012: stored character style link and definition edits.
 #[path = "host_character_style_definition.rs"]
 mod character_style_definition;
@@ -45,6 +51,8 @@ pub(crate) mod save;
 #[cfg(windows)]
 #[path = "host_protected_conversion.rs"]
 pub(crate) mod protected_conversion;
+#[path = "host_security.rs"]
+pub(crate) mod security;
 #[cfg(test)]
 #[path = "host_a001_test.rs"]
 mod a001_tests;
@@ -59,6 +67,7 @@ pub enum PreparedFileOpen {
 pub struct PreparedPlainFile {
     file: FileBinding,
     document: <RhwpWrap as DocumentEngine>::Document,
+    distribution: Option<crate::document_security::DistributionLimits>,
 }
 
 #[cfg(windows)]
@@ -80,6 +89,7 @@ pub(crate) struct Host {
     editing: Editing<RhwpWrap>,
     documents: HashMap<DocumentId, EngineDocument>,
     files: HashMap<DocumentId, FileBinding>,
+    security: HashMap<DocumentId, security::DocumentSecurity>,
 }
 
 impl Host {
@@ -161,6 +171,7 @@ impl Host {
             editing: Editing::new(factory::give()),
             documents: HashMap::new(),
             files: HashMap::new(),
+            security: HashMap::new(),
         }
     }
 
@@ -663,6 +674,19 @@ impl Host {
         self.editing.set_selected_sections_settings(document, version, first, last, settings)
     }
 
+    pub(crate) fn text_direction(
+        &self, version: DocumentVersion, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.editing.text_direction(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn set_text_direction(
+        &mut self, version: DocumentVersion, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_text_direction(document, version, target, direction, vertical_headers)
+    }
+
     pub(crate) fn set_selected_text_section_settings(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, settings: crate::SectionSettings,
     ) -> Result<EditReceipt, DocumentError> {
@@ -777,26 +801,32 @@ impl Host {
     pub(crate) fn prepare_file_open(&self, path: PathBuf) -> Result<PreparedFileOpen, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
         match self.engine().open(&bytes) {
-            Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document })),
+            Ok(document) => Ok(PreparedFileOpen::Plain(PreparedPlainFile { file, document, distribution: None })),
             Err(DocumentError::ProtectedDocument) if self.engine().is_password_protected(&bytes) =>
                 Ok(PreparedFileOpen::Protected(crate::ProtectedFileOpen::from_bound(file))),
+            Err(error @ DocumentError::ProtectedDocument) => self.prepare_distribution(file, &bytes, error),
             Err(error) => Err(FileError::Document(error)),
         }
     }
 
     #[cfg(windows)]
     pub(crate) fn attach_prepared_file(&mut self, prepared: PreparedPlainFile) -> Result<DocumentVersion, FileError> {
-        let PreparedPlainFile { file, document } = prepared;
+        let PreparedPlainFile { file, document, distribution } = prepared;
         let _source = file.hold_verified_source()?;
         let version = self.register(|editing, id| editing.create_from(id, document)).map_err(FileError::Document)?;
         self.files.insert(version.document, file);
+        self.note_protection(version, distribution);
         Ok(version)
     }
 
     pub(crate) fn open_file(&mut self, path: PathBuf) -> Result<DocumentVersion, FileError> {
         let (file, bytes) = FileBinding::open_existing(path)?;
-        let version = self.open_document(&bytes).map_err(FileError::Document)?;
+        let version = match self.open_document(&bytes) {
+            Err(error @ DocumentError::ProtectedDocument) => return self.open_distribution_file(file, &bytes, error),
+            opened => opened.map_err(FileError::Document)?,
+        };
         self.files.insert(version.document, file);
+        self.note_protection(version, None);
         Ok(version)
     }
 
@@ -1092,6 +1122,17 @@ impl Host {
         self.editing.insert_document(document, version, at, bytes)
     }
 
+    pub(crate) fn clip_read(&self, version: DocumentVersion, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.editing.clip_read(self.current_document(version)?, read)
+    }
+
+    pub(crate) fn clip_edit(
+        &mut self, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clip_edit(document, version, edit)
+    }
+
     pub(crate) fn insert_ole_object(&mut self, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_ole_object(document, version, at, storage, width, height, icon, link)
@@ -1125,6 +1166,25 @@ impl Host {
     pub(crate) fn set_ole_object_frame(&mut self, version: DocumentVersion, owner: crate::BodyObjectAddress, frame: &crate::model::OleFrame) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_ole_object_frame(document, version, owner, frame)
+    }
+
+    pub(crate) fn object_look(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.editing.object_look(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn object_fill_picture(&self, version: DocumentVersion, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.editing.object_fill_picture(self.current_document(version).ok()?, owner)
+    }
+
+    pub(crate) fn linked_text_boxes(
+        &self, version: DocumentVersion, owner: crate::BodyObjectAddress,
+    ) -> Result<(Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>), DocumentError> {
+        Ok(self.editing.linked_text_boxes(self.current_document(version)?, owner))
+    }
+
+    pub(crate) fn change_objects(&mut self, version: DocumentVersion, change: &crate::ObjectChange) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.change_objects(document, version, change)
     }
 
     pub(crate) fn insert_mail_merge_field(&mut self, version: DocumentVersion, at: TextPosition, name: &str) -> Result<EditReceipt, DocumentError> {
@@ -1475,6 +1535,58 @@ impl Host {
         self.editing.replace_story_characters(doc, version, replacements)
     }
 
+    pub(crate) fn text_look(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.editing.text_look(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn format_places(
+        &self, version: DocumentVersion, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.editing.format_places(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn highlighted_runs(&self, version: DocumentVersion) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.current_document(version).map(|document| self.editing.highlighted_runs(document)).unwrap_or_default()
+    }
+
+    pub(crate) fn tab_paragraphs(
+        &mut self, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.tab_paragraphs(doc, version, places, add)
+    }
+
+    pub(crate) fn apply_style_set(
+        &mut self, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_style_set(doc, version, entries)
+    }
+
+    pub(crate) fn numbering_spec(&self, version: DocumentVersion, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.editing.numbering_spec(self.current_document(version).ok()?, id)
+    }
+
+    pub(crate) fn picture_bullets(&self, version: DocumentVersion) -> Vec<(u16, Vec<u8>)> {
+        self.current_document(version).map(|document| self.editing.picture_bullets(document)).unwrap_or_default()
+    }
+
+    pub(crate) fn format_text(
+        &mut self, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.format_text(doc, version, request)
+    }
+
+    pub(crate) fn insert_in_story(
+        &mut self, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_in_story(doc, version, place, byte, object)
+    }
+
     pub(crate) fn delete_body_objects(&mut self, version: DocumentVersion, objects: &[BodyObjectAddress]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_body_objects(doc, version, objects)
@@ -1498,6 +1610,21 @@ impl Host {
         self.current_document(version).ok()
             .map(|document| self.engine().page_drawing_objects(document.document(), page))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn edit_object_geometry(
+        &mut self, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_object_geometry(doc, version, edit)
+    }
+
+    pub(crate) fn object_geometry(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        self.engine().object_geometry(self.current_document(version).ok()?.document(), object)
+    }
+
+    pub(crate) fn object_points(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.engine().object_points(self.current_document(version).ok()?.document(), object)
     }
 
     pub(crate) fn set_object_lock(
@@ -1538,7 +1665,16 @@ impl Host {
     }
 
     pub(crate) fn export_html(&self, version: DocumentVersion, title: &str) -> Option<String> {
+        self.check_export(version).ok()?;
         self.engine().export_html(self.current_document(version).ok()?.engine_document(), title)
+    }
+
+    pub(crate) fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
+        self.engine().conversion_hwpx(self.current_document(version).ok()?.engine_document())
+    }
+
+    pub(crate) fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        self.engine().document_copy(bytes, part, format)
     }
 
     pub(crate) fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
@@ -1578,6 +1714,32 @@ impl Host {
     pub(crate) fn set_document_summary(&mut self, version: DocumentVersion, values: &[String; 6]) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_document_summary(doc, version, values)
+    }
+
+    pub(crate) fn document_fonts(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        self.engine().document_fonts(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn document_picture_files(&self, version: DocumentVersion) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        self.engine().document_picture_files(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn custom_properties(&self, version: DocumentVersion) -> Result<Vec<(String, String)>, DocumentError> {
+        self.engine().custom_properties(self.current_document(version)?.engine_document())
+    }
+
+    pub(crate) fn set_custom_properties(
+        &mut self, version: DocumentVersion, properties: &[(String, String)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_custom_properties(doc, version, properties)
+    }
+
+    /// 압축 저장 for the next save; not an edit.
+    pub(crate) fn set_hwp_compression(&mut self, version: DocumentVersion, compressed: bool) -> Result<bool, DocumentError> {
+        let document = self.documents.get_mut(&version.document).filter(|document| document.version() == version)
+            .ok_or(DocumentError::StaleVersion)?;
+        self.editing.set_hwp_compression(document, compressed)
     }
 
     /// 문서 요약 a new document starts with; not an edit (see `EditingService::stamp_document_summary`).
@@ -2321,6 +2483,28 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.replace_inline_equation_script(doc, format, page, owner, original, script)
     }
 
+    pub(crate) fn insert_equation_in(
+        &mut self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_equation_in(document, version, place, byte, script)
+    }
+
+    pub(crate) fn set_equation_script(
+        &mut self, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_equation_script(document, version, path, script)
+    }
+
+    pub(crate) fn equation_script(&self, version: DocumentVersion, path: &crate::ObjectPath) -> Option<String> {
+        self.engine().equation_script(self.current_document(version).ok()?.engine_document(), path)
+    }
+
+    pub(crate) fn equations_at(&self, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        self.current_document(version).map(|document| self.engine().equations_at(document.engine_document(), place, byte)).unwrap_or_default()
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &mut self, version: DocumentVersion, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -2583,6 +2767,27 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_body_bookmark(document, version, address)
+    }
+
+    pub(crate) fn annotations(&self, version: DocumentVersion) -> Result<crate::annotations::Annotations, DocumentError> {
+        Ok(self.editing.annotations(self.current_document(version)?))
+    }
+
+    pub(crate) fn page_annotations(&self, version: DocumentVersion, page: u32) -> Result<crate::annotations::PageAnnotations, DocumentError> {
+        Ok(self.editing.page_annotations(self.current_document(version)?, page))
+    }
+
+    pub(crate) fn form_font(
+        &self, version: DocumentVersion, place: &crate::annotations::ControlPlace,
+    ) -> Result<Option<crate::annotations::FormFont>, DocumentError> {
+        Ok(self.editing.form_font(self.current_document(version)?, place))
+    }
+
+    pub(crate) fn edit_annotation(
+        &mut self, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_annotation(document, version, edit)
     }
 
     pub(crate) fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
@@ -3231,6 +3436,30 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn flip_table(&mut self, version: DocumentVersion, table: TableAddress, flip: u8) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.flip_table(document, version, table, flip)
+    }
+
+    pub(crate) fn table_grid(&self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.editing.table_grid(self.current_document(version)?, path)
+    }
+
+    pub(crate) fn table_sort_rows(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.editing.table_sort_rows(self.current_document(version)?, path, first, last)
+    }
+
+    pub(crate) fn apply_table_op(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_table_op(document, version, path, op)
+    }
+
+    pub(crate) fn insert_drawn_table(
+        &mut self, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_drawn_table(document, version, at, offset, size)
     }
 
     pub(crate) fn move_table_to_edge(&mut self, version: DocumentVersion, table: TableAddress, front: bool) -> Result<DocumentVersion, DocumentError> {
@@ -3996,6 +4225,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        self.check_export(version)?;
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)
     }
@@ -4473,10 +4703,12 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        self.check_export(version)?;
         self.editing.pdf(self.current_document(version)?, pages)
     }
 
     pub(crate) fn print_pdf(&self, version: DocumentVersion, pages: Range<u32>, omit: u8) -> Result<Vec<u8>, DocumentError> {
+        self.check_print(version)?;
         self.editing.print_pdf(self.current_document(version)?, pages, omit)
     }
 
@@ -4487,6 +4719,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn preview_pdf_pages(
         &self, version: DocumentVersion, pages: &[u32],
     ) -> Result<Vec<u8>, DocumentError> {
+        self.check_print(version)?;
         self.editing.preview_pdf_pages(self.current_document(version)?, pages)
     }
 
@@ -4777,6 +5010,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.current_document(version)?;
         self.documents.remove(&version.document);
         self.files.remove(&version.document);
+        self.security.remove(&version.document);
         Ok(())
     }
 }

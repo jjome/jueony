@@ -1,6 +1,8 @@
 //! Reading and applying the 글자 모양 (character shape) of the selected body text.
 
 use super::*;
+use super::text_format::is_caret;
+use jueony_editor_native::text_format::{CharacterChange, FormatRequest, FormatTarget, TextLook};
 use jueony_editor_native::{BodyScript, BodyUnderline, DocumentId, FontSlant, FontWeight};
 
 /// The character shape shown and edited by the 글자 모양 dialog.
@@ -31,6 +33,8 @@ pub(crate) struct CharacterShape {
 pub(crate) struct CharacterShapeTarget {
     version: DocumentVersion,
     range: TextRange,
+    /// Where it is when that is no single body paragraph (a cell, an F5 block, a text box, …).
+    story: Option<FormatTarget>,
     pub(crate) shape: CharacterShape,
     /// Font declarations per language slot: (id, name).
     pub(crate) fonts: Vec<Vec<(u16, String)>>,
@@ -39,7 +43,7 @@ pub(crate) struct CharacterShapeTarget {
 /// A 글자 모양 chosen at the caret with nothing selected, waiting for typing.
 #[derive(Clone, Debug)]
 pub(crate) struct PendingShape {
-    at: TextPosition,
+    at: FormatTarget,
     document: DocumentId,
     /// The shape the typed text would otherwise get.
     before: CharacterShape,
@@ -50,17 +54,14 @@ impl Preview {
     /// The shape waiting at the caret, if the caret is still where it was chosen.
     fn pending_shape_here(&self) -> Option<CharacterShape> {
         let pending = self.pending_shape.as_ref()?;
-        (self.cell_focus.is_none() && pending.document == self.version.document
-            && pending.at == TextPosition { paragraph: self.caret.paragraph, byte: self.caret.byte }
-            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty()))
+        (pending.document == self.version.document && self.format_target().ok().as_ref() == Some(&pending.at))
             .then(|| pending.after.clone())
     }
 
     /// With only a caret, changes the shape the next typing gets and returns true;
     /// with a selection returns false so the caller changes the selected text.
     pub(super) fn change_caret_shape(&mut self, change: impl FnOnce(&mut CharacterShape)) -> bool {
-        let empty = matches!(self.selected_bytes(), Ok(None)) || matches!(self.selected_bytes(), Ok(Some(ref bytes)) if bytes.is_empty());
-        if !empty || self.cell_focus.is_some() {
+        if !self.format_target().is_ok_and(|target| is_caret(&target)) {
             return false;
         }
         let Ok(target) = self.character_shape_target() else { return false };
@@ -74,24 +75,28 @@ impl Preview {
     /// Typing anywhere else drops it, as moving the caret does in Hangul.
     pub(super) fn give_pending_shape(&mut self, start: usize) {
         let Some(pending) = self.pending_shape.clone() else { return };
-        if self.cell_focus.is_some() || pending.document != self.version.document
-            || pending.at.paragraph != self.caret.paragraph || pending.at.byte != start || self.caret.byte <= start
-        {
+        let typed = self.typed_range(&pending.at, start).filter(|_| pending.document == self.version.document);
+        let Some(typed) = typed else {
             self.pending_shape = None;
             return;
-        }
-        let range = TextRange { paragraph: pending.at.paragraph, bytes: start..self.caret.byte };
-        let target = CharacterShapeTarget { version: self.version, range, shape: pending.before.clone(), fonts: Vec::new() };
+        };
+        let range = TextRange { paragraph: self.caret.paragraph, bytes: start..self.caret.byte };
+        let story = (!matches!(typed, FormatTarget::Body { .. })).then_some(typed);
+        let target = CharacterShapeTarget { version: self.version, range, story, shape: pending.before.clone(), fonts: Vec::new() };
         self.apply_character_shape(&target, &pending.after);
     }
 
     /// The caret's font name, size (hundredths of a point) and line spacing for the format bar.
     /// The caret paragraph's style name, for the format bar's style box.
     pub(crate) fn caret_style_name(&self) -> Option<String> {
-        if self.cell_focus.is_some() {
+        let story = self.story_format_target();
+        if story.is_none() && self.cell_focus.is_some() {
             return None;
         }
-        let id = self.editor.paragraph_style(self.version, self.caret.paragraph).ok()?;
+        let id = match story {
+            Some(target) => self.look_at(&target).ok()?.style,
+            None => self.editor.paragraph_style(self.version, self.caret.paragraph).ok()?,
+        };
         self.editor.paragraph_style_declarations(self.version).ok()?
             .into_iter().find(|(style, _)| *style == id).map(|(_, name)| name)
     }
@@ -103,6 +108,11 @@ impl Preview {
     /// The caret's font in language `slot`, its size and its line spacing.
     pub(crate) fn caret_format_summary_in(&self, slot: usize) -> Option<(String, i32, i32)> {
         let slot = slot.min(6);
+        if self.story_format_target().is_some() {
+            let target = self.character_shape_target().ok()?;
+            let name = target.fonts[slot].iter().find(|(id, _)| *id == target.shape.fonts[slot]).map(|(_, name)| name.clone())?;
+            return Some((name, target.shape.size, self.format_look().ok()?.line_spacing));
+        }
         if self.cell_focus.is_some() {
             return None;
         }
@@ -118,12 +128,18 @@ impl Preview {
 
     /// The selected body text and its current character shape.
     pub(crate) fn character_shape_target(&self) -> Result<CharacterShapeTarget, DocumentError> {
+        if let Some(target) = self.story_format_target() {
+            return self.story_shape_target(target);
+        }
         if self.cell_focus.is_some() {
             return Err(DocumentError::Unsupported);
         }
-        // Without a selection the dialog still opens on the caret's shape, as in Hangul.
-        let bytes = self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte);
-        let range = TextRange { paragraph: self.caret.paragraph, bytes };
+        // Without a selection the dialog still opens on the caret's shape, as in Hangul. A block
+        // over paragraphs shows its first letter's.
+        let range = match self.block_first_letter() {
+            Some(at) => TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte + 1 },
+            None => TextRange { paragraph: self.caret.paragraph, bytes: self.selected_bytes()?.unwrap_or(self.caret.byte..self.caret.byte) },
+        };
         let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
         let format = self.editor.body_character_format_at(self.version, at)?;
         let color = self.editor.body_text_color_at(self.version, at)?;
@@ -147,22 +163,17 @@ impl Preview {
             None => shape,
         };
         let fonts = (0..7).map(|language| self.editor.font_declarations(self.version, language).unwrap_or_default()).collect();
-        Ok(CharacterShapeTarget { version: self.version, range, shape, fonts })
+        Ok(CharacterShapeTarget { version: self.version, range, story: None, shape, fonts })
     }
 
-    /// 형광펜: shades the target's text with `rgb`; white removes the shade.
-    pub(crate) fn apply_highlight(&mut self, target: &CharacterShapeTarget, rgb: [u8; 3]) {
-        if target.version != self.version {
-            return self.show_notice("문서가 바뀌어 형광펜을 칠하지 않았습니다.");
-        }
-        if target.range.bytes.is_empty() {
-            return self.show_notice("형광펜을 칠할 본문을 먼저 선택하세요.");
-        }
-        match self.editor.set_body_shade_color(self.version, target.range.clone(), rgb) {
-            Ok(version) if version != self.version => self.refresh_formatted_body(version),
-            Ok(_) => {}
-            Err(_) => self.show_notice("이 본문에는 형광펜을 칠할 수 없습니다."),
-        }
+    fn story_shape_target(&self, target: FormatTarget) -> Result<CharacterShapeTarget, DocumentError> {
+        let shape = match self.pending_shape_here().filter(|_| is_caret(&target)) {
+            Some(pending) => pending,
+            None => shape_of(&self.look_at(&target)?),
+        };
+        let fonts = (0..7).map(|language| self.editor.font_declarations(self.version, language).unwrap_or_default()).collect();
+        let range = TextRange { paragraph: self.caret.paragraph, bytes: self.caret.byte..self.caret.byte };
+        Ok(CharacterShapeTarget { version: self.version, range, story: Some(target), shape, fonts })
     }
 
     /// Applies every property of `after` that differs from the target's shape.
@@ -171,16 +182,32 @@ impl Preview {
             return self.show_notice("문서가 바뀌어 글자 모양을 적용하지 않았습니다.");
         }
         let before = &target.shape;
+        if self.apply_block_character_shape(before, after) {
+            return;
+        }
         let range = target.range.clone();
-        if range.bytes.is_empty() {
+        let caret = match &target.story {
+            Some(story) => is_caret(story).then(|| story.clone()),
+            None => range.bytes.is_empty().then(|| {
+                let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+                FormatTarget::Body { start: at, end: at }
+            }),
+        };
+        if let Some(at) = caret {
             // As in Hangul, a change with nothing selected applies to the text typed next here.
-            let at = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
             let base = self.pending_shape.as_ref()
                 .filter(|pending| pending.at == at && pending.document == self.version.document)
                 .map_or_else(|| before.clone(), |pending| pending.before.clone());
             self.pending_shape = (*after != base).then(|| PendingShape {
                 at, document: self.version.document, before: base, after: after.clone(),
             });
+            return;
+        }
+        if let Some(story) = &target.story {
+            let request = FormatRequest::characters(story.clone(), change_between(before, after));
+            if self.apply_format(&request).is_err() {
+                self.show_notice("이 글자에는 글자 모양을 적용할 수 없습니다.");
+            }
             return;
         }
         let mut version = self.version;
@@ -245,9 +272,51 @@ impl Preview {
         if version != self.version {
             self.refresh_formatted_body(version);
         }
-        if failed {
+        // What the one-paragraph edits refuse goes through the edit every story uses.
+        let body = |byte| TextPosition { paragraph: range.paragraph, byte };
+        let whole = FormatTarget::Body { start: body(range.bytes.start), end: body(range.bytes.end) };
+        if failed && self.apply_format(&FormatRequest::characters(whole, change_between(before, after))).is_err() {
             self.show_notice("일부 글자 모양은 이 문서에 적용할 수 없습니다.");
         }
+    }
+}
+
+fn shape_of(look: &TextLook) -> CharacterShape {
+    CharacterShape {
+        size: look.size,
+        fonts: look.fonts,
+        bold: look.bold,
+        italic: look.italic,
+        underline: look.underline,
+        strike: look.strike,
+        script: look.script,
+        color: look.color,
+        metrics: look.metrics,
+        effects: Some(look.effects),
+        shade: Some(look.shade),
+        decoration: Some(look.frame),
+    }
+}
+
+/// What turns `before` into `after`, setting by setting.
+fn change_between(before: &CharacterShape, after: &CharacterShape) -> CharacterChange {
+    fn changed<T: PartialEq + Copy>(before: T, after: T) -> Option<T> {
+        (before != after).then_some(after)
+    }
+    CharacterChange {
+        bold: changed(before.bold, after.bold),
+        italic: changed(before.italic, after.italic),
+        underline: changed(before.underline, after.underline),
+        strike: changed(before.strike, after.strike),
+        script: changed(before.script, after.script),
+        size: changed(before.size, after.size),
+        fonts: std::array::from_fn(|slot| changed(before.fonts[slot], after.fonts[slot])),
+        color: changed(before.color, after.color),
+        shade: after.shade.filter(|shade| Some(*shade) != before.shade),
+        metrics: (before.metrics != after.metrics).then_some((before.metrics, after.metrics)),
+        effects: before.effects.zip(after.effects).filter(|(before, after)| before != after),
+        frame: after.decoration.filter(|frame| Some(*frame) != before.decoration),
+        ..Default::default()
     }
 }
 

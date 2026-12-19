@@ -265,12 +265,18 @@ impl Preview {
     }
 
     pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
-        self.check_body_style_target()?;
+        let shared = self.story_format_target().is_some();
+        if !shared {
+            self.check_body_style_target()?;
+        }
         let (_, declarations) = self.stored_body_styles()?;
         let mut matching = declarations.iter().filter(|(_, label)| label == name);
         let Some((id, _)) = matching.next() else { return Err(DocumentError::InvalidRange) };
         if matching.next().is_some() {
             return Err(DocumentError::InvalidRange);
+        }
+        if shared {
+            return self.apply_style_id(*id).map(|_| ());
         }
         let version = self.editor.set_paragraph_style(self.version, self.caret.paragraph, *id)?;
         if version != self.version {

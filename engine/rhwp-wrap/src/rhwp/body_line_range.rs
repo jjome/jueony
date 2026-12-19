@@ -17,7 +17,11 @@ impl EngineDocument {
         &self, page: u32, at: TextPosition,
     ) -> Option<(Range<usize>, Option<CaretRect>)> {
         let line = self.visible_body_line(page, at)?;
-        let end = line.wrapped_end.map(|(x, y, height)| CaretRect { page_index: page, x, y, height });
+        // In a vertical section the line was read on the page lying on its side.
+        let end = line.wrapped_end.map(|(x, y, height)| match self.core.vertical_page_width(page) {
+            Some(width) => CaretRect { page_index: page, x: width - y - height, y: x, height, turned: true },
+            None => CaretRect { page_index: page, x, y, height, turned: false },
+        });
         Some((line.bytes, end))
     }
 
@@ -25,7 +29,7 @@ impl EngineDocument {
         &self, page: u32, viewport: Rect, end: bool,
     ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
         let sections = &self.core.document().sections;
-        if sections.len() != 1 || sections[0].section_def.text_direction != 0
+        if sections.len() != 1
             || self.section_columns(0).ok()?.0 != 1
         {
             return None;
@@ -94,7 +98,7 @@ impl EngineDocument {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).ok()?;
         let source = paragraph.text.as_str();
         let scalar = source.get(..at.byte)?.chars().count();
-        let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
+        let tree = self.core.body_page_render_tree(page).ok()?;
         let line = first_text_line(&tree.root, at)?;
         let mut origin = None;
         for child in line.children.iter().filter(|node| visible(node)) {
@@ -133,11 +137,11 @@ impl EngineDocument {
         let source = paragraph.text.as_str();
         let section = self.core.document().sections.get(at.paragraph.section)?;
         if source.is_empty() || source.len() > 128 * 1024 || !source.is_char_boundary(at.byte)
-            || section.section_def.text_direction != 0 || self.section_columns(at.paragraph.section).ok()?.0 != 1
+            || self.section_columns(at.paragraph.section).ok()?.0 != 1
         {
             return None;
         }
-        let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
+        let tree = self.core.body_page_render_tree(page).ok()?;
         projected_body_line(&tree.root, source, at)
     }
 }

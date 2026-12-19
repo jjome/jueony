@@ -99,6 +99,10 @@ pub(crate) enum MenuCommand {
     RemoveBodyPage = 1620,
     CaptureBodyPageText = 1621,
     PasteBodyPageText = 1622,
+    /// Hangul's 쪽 복사하기, 쪽 붙이기 and 쪽 지우기: whole pages with their tables, pictures and notes.
+    CopyPage = 10200,
+    PastePage = 10201,
+    DeletePage = 10202,
     HideBodyPage = 1623,
     PasteBodyPageWeight = 1624,
     CaptureInlinePng = 1625,
@@ -172,10 +176,25 @@ pub(crate) enum MenuCommand {
     AllSectionsPageSetup = 1549,
     DeleteBodyMemo = 1559,
     FindBodyMemo = 1560,
+    /// 모든 메모 표시, 메모 안내선 표시, 메모 내용 보기 and 메모 모양.
+    ToggleMemos = 11100,
+    ToggleMemoGuides = 11101,
+    ToggleMemoPane = 11102,
+    MemoShapeDialog = 11103,
     PreviousBodyMemo = 1561,
     NextBodyMemo = 1562,
     PreviousFootnote = 1563,
     NextFootnote = 1564,
+    /// 이전/다음 주석 of either kind, 주석 지우기, 각주/미주 변환, 주석 저장하기 and 번호 다시 삽입.
+    PreviousNote = 11120,
+    NextNote = 11121,
+    DeleteNote = 11122,
+    ConvertNote = 11123,
+    ConvertFootnotes = 11124,
+    ConvertEndnotes = 11125,
+    ExchangeNotes = 11126,
+    SaveNotes = 11127,
+    RestoreNoteNumber = 11128,
     AddEndnote = 1935,
     AddFootnote = 1565,
     SectionLineNumbers = 1566,
@@ -252,10 +271,26 @@ pub(crate) enum MenuCommand {
     ModelColumnWidthMm = 1977,
     /// G049: equal row heights over a full-width block through the Agent.
     ModelEqualRows = 1978,
+    /// 블록 저장, 한글 97 문서로 저장하기, 모바일 최적화 문서로 저장하기, PDF·그림을 오피스 문서로 변환하기.
+    SaveBlock = 11300,
+    SaveHangul97 = 11301,
+    SavePhoneCopy = 11302,
+    ConvertPdf = 11303,
+    ConvertPictures = 11304,
     ImportDocxCopy = 1801,
     SavePasswordCopy = 1851,
     // R05: 열린 평문 원본을 같은 경로의 암호 원본으로 바꾼다.
     ProtectOriginal = 1854,
+    /// 보안 › 문서 암호 변경/해제 of the open document.
+    ChangeDocumentPassword = 11600,
+    /// 배포용 문서로 저장, 배포용 문서 편집 and 배포용 문서 암호 변경/해제.
+    SaveDistribution = 11601,
+    EditDistribution = 11602,
+    ChangeDistributionPassword = 11603,
+    /// 문서 보안 설정: the 보안 수준 of opened documents.
+    DocumentSecurityLevel = 11604,
+    /// 쓰기 암호 입력: a document opened read-only for want of its 쓰기 암호 becomes editable.
+    UnlockWriting = 11609,
     // R05: 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보고 버리거나 둔다.
     ResolveInterruptedConversions = 1855,
     ImportPdfCopy = 1802,
@@ -429,6 +464,48 @@ pub(crate) enum MenuCommand {
     SelectBlockRows = 2176,
     QuickHangingIndent = 2177,
     NormalCharacterShape = 2178,
+    /// 서식's direct commands (window_text_format.rs), 10400 to 10449.
+    HighlightText = 10400,
+    RemoveHighlight = 10401,
+    HighlightColour = 10402,
+    PreviousHighlight = 10403,
+    NextHighlight = 10404,
+    NarrowerSpacing = 10405,
+    WiderSpacing = 10406,
+    NarrowerRatio = 10407,
+    WiderRatio = 10408,
+    CharacterBorder = 10409,
+    Strikethrough = 10410,
+    TextColourBlack = 10411,
+    TextColourRed = 10412,
+    TextColourBlue = 10413,
+    TextColourPurple = 10414,
+    TextColourGreen = 10415,
+    TextColourYellow = 10416,
+    TextColourCyan = 10417,
+    TextColourWhite = 10418,
+    SingleLineInput = 10420,
+    KeepWithNextParagraph = 10421,
+    ProtectParagraph = 10422,
+    ToggleNumbering = 10423,
+    ToggleBullet = 10424,
+    TogglePictureBullet = 10425,
+    BulletDialog = 10426,
+    PictureBulletDialog = 10427,
+    InsertLineTabs = 10428,
+    RemoveLineTabs = 10429,
+    StyleMadang = 10430,
+    InsertTableGrid = 10431,
+    ApplyStyle11 = 10440,
+    ApplyStyle12 = 10441,
+    ApplyStyle13 = 10442,
+    ApplyStyle14 = 10443,
+    ApplyStyle15 = 10444,
+    ApplyStyle16 = 10445,
+    ApplyStyle17 = 10446,
+    ApplyStyle18 = 10447,
+    ApplyStyle19 = 10448,
+    ApplyStyle20 = 10449,
     InsertColumnBreak = 2179,
     PreviousCaretPosition = 2180,
     NextCaretPosition = 2181,
@@ -500,6 +577,13 @@ pub(crate) enum MenuCommand {
     InsertFormComboBox = 2422,
     InsertFormRadioButton = 2423,
     InsertFormEdit = 2424,
+    /// 목록 상자, 스크롤 막대, 양식 편집 상태, 양식 개체 속성, 양식 글자 모양 and 라디오 그룹 묶기.
+    InsertFormListBox = 11110,
+    InsertFormScrollBar = 11111,
+    FormDesignMode = 11112,
+    FormProperties = 11113,
+    FormCharacterShape = 11114,
+    FormRadioGroup = 11115,
     /// Hangul's 하이퍼링크 (Ctrl+K,H): links the selection or new text to a web address.
     InsertHyperlink = 2425,
     /// Hangul's 새 번호로 시작: restarts a numbering at the caret.
@@ -544,6 +628,8 @@ pub(crate) enum MenuCommand {
     IndexMark = 2450,
     /// Hangul's 보안 tab: 개인 정보 찾아서 보호, 보호 해제 and 보호 암호 변경.
     PrivacyProtect = 2451,
+    /// 선택 글자 보호.
+    PrivacyProtectSelection = 11605,
     PrivacyRelease = 2452,
     PrivacyPasswordChange = 2453,
     /// 낱말 사전 (Hangul: 한컴 사전).
@@ -560,6 +646,36 @@ pub(crate) enum MenuCommand {
     ShapeArc = 2462,
     ShapePolygon = 2463,
     ShapeCurve = 2464,
+    /// The rest of Hangul's 도형 tools, each drawn by dragging, and what changes a drawn one.
+    ShapeFreeLine = 10800,
+    ShapeRoundRectangle = 10801,
+    ShapePalette = 10802,
+    DrawContinuously = 10803,
+    ConnectorStraight = 10804,
+    ConnectorStraightArrow = 10805,
+    ConnectorStraightBoth = 10806,
+    ConnectorBent = 10807,
+    ConnectorBentArrow = 10808,
+    ConnectorBentBoth = 10809,
+    ConnectorCurved = 10810,
+    ConnectorCurvedArrow = 10811,
+    ConnectorCurvedBoth = 10812,
+    ConnectorToStraight = 10813,
+    ConnectorToBent = 10814,
+    ConnectorToCurved = 10815,
+    ConnectorNoArrow = 10816,
+    ConnectorOneArrow = 10817,
+    ConnectorTwoArrows = 10818,
+    EditPolygonPoints = 10820,
+    TogglePolygonClosed = 10821,
+    NextObject = 10822,
+    PreviousObject = 10823,
+    GridSettings = 10824,
+    ToggleDrawingGuides = 10826,
+    ToggleObjectGuides = 10827,
+    ObjectGuideSettings = 10828,
+    /// 그림 넣기 with 마우스로 크기 지정.
+    InsertPictureByDrag = 10830,
     /// Hangul's 교정 부호 marks that wrap selected text, in Jueony's engine order.
     ProofMarkClipping = 2465,
     ProofMarkChange = 2466,
@@ -616,6 +732,27 @@ pub(crate) enum MenuCommand {
     /// 쪽 탭의 세로·가로: turn the current section's paper without the dialog.
     PagePortrait = 2484,
     PageLandscape = 2485,
+    /// 쪽 여백 목록; 사용자 정의 opens 편집 용지.
+    PageMarginsBasic = 10300,
+    PageMarginsNarrow = 10301,
+    PageMarginsNormal = 10302,
+    PageMarginsWide = 10303,
+    PageMarginsCustom = 10304,
+    /// 단 목록's 셋, 왼쪽 and 오른쪽 (하나 and 둘 are `SectionOneColumn` and `SectionTwoColumns`).
+    SectionThreeColumns = 10305,
+    SectionLeftColumns = 10306,
+    SectionRightColumns = 10307,
+    /// 줄 번호 표시 and 현재 문단 건너뜀 (줄 번호 설정 is `SectionLineNumbers`).
+    LineNumbersShow = 10308,
+    LineNumbersSkipParagraph = 10309,
+    /// 왼쪽 단으로 이동 (Ctrl+Alt+←), 오른쪽 단으로 이동 (Ctrl+Alt+→).
+    MoveToLeftColumn = 10310,
+    MoveToRightColumn = 10311,
+    /// 쪽 번호 넣기 at the caret: 현재 쪽 번호, 전체 쪽수, 현재 쪽/전체 쪽수, and the dialog with the shapes.
+    InsertCurrentPageNumber = 10312,
+    InsertPageCount = 10313,
+    InsertPageNumberOfCount = 10314,
+    InsertPageNumberDialog = 10315,
     /// 검토 탭의 원본 및 변경 내용 보기.
     ShowOriginalWithChanges = 2486,
     /// 표마당: a look for the whole table.
@@ -632,8 +769,93 @@ pub(crate) enum MenuCommand {
     GoTo = 2492,
     /// 표/셀 속성: the table's margins, caption, fill, page breaks and padding.
     TableProperties = 2493,
+    /// 셀 테두리: the line last chosen on the cells' edges ([`crate::cell_menu`]).
+    CellBorderAll = 10500,
+    CellBorderOutside = 10501,
+    CellBorderInside = 10502,
+    CellBorderInsideHorizontal = 10503,
+    CellBorderInsideVertical = 10504,
+    CellBorderTop = 10505,
+    CellBorderBottom = 10506,
+    CellBorderLeft = 10507,
+    CellBorderRight = 10508,
+    CellDiagonalDown = 10509,
+    CellDiagonalUp = 10510,
+    CellBorderNone = 10511,
+    CellLineKind = 10512,
+    CellLineWidth = 10513,
+    CellLineColour = 10514,
+    /// 셀 테두리/배경: 각 셀마다 적용 (L), 하나의 셀처럼 적용 (B) and its 배경 tab (C).
+    CellLookEach = 10515,
+    CellLookAsOne = 10516,
+    CellFillDialog = 10517,
+    CellFillColour = 10518,
+    CellFillNone = 10519,
+    CellShadeMore = 10520,
+    CellShadeLess = 10521,
+    /// 셀 정렬.
+    CellAlignTopLeft = 10522,
+    CellAlignTopCentre = 10523,
+    CellAlignTopRight = 10524,
+    CellAlignMiddleLeft = 10525,
+    CellAlignMiddleCentre = 10526,
+    CellAlignMiddleRight = 10527,
+    CellAlignBottomLeft = 10528,
+    CellAlignBottomCentre = 10529,
+    CellAlignBottomRight = 10530,
+    CellVerticalTop = 10531,
+    CellVerticalMiddle = 10532,
+    CellVerticalBottom = 10533,
+    /// 셀 안 여백 and 표 바깥 여백 presets and dialogs.
+    CellMarginNone = 10534,
+    CellMarginNarrow = 10535,
+    CellMarginNormal = 10536,
+    CellMarginWide = 10537,
+    CellMarginDialog = 10538,
+    TableInnerMarginDialog = 10539,
+    TableMarginNone = 10540,
+    TableMarginNarrow = 10541,
+    TableMarginNormal = 10542,
+    TableMarginWide = 10543,
+    TableMarginDialog = 10544,
+    /// 캡션 넣기 at its eight places, 캡션 없음 and 캡션 번호 넣기.
+    CaptionTop = 10545,
+    CaptionBottom = 10546,
+    CaptionLeftTop = 10547,
+    CaptionLeftMiddle = 10548,
+    CaptionLeftBottom = 10549,
+    CaptionRightTop = 10550,
+    CaptionRightMiddle = 10551,
+    CaptionRightBottom = 10552,
+    CaptionNone = 10553,
+    CaptionNumber = 10554,
     /// 표 뒤집기: mirror or turn the table.
     TableFlip = 2494,
+    /// 줄/칸 추가하기 (Alt+Insert) and 줄/칸 지우기 (Alt+Delete).
+    InsertTableStrips = 10600,
+    DeleteTableStrips = 10601,
+    /// 셀 지우기 (Ctrl+E on a block): the contents, or the cells with them.
+    DeleteTableCells = 10602,
+    /// 셀 나누기 (S): the window with rows, columns and Hangul's two choices.
+    SplitTableCells = 10603,
+    /// 블록 합계·평균·곱 (Ctrl+Shift+S·A·P on a cell block).
+    TableBlockSum = 10604,
+    TableBlockAverage = 10605,
+    TableBlockProduct = 10606,
+    /// 표 그리기 and 표 지우개: on until Esc or the command again.
+    DrawTable = 10607,
+    EraseTable = 10608,
+    /// 표 자동 채우기 (A) and 자동 채우기 내용.
+    AutoFillTable = 10609,
+    AutoFillContents = 10610,
+    /// 블록 계산 on selected text.
+    TextBlockSum = 10611,
+    TextBlockAverage = 10612,
+    /// 줄 높이·칸 너비 늘이기·줄이기 (Ctrl+arrow on a cell block).
+    TallerTableRows = 10613,
+    ShorterTableRows = 10614,
+    WiderTableColumns = 10615,
+    NarrowerTableColumns = 10616,
     /// 문서 끼워 넣기 (Ctrl+O): another HWP or HWPX file's body goes in at the caret.
     InsertDocument = 2495,
     /// 한자 단어 등록 (Ctrl+Alt+F9): the user's Hangul → Hanja words for 한자로 바꾸기.
@@ -658,10 +880,28 @@ pub(crate) enum MenuCommand {
     RunKeyMacro = 2503,
     /// 스크립트 매크로 중지 (Alt+Shift+X): end the macro being recorded.
     StopKeyMacro = 2504,
+    /// 스크립트 매크로 일시 중지, and going on again.
+    PauseKeyMacro = 11606,
+    /// 스크립트 매크로 보안 설정.
+    MacroSecurityLevel = 11607,
+    /// The scripts the open document carries.
+    DocumentMacros = 11608,
     /// 새 문서 (Alt+N): a blank document in a new Jueony window, as Hangul opens one.
     NewWindow = 2510,
     /// 문서 정보 (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계.
     DocumentInfo = 2511,
+    /// 워터마크: 인쇄 on its 워터마크 tab.
+    PrintWatermark = 11500,
+    /// 그림으로 저장하기: pages as PNG, JPEG, BMP, GIF or TIFF files.
+    SavePagesAsPictures = 11501,
+    /// 저장 설정: 환경 설정's 파일 values on their own.
+    SaveSettings = 11502,
+    /// 문서 시작 도우미.
+    StartAssistant = 11503,
+    /// 도움말 (F1): Jueony's own help pages.
+    HelpPages = 11504,
+    /// Jueony 정보: version, build, engine and notices.
+    AboutJueony = 11505,
     /// 문서마당 (Ctrl+Alt+N): Jueony's templates and the active 업무's 기관 양식.
     DocumentMadang = 2512,
     /// 날짜/시간 문자열 (Ctrl+K,D): today in the last 날짜/시간 형식, with no dialog.
@@ -678,6 +918,12 @@ pub(crate) enum MenuCommand {
     HeaderFooterDialog = 2531,
     /// 구역 설정 (Ctrl+N,G): 캐럿이 있는 구역의 시작 번호·간격·감추기.
     SectionSettings = 2532,
+    /// 글자 방향: 가로쓰기, 세로쓰기(영문 눕힘), 세로쓰기(영문 세움) of the cells, the text box or the
+    /// section the caret is in, and the window with 적용 범위.
+    TextDirectionHorizontal = 11000,
+    TextDirectionRotatedLatin = 11001,
+    TextDirectionUprightLatin = 11002,
+    TextDirectionSettings = 11003,
     /// 문단 번호 모양 (Ctrl+K,N): 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다.
     NumberBulletDialog = 2533,
     /// 전체 화면 (Ctrl+G,Z): the title row, menu row and toolbox give way to the document; the
@@ -727,6 +973,89 @@ pub(crate) enum MenuCommand {
     /// 개체 묶기 (G) and 개체 풀기 (U) on 개체 선택's chosen objects.
     GroupObjects = 2662,
     UngroupObjects = 2663,
+    /// 개체 속성, 선, 채우기, 그림자, 글상자, 회전, 배치, 맞춤 and 그림 commands (`object_commands`).
+    ObjectProperties = 10700,
+    ObjectLineProperties = 10701,
+    ObjectFillProperties = 10702,
+    ObjectShadowProperties = 10703,
+    ObjectTextBoxProperties = 10704,
+    PictureEffectProperties = 10705,
+    ObjectLineColour = 10706,
+    ObjectLineWidth = 10707,
+    ObjectLineKind = 10708,
+    ObjectArrowKind = 10709,
+    ObjectFillColour = 10711,
+    ObjectNoFill = 10712,
+    ObjectShadeLighter = 10713,
+    ObjectShadeDarker = 10714,
+    ObjectPattern = 10715,
+    ObjectGradation = 10716,
+    ObjectShadowKind = 10717,
+    ObjectShadowLeft = 10718,
+    ObjectShadowRight = 10719,
+    ObjectShadowUp = 10720,
+    ObjectShadowDown = 10721,
+    ObjectShadowColour = 10722,
+    TextBoxMargins = 10723,
+    TextBoxAlignTop = 10724,
+    TextBoxAlignMiddle = 10725,
+    TextBoxAlignBottom = 10726,
+    ObjectSizeProtect = 10728,
+    ObjectDescription = 10729,
+    ObjectRotateLeft = 10730,
+    ObjectRotateRight = 10731,
+    ObjectRotateAngle = 10732,
+    ObjectFlipHorizontal = 10733,
+    ObjectFlipVertical = 10734,
+    ObjectSkewLeft = 10735,
+    ObjectSkewRight = 10736,
+    ObjectSkewUp = 10737,
+    ObjectSkewDown = 10738,
+    ObjectTurnReset = 10739,
+    ObjectTreatAsChar = 10740,
+    ObjectWrapSquare = 10741,
+    ObjectWrapTopBottom = 10742,
+    ObjectWrapFront = 10743,
+    ObjectWrapBehind = 10744,
+    ObjectForward = 10745,
+    ObjectToFront = 10746,
+    ObjectBackward = 10747,
+    ObjectToBack = 10748,
+    ObjectSameWidth = 10750,
+    ObjectSameHeight = 10751,
+    ObjectSameSize = 10752,
+    ObjectAlignTop = 10753,
+    ObjectAlignMiddle = 10754,
+    ObjectAlignBottom = 10755,
+    ObjectAlignLeft = 10756,
+    ObjectAlignCenter = 10757,
+    ObjectAlignRight = 10758,
+    ObjectSpreadAcross = 10759,
+    ObjectSpreadDown = 10760,
+    CopyObjectLook = 10761,
+    PasteObjectLook = 10762,
+    SetNewObjectLook = 10763,
+    ResetNewObjectLook = 10764,
+    ShapeAddText = 10765,
+    RemoveTextBox = 10766,
+    LinkTextBoxes = 10767,
+    UnlinkTextBoxes = 10768,
+    PreviousTextBox = 10769,
+    NextTextBox = 10770,
+    PictureCrop = 10775,
+    PictureOriginal = 10776,
+    PictureBrightness = 10777,
+    PictureContrast = 10778,
+    PictureGrayscale = 10779,
+    PictureBlackWhite = 10780,
+    PictureWatermark = 10781,
+    PictureTransparency = 10782,
+    PictureShadow = 10783,
+    PictureReflection = 10784,
+    PictureGlow = 10785,
+    PictureSoftEdge = 10786,
+    PictureMargins = 10787,
+    PictureStyle = 10788,
     /// 계산식 (표 > 계산식, Ctrl+N,F): Hangul 2024's 계산식 window for the caret cell, which also
     /// opens on 고치기 in a cell holding a 계산식.
     TableFormula = 2820,
@@ -739,6 +1068,34 @@ pub(crate) enum MenuCommand {
     /// 숨은 설명 (입력 > 주석 > 숨은 설명): a new 숨은 설명 at the caret, opened on its editing
     /// screen (Hangul 2024's `Comment`).
     InsertHiddenComment = 4870,
+    /// 바탕쪽 and 머리말/꼬리말 edited on the page, and 쪽 번호 넣기 (`window_story_screens`).
+    MasterPageEdit = 10900,
+    MasterPageKinds = 10901,
+    MasterKindBoth = 10902,
+    MasterKindOdd = 10903,
+    MasterKindEven = 10904,
+    MasterKindLast = 10905,
+    MasterKindPage = 10906,
+    MasterPreviousSection = 10907,
+    MasterNextSection = 10908,
+    MasterPrevious = 10909,
+    MasterNext = 10910,
+    MasterDelete = 10911,
+    MasterDeleteSection = 10912,
+    MasterDeleteAll = 10913,
+    MasterToFront = 10914,
+    MasterHideFirst = 10915,
+    MasterImport = 10916,
+    MasterLinkPrevious = 10917,
+    MasterOverlap = 10918,
+    MasterNewSection = 10919,
+    MasterShowMargins = 10920,
+    StoryScreenClose = 10921,
+    HeaderFooterPrevious = 10922,
+    HeaderFooterNext = 10923,
+    HeaderFooterDelete = 10924,
+    InsertPageNumberField = 10925,
+    InsertPageCountField = 10926,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -769,16 +1126,28 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NewWindow, w!("새 창에 새 문서\tAlt+N")),
         (MenuCommand::New, w!("새 문서\tCtrl+N")),
         (MenuCommand::DocumentMadang, w!("문서마당…\tCtrl+Alt+N")),
+        (MenuCommand::StartAssistant, w!("문서 시작 도우미…")),
         (MenuCommand::Open, w!("열기\tAlt+O")),
         (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+Alt+T")),
         (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
+        (MenuCommand::SaveBlock, w!("블록 저장…")),
+        (MenuCommand::SavePhoneCopy, w!("모바일 최적화 문서로 저장…")),
+        (MenuCommand::SaveHangul97, w!("한글 97 문서로 저장…")),
+        (MenuCommand::ConvertPdf, w!("PDF를 오피스 문서로 변환…")),
+        (MenuCommand::ConvertPictures, w!("그림을 오피스 문서로 변환…")),
         (MenuCommand::CurrentDocumentHistory, w!("현재 문서의 버전 이력…")),
         (MenuCommand::DocumentInfo, w!("문서 정보…\tCtrl+Q,I")),
         (MenuCommand::CompatibleDocument, w!("호환 문서…\tCtrl+N,D")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
-        (MenuCommand::ProtectOriginal, w!("원본에 암호 걸기…")),
+        (MenuCommand::ProtectOriginal, w!("문서 암호 설정(&W)...")),
+        (MenuCommand::ChangeDocumentPassword, w!("문서 암호 변경/해제(&R)...")),
+        (MenuCommand::UnlockWriting, w!("쓰기 암호 입력(&K)...")),
+        (MenuCommand::SaveDistribution, w!("배포용 문서로 저장(&B)...")),
+        (MenuCommand::EditDistribution, w!("배포용 문서 편집(&I)...")),
+        (MenuCommand::ChangeDistributionPassword, w!("배포용 문서 암호 변경/해제(&H)...")),
+        (MenuCommand::DocumentSecurityLevel, w!("문서 보안 설정(&S)...")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
@@ -792,11 +1161,42 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionSettings, w!("구역 설정...\tCtrl+N,G")),
+        (MenuCommand::TextDirectionHorizontal, w!("글자 방향: 가로쓰기")),
+        (MenuCommand::TextDirectionRotatedLatin, w!("글자 방향: 세로쓰기(영문 눕힘)")),
+        (MenuCommand::TextDirectionUprightLatin, w!("글자 방향: 세로쓰기(영문 세움)")),
+        (MenuCommand::TextDirectionSettings, w!("글자 방향 설정(&C)...")),
         (MenuCommand::PageBorderDialog, w!("쪽 테두리/배경...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::PageNumberPlacement, w!("쪽 번호 위치...\tCtrl+N,P")),
-        (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
+        (MenuCommand::SectionLineNumbers, w!("줄 번호 설정(&S)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
+        (MenuCommand::MasterPageEdit, w!("바탕쪽...")),
+        (MenuCommand::MasterPageKinds, w!("바탕쪽 종류...")),
+        (MenuCommand::MasterKindBoth, w!("양쪽 바탕쪽")),
+        (MenuCommand::MasterKindOdd, w!("홀수 쪽 바탕쪽")),
+        (MenuCommand::MasterKindEven, w!("짝수 쪽 바탕쪽")),
+        (MenuCommand::MasterKindLast, w!("구역 마지막 쪽 바탕쪽")),
+        (MenuCommand::MasterKindPage, w!("구역 임의 쪽 바탕쪽...")),
+        (MenuCommand::MasterPreviousSection, w!("이전 구역으로")),
+        (MenuCommand::MasterNextSection, w!("이후 구역으로")),
+        (MenuCommand::MasterPrevious, w!("이전 바탕쪽")),
+        (MenuCommand::MasterNext, w!("이후 바탕쪽")),
+        (MenuCommand::MasterDelete, w!("바탕쪽 지우기...")),
+        (MenuCommand::MasterDeleteSection, w!("현재 구역의 바탕쪽 지우기...")),
+        (MenuCommand::MasterDeleteAll, w!("문서 전체의 바탕쪽 지우기...")),
+        (MenuCommand::MasterToFront, w!("인쇄 시 맨 위로")),
+        (MenuCommand::MasterHideFirst, w!("첫 쪽 제외")),
+        (MenuCommand::MasterImport, w!("바탕쪽 가져오기...")),
+        (MenuCommand::MasterLinkPrevious, w!("앞 구역 바탕쪽 연결")),
+        (MenuCommand::MasterOverlap, w!("기존 바탕쪽과 겹치게")),
+        (MenuCommand::MasterNewSection, w!("새 구역 만들기...")),
+        (MenuCommand::MasterShowMargins, w!("여백 보기")),
+        (MenuCommand::StoryScreenClose, w!("바탕쪽·머리말·꼬리말 편집 닫기\tShift+Esc")),
+        (MenuCommand::HeaderFooterPrevious, w!("이전 머리말/꼬리말")),
+        (MenuCommand::HeaderFooterNext, w!("다음 머리말/꼬리말")),
+        (MenuCommand::HeaderFooterDelete, w!("편집 중인 머리말/꼬리말 지우기")),
+        (MenuCommand::InsertPageNumberField, w!("쪽 번호 넣기")),
+        (MenuCommand::InsertPageCountField, w!("전체 쪽수 넣기")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionMasterPosition, w!("양쪽 공통 바탕쪽 위치...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
@@ -806,16 +1206,19 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionPageGradient, w!("구역 두 색 그러데이션...")),
         (MenuCommand::SectionOddGradient, w!("홀수 쪽 두 색 그러데이션...")),
         (MenuCommand::SectionEvenGradient, w!("짝수 쪽 두 색 그러데이션...")),
-        (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
-        (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
+        (MenuCommand::SectionTwoColumns, w!("둘(&2)")),
+        (MenuCommand::SectionOneColumn, w!("하나(&1)")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기")),
+        (MenuCommand::SavePagesAsPictures, w!("그림으로 저장하기…")),
+        (MenuCommand::SaveSettings, w!("저장 설정…")),
         (MenuCommand::FillBodyFormFields, w!("기관 양식 항목 채우기...")),
         (MenuCommand::ExportReviewBundle, w!("문서 검토 묶음 저장...")),
         (MenuCommand::OpenReviewBundle, w!("문서 검토 묶음 열기...")),
         (MenuCommand::OpenReviewBundleAttachment, w!("검토 묶음 붙임 열기...")),
         (MenuCommand::ArchiveReviewBundle, w!("문서 검토 묶음 보관...")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
+        (MenuCommand::PrintWatermark, w!("인쇄 워터마크…")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::PrintFit, w!("인쇄 가능 영역에 맞춰 인쇄…")),
         (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
@@ -863,6 +1266,46 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::BodySizeLarger, w!("글자 크게\tCtrl+] / Alt+Shift+E")),
         (MenuCommand::BodySizeSmaller, w!("글자 작게\tCtrl+[ / Alt+Shift+R")),
         (MenuCommand::NormalCharacterShape, w!("보통 모양\tAlt+Shift+C")),
+        (MenuCommand::HighlightText, w!("형광펜 칠하기")),
+        (MenuCommand::RemoveHighlight, w!("형광펜 지우기")),
+        (MenuCommand::HighlightColour, w!("형광펜 색…")),
+        (MenuCommand::PreviousHighlight, w!("이전 형광펜")),
+        (MenuCommand::NextHighlight, w!("다음 형광펜")),
+        (MenuCommand::NarrowerSpacing, w!("자간 좁게\tAlt+Shift+N")),
+        (MenuCommand::WiderSpacing, w!("자간 넓게\tAlt+Shift+W")),
+        (MenuCommand::NarrowerRatio, w!("장평 좁게\tAlt+Shift+J")),
+        (MenuCommand::WiderRatio, w!("장평 넓게\tAlt+Shift+K")),
+        (MenuCommand::CharacterBorder, w!("글자 테두리")),
+        (MenuCommand::Strikethrough, w!("취소선")),
+        (MenuCommand::TextColourBlack, w!("글자 색 검정\tCtrl+M,K")),
+        (MenuCommand::TextColourRed, w!("글자 색 빨강\tCtrl+M,R")),
+        (MenuCommand::TextColourBlue, w!("글자 색 파랑\tCtrl+M,B")),
+        (MenuCommand::TextColourPurple, w!("글자 색 자주\tCtrl+M,D")),
+        (MenuCommand::TextColourGreen, w!("글자 색 초록\tCtrl+M,G")),
+        (MenuCommand::TextColourYellow, w!("글자 색 노랑\tCtrl+M,Y")),
+        (MenuCommand::TextColourCyan, w!("글자 색 청록\tCtrl+M,C")),
+        (MenuCommand::TextColourWhite, w!("글자 색 흰색\tCtrl+M,W")),
+        (MenuCommand::SingleLineInput, w!("한 줄로 입력")),
+        (MenuCommand::KeepWithNextParagraph, w!("다음 문단과 함께")),
+        (MenuCommand::ProtectParagraph, w!("문단 보호")),
+        (MenuCommand::ToggleNumbering, w!("문단 번호 적용/해제\tCtrl+Shift+Insert")),
+        (MenuCommand::ToggleBullet, w!("글머리표 적용/해제\tCtrl+Shift+Delete")),
+        (MenuCommand::TogglePictureBullet, w!("그림 글머리표 적용/해제")),
+        (MenuCommand::BulletDialog, w!("글머리표 모양…")),
+        (MenuCommand::PictureBulletDialog, w!("그림 글머리표 모양…")),
+        (MenuCommand::InsertLineTabs, w!("탭 넣기")),
+        (MenuCommand::RemoveLineTabs, w!("탭 빼기")),
+        (MenuCommand::StyleMadang, w!("스타일마당…")),
+        (MenuCommand::ApplyStyle11, w!("11번째 스타일 적용\tCtrl+Alt+1")),
+        (MenuCommand::ApplyStyle12, w!("12번째 스타일 적용\tCtrl+Alt+2")),
+        (MenuCommand::ApplyStyle13, w!("13번째 스타일 적용\tCtrl+Alt+3")),
+        (MenuCommand::ApplyStyle14, w!("14번째 스타일 적용\tCtrl+Alt+4")),
+        (MenuCommand::ApplyStyle15, w!("15번째 스타일 적용\tCtrl+Alt+5")),
+        (MenuCommand::ApplyStyle16, w!("16번째 스타일 적용\tCtrl+Alt+6")),
+        (MenuCommand::ApplyStyle17, w!("17번째 스타일 적용\tCtrl+Alt+7")),
+        (MenuCommand::ApplyStyle18, w!("18번째 스타일 적용\tCtrl+Alt+8")),
+        (MenuCommand::ApplyStyle19, w!("19번째 스타일 적용\tCtrl+Alt+9")),
+        (MenuCommand::ApplyStyle20, w!("20번째 스타일 적용\tCtrl+Alt+0")),
         (MenuCommand::CharacterShapeDialog, w!("글자 모양...\tAlt+L")),
         (MenuCommand::ParagraphShapeDialog, w!("문단 모양...\tAlt+T")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
@@ -919,6 +1362,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertMultiColumnBreak, w!("단 설정 나누기\tCtrl+Alt+Enter")),
         (MenuCommand::MultiColumnBreakDialog, w!("다단 설정 나누기…")),
         (MenuCommand::RemoveEmptySection, w!("현재 빈 구역 삭제...")),
+        (MenuCommand::CopyPage, w!("쪽 복사하기")),
+        (MenuCommand::PastePage, w!("쪽 붙이기")),
+        (MenuCommand::DeletePage, w!("쪽 지우기")),
         (MenuCommand::RemoveBodyPage, w!("현재 본문 쪽 삭제...")),
         (MenuCommand::HideBodyPage, w!("현재 쪽 감추기 설정…")),
         (MenuCommand::CaptureBodyPageText, w!("현재 쪽 본문 텍스트 복사 (앱 전용)")),
@@ -938,6 +1384,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::EditEquation, w!("선택 수식 편집…")),
         (MenuCommand::DeleteEquation, w!("선택 수식 삭제…")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::InsertTableGrid, w!("표 만들기 (줄×칸 고르기)")),
         (MenuCommand::ConvertTabularText, w!("문자열을 표로...")),
         (MenuCommand::ConvertTableToText, w!("표를 문자열로...")),
         (MenuCommand::SubdivideBodyCell, w!("셀을 지정한 행·열로 나누기…")),
@@ -949,6 +1396,21 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TableProperties, w!("표/셀 속성(&Q)...")),
         (MenuCommand::TableFlip, w!("표 뒤집기...")),
+        (MenuCommand::DrawTable, w!("표 그리기")),
+        (MenuCommand::EraseTable, w!("표 지우개")),
+        (MenuCommand::InsertTableStrips, w!("줄/칸 추가하기...\tAlt+Insert")),
+        (MenuCommand::DeleteTableStrips, w!("줄/칸 지우기...\tAlt+Delete")),
+        (MenuCommand::DeleteTableCells, w!("셀 지우기")),
+        (MenuCommand::SplitTableCells, w!("셀 나누기(S)...")),
+        (MenuCommand::TallerTableRows, w!("줄 높이 늘이기")),
+        (MenuCommand::ShorterTableRows, w!("줄 높이 줄이기")),
+        (MenuCommand::WiderTableColumns, w!("칸 너비 늘이기")),
+        (MenuCommand::NarrowerTableColumns, w!("칸 너비 줄이기")),
+        (MenuCommand::TableBlockSum, w!("블록 합계")),
+        (MenuCommand::TableBlockAverage, w!("블록 평균")),
+        (MenuCommand::TableBlockProduct, w!("블록 곱")),
+        (MenuCommand::AutoFillTable, w!("표 자동 채우기")),
+        (MenuCommand::AutoFillContents, w!("자동 채우기 내용...")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
         (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::ToggleCellBlock, w!("셀 블록\tF5")),
@@ -1007,6 +1469,15 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
         (MenuCommand::PreviousFootnote, w!("이전 각주로 이동")),
         (MenuCommand::NextFootnote, w!("다음 각주로 이동")),
+        (MenuCommand::PreviousNote, w!("이전 주석")),
+        (MenuCommand::NextNote, w!("다음 주석")),
+        (MenuCommand::DeleteNote, w!("주석 지우기")),
+        (MenuCommand::ConvertNote, w!("이 주석을 각주/미주로 바꾸기")),
+        (MenuCommand::ConvertFootnotes, w!("모든 각주를 미주로 바꾸기")),
+        (MenuCommand::ConvertEndnotes, w!("모든 미주를 각주로 바꾸기")),
+        (MenuCommand::ExchangeNotes, w!("각주와 미주 서로 바꾸기")),
+        (MenuCommand::RestoreNoteNumber, w!("번호 다시 삽입")),
+        (MenuCommand::SaveNotes, w!("주석 저장하기...")),
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
         (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),
@@ -1037,6 +1508,12 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertFormComboBox, w!("콤보 상자")),
         (MenuCommand::InsertFormRadioButton, w!("라디오 단추")),
         (MenuCommand::InsertFormEdit, w!("입력 상자")),
+        (MenuCommand::InsertFormListBox, w!("목록 상자")),
+        (MenuCommand::InsertFormScrollBar, w!("스크롤 막대")),
+        (MenuCommand::FormDesignMode, w!("양식 편집 상태")),
+        (MenuCommand::FormProperties, w!("양식 개체 속성...")),
+        (MenuCommand::FormCharacterShape, w!("양식 글자 모양...")),
+        (MenuCommand::FormRadioGroup, w!("라디오 그룹 묶기")),
         (MenuCommand::InsertHyperlink, w!("하이퍼링크...")),
         (MenuCommand::HyperlinkBack, w!("하이퍼링크 이전\tCtrl+Q,B")),
         (MenuCommand::HyperlinkForward, w!("하이퍼링크 다음\tCtrl+Q,R")),
@@ -1069,6 +1546,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DefineKeyMacro, w!("스크립트 매크로 정의(&D)...\tAlt+Shift+H")),
         (MenuCommand::RunKeyMacro, w!("매크로 실행(&R)...\tAlt+Shift+L")),
         (MenuCommand::StopKeyMacro, w!("스크립트 매크로 중지(&S)\tAlt+Shift+X")),
+        (MenuCommand::PauseKeyMacro, w!("스크립트 매크로 일시 중지(&P)")),
+        (MenuCommand::DocumentMacros, w!("문서에 든 매크로(&M)...")),
+        (MenuCommand::MacroSecurityLevel, w!("스크립트 매크로 보안 설정(&U)...")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),
@@ -1089,6 +1569,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::IndexMake, w!("색인 만들기(&M)...")),
         (MenuCommand::IndexMark, w!("색인 표시(&I)...	Ctrl+K,I")),
         (MenuCommand::PrivacyProtect, w!("개인 정보 찾아서 보호(&P)...")),
+        (MenuCommand::PrivacyProtectSelection, w!("선택 글자 보호(&T)...")),
         (MenuCommand::PrivacyRelease, w!("개인 정보 보호 해제(&R)...")),
         (MenuCommand::PrivacyPasswordChange, w!("개인 정보 보호 암호 변경(&C)...")),
         (MenuCommand::WordDictionary, w!("낱말 사전(&D)...")),
@@ -1110,6 +1591,34 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ShapeArc, w!("호")),
         (MenuCommand::ShapePolygon, w!("다각형")),
         (MenuCommand::ShapeCurve, w!("곡선")),
+        (MenuCommand::ShapeFreeLine, w!("자유선")),
+        (MenuCommand::ShapeRoundRectangle, w!("모서리가 둥근 직사각형")),
+        (MenuCommand::ShapePalette, w!("다른 그리기 개체(&O)...")),
+        (MenuCommand::DrawContinuously, w!("연속해서 그리기(&R)")),
+        (MenuCommand::ConnectorStraight, w!("직선 연결선")),
+        (MenuCommand::ConnectorStraightArrow, w!("직선 화살표 연결선")),
+        (MenuCommand::ConnectorStraightBoth, w!("직선 양쪽 화살표 연결선")),
+        (MenuCommand::ConnectorBent, w!("꺾인 연결선")),
+        (MenuCommand::ConnectorBentArrow, w!("꺾인 화살표 연결선")),
+        (MenuCommand::ConnectorBentBoth, w!("꺾인 양쪽 화살표 연결선")),
+        (MenuCommand::ConnectorCurved, w!("구부러진 연결선")),
+        (MenuCommand::ConnectorCurvedArrow, w!("구부러진 화살표 연결선")),
+        (MenuCommand::ConnectorCurvedBoth, w!("구부러진 양쪽 화살표 연결선")),
+        (MenuCommand::ConnectorToStraight, w!("직선 연결선으로 바꾸기")),
+        (MenuCommand::ConnectorToBent, w!("꺾인 연결선으로 바꾸기")),
+        (MenuCommand::ConnectorToCurved, w!("구부러진 연결선으로 바꾸기")),
+        (MenuCommand::ConnectorNoArrow, w!("연결선 화살표 없음")),
+        (MenuCommand::ConnectorOneArrow, w!("연결선 끝 화살표")),
+        (MenuCommand::ConnectorTwoArrows, w!("연결선 양쪽 화살표")),
+        (MenuCommand::EditPolygonPoints, w!("다각형 편집(&E)")),
+        (MenuCommand::TogglePolygonClosed, w!("다각형 열기/닫기(&T)")),
+        (MenuCommand::NextObject, w!("뒤 개체로(&N)\tTab")),
+        (MenuCommand::PreviousObject, w!("앞 개체로(&P)\tShift+Tab")),
+        (MenuCommand::GridSettings, w!("격자 설정(&G)...")),
+        (MenuCommand::ToggleDrawingGuides, w!("그리기 안내선 보기(&G)")),
+        (MenuCommand::ToggleObjectGuides, w!("개체 이동 안내선 보기(&V)")),
+        (MenuCommand::ObjectGuideSettings, w!("개체 이동 안내선 설정(&D)...")),
+        (MenuCommand::InsertPictureByDrag, w!("그림 넣기 - 마우스로 크기 지정...")),
         (MenuCommand::ProofMarkClipping, w!("뺌표")),
         (MenuCommand::ProofMarkChange, w!("고침표...")),
         (MenuCommand::ProofMarkErase, w!("지움표")),
@@ -1129,11 +1638,29 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SplitVertical, w!("세로로 나누기(&V)")),
         (MenuCommand::SplitBoth, w!("가로 세로 나누기(&B)")),
         (MenuCommand::ManuscriptDocument, w!("원고지(&M)...")),
+        (MenuCommand::PageMarginsBasic, w!("기본(&B)")),
+        (MenuCommand::PageMarginsNarrow, w!("좁게(&N)")),
+        (MenuCommand::PageMarginsNormal, w!("보통(&M)")),
+        (MenuCommand::PageMarginsWide, w!("넓게(&W)")),
+        (MenuCommand::PageMarginsCustom, w!("쪽 여백 설정(&A)...")),
+        (MenuCommand::SectionThreeColumns, w!("셋(&3)")),
+        (MenuCommand::SectionLeftColumns, w!("왼쪽(&L)")),
+        (MenuCommand::SectionRightColumns, w!("오른쪽(&R)")),
+        (MenuCommand::LineNumbersShow, w!("줄 번호 표시(&L)")),
+        (MenuCommand::LineNumbersSkipParagraph, w!("현재 문단 건너뜀(&P)")),
+        (MenuCommand::MoveToLeftColumn, w!("왼쪽 단으로 이동\tCtrl+Alt+←")),
+        (MenuCommand::MoveToRightColumn, w!("오른쪽 단으로 이동\tCtrl+Alt+→")),
+        (MenuCommand::InsertCurrentPageNumber, w!("현재 쪽 번호(&P)")),
+        (MenuCommand::InsertPageCount, w!("전체 쪽수(&T)")),
+        (MenuCommand::InsertPageNumberOfCount, w!("현재 쪽/전체 쪽수(&O)")),
+        (MenuCommand::InsertPageNumberDialog, w!("쪽 번호 넣기(&I)...")),
         (MenuCommand::PagePortrait, w!("세로(&P)")),
         (MenuCommand::PageLandscape, w!("가로(&L)")),
         (MenuCommand::ShowOriginalWithChanges, w!("원본 및 변경 내용(&W)")),
         (MenuCommand::TableGallery, w!("표마당(&A)...")),
         (MenuCommand::SortParagraphs, w!("정렬(&B)...")),
+        (MenuCommand::TextBlockSum, w!("블록 계산: 블록 합계...")),
+        (MenuCommand::TextBlockAverage, w!("블록 계산: 블록 평균...")),
         (MenuCommand::BodyBookmarks, w!("책갈피(&B)...")),
         (MenuCommand::Preferences, w!("환경 설정(&U)...")),
         (MenuCommand::DocumentLink, w!("문서 연결(&N)...")),
@@ -1142,6 +1669,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
         (MenuCommand::PreviousBodyMemo, w!("이전 본문 메모로 이동")),
         (MenuCommand::NextBodyMemo, w!("다음 본문 메모로 이동")),
+        (MenuCommand::ToggleMemos, w!("모든 메모 표시")),
+        (MenuCommand::ToggleMemoGuides, w!("메모 안내선 표시")),
+        (MenuCommand::ToggleMemoPane, w!("메모 내용 보기")),
+        (MenuCommand::MemoShapeDialog, w!("메모 모양...")),
         (MenuCommand::HeaderFooterDialog, w!("머리말/꼬리말...\tCtrl+N,H")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
@@ -1373,6 +1904,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelCitationRewrite, w!("OpenAI 인용으로 선택 본문 바꾸기…")),
     ]),
     (w!("도움말(&H)"), &[
+        (MenuCommand::HelpPages, w!("도움말…\tF1")),
+        (MenuCommand::AboutJueony, w!("Jueony 정보…")),
         (MenuCommand::ShowProductLicense, w!("Jueony 이용허락…")),
         (MenuCommand::ShowThirdPartyNotices, w!("제3자 소프트웨어 고지…")),
         (MenuCommand::ShowEngineNotices, w!("rhwp 엔진 라이선스와 고지…")),
@@ -1396,7 +1929,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -1404,7 +1937,7 @@ impl MenuCommand {
 
 /// The command title shown in the classic menu table, with any shortcut after the tab removed.
 pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
-    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS)
+    MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS)
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .map(|title| title.split('\t').next().unwrap_or_default().to_owned())
@@ -1412,7 +1945,7 @@ pub(crate) fn command_title(command: MenuCommand) -> Option<String> {
 
 /// The shortcut text after the tab of a classic menu title, if any.
 pub(crate) fn command_shortcut(command: MenuCommand) -> Option<String> {
-    let own = MENUS.iter().flat_map(|(_, items)| items.iter())
+    let own = MENUS.iter().flat_map(|(_, items)| items.iter()).chain(crate::cell_menu::items()).chain(crate::object_commands::ITEMS)
         .find(|(candidate, _)| *candidate == command)
         .and_then(|(_, title)| unsafe { title.to_string() }.ok())
         .and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()));
@@ -1475,7 +2008,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::Undo.set_available(menu, undo && allows_edit);
     MenuCommand::Redo.set_available(menu, redo && allows_edit);
 
-    MenuCommand::Cut.set_available(menu, preview.is_none_or(Preview::can_cut_selected_body_span));
+    MenuCommand::Cut.set_available(menu, preview.is_none_or(|preview| preview.can_cut_selected_body_span() || preview.clip_source().is_some()));
     MenuCommand::SelectAllBody.set_available(menu, preview.is_some_and(Preview::can_select_all_body));
     MenuCommand::ProtectObject.set_available(menu, preview.is_some_and(|preview| preview.focused_object().is_some()));
     MenuCommand::RomanizeSelection.set_available(menu, preview.is_some_and(|preview| preview.selected_body_text().is_some_and(|text| crate::romanize::has_hangul(&text))));
@@ -1534,8 +2067,21 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
     MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
     MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
-    MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
-    MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
+    let table_target = preview.and_then(Preview::table_op_target).filter(|_| allows_edit);
+    let several_cells = table_target.as_ref().is_some_and(|target| target.block && target.several());
+    MenuCommand::EqualTableColumns.set_available(menu, several_cells);
+    MenuCommand::EqualTableRows.set_available(menu, several_cells);
+    MenuCommand::AutoFillTable.set_available(menu, several_cells);
+    for command in [MenuCommand::InsertTableStrips, MenuCommand::DeleteTableStrips, MenuCommand::SplitTableCells, MenuCommand::TallerTableRows,
+        MenuCommand::ShorterTableRows, MenuCommand::WiderTableColumns, MenuCommand::NarrowerTableColumns] {
+        command.set_available(menu, table_target.is_some());
+    }
+    for command in [MenuCommand::DeleteTableCells, MenuCommand::TableBlockSum, MenuCommand::TableBlockAverage, MenuCommand::TableBlockProduct] {
+        command.set_available(menu, table_target.as_ref().is_some_and(|target| target.block));
+    }
+    let text_selected = preview.is_some_and(|preview| preview.selected_text_to_add_up().is_some());
+    MenuCommand::TextBlockSum.set_available(menu, text_selected);
+    MenuCommand::TextBlockAverage.set_available(menu, text_selected);
     let separators_available = allows_edit && preview.is_some_and(|preview| preview.thousands_separator_target().is_some());
     MenuCommand::InsertThousandsSeparators.set_available(menu, separators_available);
     MenuCommand::RemoveThousandsSeparators.set_available(menu, separators_available);
@@ -1545,11 +2091,7 @@ pub(crate) fn refresh_edit_popup(menu: HMENU, preview: Option<&Preview>, allows_
     MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
     MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
     MenuCommand::EditMergedPrimaryFieldText.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
-    let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
-    MenuCommand::TableCellPadding.set_available(menu, padding_available);
-    MenuCommand::TableOuterMargin.set_available(menu, preview.is_some_and(|preview| preview.table_outer_margin_target().is_some()));
-    MenuCommand::TableGallery.set_available(menu, preview.is_some_and(|preview| preview.single_table_cell_target().is_some()));
-    MenuCommand::TableDefaultPadding.set_available(menu, preview.is_some_and(|preview| preview.table_default_padding_target().is_some()));
+    crate::cell_menu::refresh(menu, preview, true);
 }
 
 struct OwnedMenu(HMENU);
@@ -1590,6 +2132,14 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             }
             unsafe { AppendMenuW(popup.0, MF_POPUP | MF_GRAYED, fonts.0.0 as usize, w!("글꼴 선택"))? };
             std::mem::forget(fonts);
+            for (title, items) in crate::cell_menu::SUBMENUS {
+                let part = OwnedMenu(unsafe { CreatePopupMenu()? });
+                for (command, title) in *items {
+                    unsafe { AppendMenuW(part.0, MF_STRING, *command as usize, *title)? };
+                }
+                unsafe { AppendMenuW(popup.0, MF_POPUP, part.0.0 as usize, *title)? };
+                std::mem::forget(part);
+            }
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);
@@ -1671,11 +2221,12 @@ mod tests {
         let (heading, items) = MENUS.last().unwrap();
         assert_eq!(unsafe { heading.to_string() }.unwrap(), "도움말(&H)");
         let expected = [
+            MenuCommand::HelpPages, MenuCommand::AboutJueony,
             MenuCommand::ShowProductLicense, MenuCommand::ShowThirdPartyNotices, MenuCommand::ShowEngineNotices,
             MenuCommand::ShowSvg2PdfNotices, MenuCommand::ShowRustCrateNotices, MenuCommand::ShowRustLibraryNotices,
         ];
         assert_eq!(items.iter().map(|(command, _)| *command).collect::<Vec<_>>(), expected);
-        assert_eq!(expected.len(), crate::license_notices::NoticeView::ALL.len());
+        assert_eq!(expected.len(), crate::license_notices::NoticeView::ALL.len() + 2);
         for command in expected {
             assert_eq!(MenuCommand::from_window_message(WPARAM(command as usize), LPARAM(0)), Some(command));
         }
@@ -1892,6 +2443,11 @@ mod tests {
             (1976, MenuCommand::ModelEqualColumns),
             (1977, MenuCommand::ModelColumnWidthMm),
             (1978, MenuCommand::ModelEqualRows),
+            (11300, MenuCommand::SaveBlock),
+            (11301, MenuCommand::SaveHangul97),
+            (11302, MenuCommand::SavePhoneCopy),
+            (11303, MenuCommand::ConvertPdf),
+            (11304, MenuCommand::ConvertPictures),
             (1801, MenuCommand::ImportDocxCopy),
             (1851, MenuCommand::SavePasswordCopy),
             (1854, MenuCommand::ProtectOriginal),

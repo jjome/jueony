@@ -390,7 +390,7 @@ impl EngineDocument {
         }
         let target = at.paragraph;
         let resolved = resolve_typing_cell_paragraph(&self.core, target)?;
-        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let story = StoryAt::cell(target.table, resolved.index, target.paragraph);

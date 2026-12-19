@@ -16,10 +16,19 @@ use rhwp_wrap::{
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
+pub use rhwp_wrap::{InkCommand, InkPaint, InkSegment, InkStroke};
 
+#[path = "page_drawings.rs"]
+mod page_drawings;
 #[cfg(windows)]
+#[path = "text_direction.rs"]
+mod text_direction;
+#[path = "annotations.rs"]
+mod annotation_calls;
 #[path = "cell_view.rs"]
 mod cell_view;
+#[path = "table_ops.rs"]
+mod table_ops;
 #[cfg(windows)]
 pub use cell_view::DocumentCellViewResolver;
 #[cfg(windows)]
@@ -28,17 +37,27 @@ mod hwpx_rectangle_package;
 #[cfg(windows)]
 #[path = "protected_format.rs"]
 pub(crate) mod protected_format;
+#[path = "clip_calls.rs"]
+mod clip_calls;
+#[path = "cell_looks.rs"]
+pub(crate) mod cell_looks;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
 // N012: character styles created or imported on a record of their own.
 #[path = "character_style_calls.rs"]
 mod character_style_calls;
+#[path = "story_screen_calls.rs"]
+mod story_screen_calls;
 #[path = "form_projection.rs"]
 pub(crate) mod form_projection;
 #[path = "recipe_engine_calls.rs"]
 mod recipe_engine_calls;
+#[path = "text_format_calls.rs"]
+mod text_format_calls;
 #[path = "engine_queries.rs"]
 mod engine_queries;
+#[path = "engine_security.rs"]
+mod engine_security;
 
 pub(crate) struct RhwpWrap;
 
@@ -214,6 +233,12 @@ impl PlainTableFragment {
         rhwp_wrap::PlainTableFragment::decode_clipboard(bytes).map(Self).map_err(edit_error)
     }
 }
+
+/// 개체 속성 is plain numbers, the same in the wrapper and the app.
+pub use rhwp_wrap::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
 
 /// An opaque, validated clipboard fragment for a plain body rectangle.
 #[derive(Clone, Debug, PartialEq)]
@@ -696,6 +721,7 @@ fn engine_comment_paragraph(paragraph: &crate::CommentParagraph) -> rhwp_wrap::C
         crate::CommentParagraph::Body(anchor) => rhwp_wrap::CommentParagraph::Body(body_paragraph(*anchor)),
         crate::CommentParagraph::Story(story) => rhwp_wrap::CommentParagraph::Story(engine_story_paragraph(*story)),
         crate::CommentParagraph::NestedCell(address) => rhwp_wrap::CommentParagraph::NestedCell(engine_nested_cell(address)),
+        crate::CommentParagraph::Whole(story) => rhwp_wrap::CommentParagraph::Whole(story_screen_calls::engine_story(*story)),
     }
 }
 
@@ -963,7 +989,11 @@ pub(crate) fn read_direct_cell_endnote(
 }
 
 fn app_caret(rect: rhwp_wrap::CaretRect) -> PageCaretRect {
-    PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height }
+    PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned }
+}
+
+fn engine_caret(caret: PageCaretRect) -> rhwp_wrap::CaretRect {
+    rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height, turned: caret.turned }
 }
 
 fn cell_geometry_error(error: rhwp_wrap::CellGeometryError) -> DocumentError {
@@ -1064,6 +1094,76 @@ fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentE
         rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
         rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
     }
+}
+
+fn app_body_object(owner: rhwp_wrap::BodyObjectAddress) -> BodyObjectAddress {
+    BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control }
+}
+
+fn app_object_geometry(found: rhwp_wrap::ObjectGeometry) -> crate::object_geometry::ObjectGeometry {
+    use crate::object_geometry::ObjectKind as App;
+    use rhwp_wrap::GeometryKind as Engine;
+    let kind = match found.kind {
+        Engine::Table => App::Table,
+        Engine::Picture => App::Picture,
+        Engine::Equation => App::Equation,
+        Engine::Line => App::Line,
+        Engine::Connector => App::Connector,
+        Engine::Rectangle => App::Rectangle,
+        Engine::TextBox => App::TextBox,
+        Engine::Ellipse => App::Ellipse,
+        Engine::Arc => App::Arc,
+        Engine::Polygon => App::Polygon,
+        Engine::Curve => App::Curve,
+        Engine::Group => App::Group,
+        Engine::Chart => App::Chart,
+        Engine::Ole => App::Ole,
+    };
+    crate::object_geometry::ObjectGeometry {
+        kind, width: found.width, height: found.height, inline: found.inline, locked: found.locked,
+        size_protected: found.size_protected, rotation: found.rotation, over_text: found.over_text, link: found.link,
+    }
+}
+
+fn engine_object_edit(edit: &crate::object_geometry::ObjectEdit) -> rhwp_wrap::ObjectEdit {
+    use crate::object_geometry::{ConnectorEnd, DrawnKind as Kind, ObjectEdit as App};
+    use rhwp_wrap::{DrawnKind, ObjectEdit as Engine};
+    let end = |end: Option<ConnectorEnd>| end.map(|end| rhwp_wrap::ConnectorEnd { object: engine_body_object(end.object), side: end.side });
+    match edit {
+        App::Move { objects, dx, dy, page, at, copy } => Engine::Move {
+            objects: objects.iter().map(|object| engine_body_object(*object)).collect(), dx: *dx, dy: *dy, page: *page,
+            at: at.map(engine_position), copy: *copy,
+        },
+        App::Resize { object, dx, dy, width, height } =>
+            Engine::Resize { object: engine_body_object(*object), dx: *dx, dy: *dy, width: *width, height: *height },
+        App::Rotate { object, angle } => Engine::Rotate { object: engine_body_object(*object), angle: *angle },
+        App::LineEnds { object, start, end: last, start_on, end_on } => Engine::LineEnds {
+            object: engine_body_object(*object), start: *start, end: *last, start_on: end(*start_on), end_on: end(*end_on),
+        },
+        App::ConnectorKind { object, link } => Engine::ConnectorKind { object: engine_body_object(*object), link: *link },
+        App::Points { object, points, closed } =>
+            Engine::Points { object: engine_body_object(*object), points: points.clone(), closed: *closed },
+        App::Draw(shape) => Engine::Draw(rhwp_wrap::DrawnShape {
+            kind: match shape.kind {
+                Kind::Line => DrawnKind::Line,
+                Kind::Rectangle { round } => DrawnKind::Rectangle { round },
+                Kind::Ellipse => DrawnKind::Ellipse,
+                Kind::Arc => DrawnKind::Arc,
+                Kind::Polygon { closed } => DrawnKind::Polygon { closed },
+                Kind::Curve => DrawnKind::Curve,
+                Kind::TextBox { vertical } => DrawnKind::TextBox { vertical },
+                Kind::Connector { link, start, end: last } => DrawnKind::Connector { link, start: end(start), end: end(last) },
+            },
+            page: shape.page, points: shape.points.clone(),
+        }),
+        App::Picture { page, left, top, width, height, bytes } => Engine::Picture {
+            page: *page, left: *left, top: *top, width: *width, height: *height, bytes: bytes.clone(),
+        },
+    }
+}
+
+fn linked_body_object(owner: rhwp_wrap::BodyObjectAddress) -> BodyObjectAddress {
+    BodyObjectAddress { anchor: Paragraph { section: owner.anchor.section, index: owner.anchor.paragraph }, control: owner.control }
 }
 
 fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
@@ -1653,6 +1753,18 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, first: usize, last: usize, settings: crate::SectionSettings,
     ) -> Result<bool, DocumentError> {
         document.set_selected_sections_settings(first, last, engine_section_settings(settings)).map_err(edit_error)
+    }
+
+    fn text_direction(
+        &self, document: &Document, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        text_direction::read(document, target)
+    }
+
+    fn set_text_direction(
+        &self, document: &mut Document, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), DocumentError> {
+        text_direction::write(document, target, direction, vertical_headers)
     }
 
     fn set_selected_text_section_settings(
@@ -2265,6 +2377,23 @@ impl DocumentEngine for RhwpWrap {
         document.flip_table(engine_table(table), flip).map_err(edit_error)
     }
 
+    fn table_grid(&self, document: &Document, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        table_ops::grid(document, path)
+    }
+
+    fn table_sort_rows(&self, document: &Document, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16)) -> Result<Vec<Vec<String>>, DocumentError> {
+        table_ops::sort_rows(document, path, first, last)
+    }
+
+    fn apply_table_op(&self, document: &mut Document, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp) -> Result<crate::table_ops::TableOpOutcome, DocumentError> {
+        table_ops::apply(document, path, op)
+    }
+
+    fn insert_drawn_table(&self, document: &mut Document, at: Paragraph, offset: (i32, i32), size: (u32, u32)) -> Result<TableAddress, DocumentError> {
+        document.insert_drawn_table(body_paragraph(at), offset, (rhwp_wrap::PageLength(size.0), rhwp_wrap::PageLength(size.1)))
+            .map(app_table).map_err(edit_error)
+    }
+
     fn move_table_to_edge(&self, document: &mut Document, table: TableAddress, front: bool) -> Result<bool, DocumentError> {
         document.move_table_to_edge(engine_table(table), front).map_err(edit_error)
     }
@@ -2554,6 +2683,7 @@ impl DocumentEngine for RhwpWrap {
             restart: match settings.restart {
                 rhwp_wrap::LineNumberRestart::Page => crate::LineNumberRestart::Page,
                 rhwp_wrap::LineNumberRestart::Section => crate::LineNumberRestart::Section,
+                rhwp_wrap::LineNumberRestart::Continue => crate::LineNumberRestart::Continue,
             },
             start: settings.start,
             interval: settings.interval,
@@ -2582,6 +2712,7 @@ impl DocumentEngine for RhwpWrap {
             restart: match settings.restart {
                 crate::LineNumberRestart::Page => rhwp_wrap::LineNumberRestart::Page,
                 crate::LineNumberRestart::Section => rhwp_wrap::LineNumberRestart::Section,
+                crate::LineNumberRestart::Continue => rhwp_wrap::LineNumberRestart::Continue,
             },
             start: settings.start,
             interval: settings.interval,
@@ -3254,6 +3385,45 @@ impl DocumentEngine for RhwpWrap {
         document.insert_document(engine_position(at), bytes).map(app_position).map_err(edit_error)
     }
 
+    fn clip_read(&self, document: &Document, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        clip_calls::read(document, read)
+    }
+
+    fn clip_edit(&self, document: &mut Document, edit: crate::clip_model::ClipEdit<'_>) -> Result<Option<crate::clip_model::ClipSpot>, DocumentError> {
+        clip_calls::edit(document, edit)
+    }
+
+    fn insert_document_with(
+        &self, document: &mut Document, at: TextPosition, bytes: &[u8], options: &crate::DocumentInsertOptions,
+    ) -> Result<TextPosition, DocumentError> {
+        let options = rhwp_wrap::DocumentInsertOptions {
+            keep_characters: options.keep_characters, keep_paragraphs: options.keep_paragraphs, keep_styles: options.keep_styles,
+            keep_pages: options.keep_pages, bookmark: options.bookmark.clone(),
+        };
+        document.insert_document_with(engine_position(at), bytes, &options).map(app_position).map_err(edit_error)
+    }
+
+    fn insert_page_number_text(
+        &self, document: &mut Document, at: TextPosition, what: crate::PageNumberText, format: u8,
+    ) -> Result<TextPosition, DocumentError> {
+        let what = match what {
+            crate::PageNumberText::Current => rhwp_wrap::PageNumberText::Current,
+            crate::PageNumberText::Total => rhwp_wrap::PageNumberText::Total,
+            crate::PageNumberText::CurrentOfTotal => rhwp_wrap::PageNumberText::CurrentOfTotal,
+        };
+        document.insert_page_number_text(engine_position(at), what, format).map(app_position).map_err(edit_error)
+    }
+
+    fn paragraph_skips_line_numbers(&self, document: &Document, at: Paragraph) -> Result<bool, DocumentError> {
+        document.paragraph_skips_line_numbers(body_paragraph(at)).map_err(edit_error)
+    }
+
+    fn set_paragraphs_skip_line_numbers(
+        &self, document: &mut Document, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<bool, DocumentError> {
+        document.set_paragraphs_skip_line_numbers(section, paragraphs, skip).map_err(edit_error)
+    }
+
     fn insert_ole_object(&self, document: &mut Document, at: TextPosition, storage: &[u8], width: u32, height: u32) -> Result<TextPosition, DocumentError> {
         document.insert_ole_object(engine_position(at), storage, rhwp_wrap::PageLength(width), rhwp_wrap::PageLength(height))
             .map(app_position).map_err(edit_error)
@@ -3314,6 +3484,41 @@ impl DocumentEngine for RhwpWrap {
             caption_full_width: frame.caption_full_width,
         };
         document.set_ole_object_frame(engine_body_object(owner), &frame).map_err(edit_error)
+    }
+
+    fn object_look(&self, document: &Document, owner: BodyObjectAddress) -> Result<ObjectLook, DocumentError> {
+        document.object_look(engine_body_object(owner)).ok_or(DocumentError::InvalidRange)
+    }
+
+    fn object_fill_picture(&self, document: &Document, owner: BodyObjectAddress) -> Option<Vec<u8>> {
+        document.object_fill_picture(engine_body_object(owner))
+    }
+
+    fn linked_text_boxes(&self, document: &Document, owner: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        let (before, after) = document.linked_text_boxes(engine_body_object(owner));
+        (before.map(linked_body_object), after.map(linked_body_object))
+    }
+
+    fn change_objects(&self, document: &mut Document, change: &crate::ObjectChange) -> Result<bool, DocumentError> {
+        use crate::{ObjectChange as Change, ObjectOrder as Order};
+        let owners = |objects: &[BodyObjectAddress]| objects.iter().copied().map(engine_body_object).collect::<Vec<_>>();
+        match change {
+            Change::Looks(looks) => {
+                let looks: Vec<_> = looks.iter().map(|(owner, look)| (engine_body_object(*owner), look.clone())).collect();
+                document.set_object_looks(&looks)
+            }
+            Change::Order(objects, order) => document.reorder_objects(&owners(objects), match order {
+                Order::Forward => rhwp_wrap::ObjectOrder::Forward,
+                Order::Backward => rhwp_wrap::ObjectOrder::Backward,
+                Order::Front => rhwp_wrap::ObjectOrder::Front,
+                Order::Back => rhwp_wrap::ObjectOrder::Back,
+            }),
+            Change::Align { page, objects, how } => document.align_objects(*page, &owners(objects), *how),
+            Change::AddTextBox(owner) => document.add_shape_text_box(engine_body_object(*owner)),
+            Change::RemoveTextBox(owner) => document.remove_shape_text_box(engine_body_object(*owner)),
+            Change::LinkTextBoxes(from, to) => document.link_text_boxes(engine_body_object(*from), engine_body_object(*to)),
+            Change::UnlinkTextBox(owner) => document.unlink_text_box(engine_body_object(*owner)),
+        }.map(|edit| edit.changed).map_err(edit_error)
     }
 
     fn set_ole_object_icon(&self, document: &mut Document, owner: BodyObjectAddress, icon: bool) -> Result<(), DocumentError> {
@@ -3420,6 +3625,22 @@ impl DocumentEngine for RhwpWrap {
         doc.copy_body_format_to_cells(engine_position(source), &cells, characters, paragraphs).map_err(edit_error)
     }
 
+    fn cells_state(&self, doc: &Document, at: &crate::cell_looks::CellsRange) -> Result<cell_looks::CellsState, DocumentError> {
+        cell_looks::cells_state(doc, at)
+    }
+
+    fn edit_cells(&self, doc: &mut Document, at: &crate::cell_looks::CellsRange, edits: &[cell_looks::CellsEdit]) -> Result<bool, DocumentError> {
+        cell_looks::edit_cells(doc, at, edits)
+    }
+
+    fn caption_state(&self, doc: &Document, owner: BodyObjectAddress) -> Result<Option<(cell_looks::CaptionPlace, Vec<String>)>, DocumentError> {
+        cell_looks::caption_state(doc, owner)
+    }
+
+    fn edit_caption(&self, doc: &mut Document, owner: BodyObjectAddress, edit: &cell_looks::CaptionEdit) -> Result<bool, DocumentError> {
+        cell_looks::edit_caption(doc, owner, edit)
+    }
+
     fn create_table_caption(&self, doc: &mut Document, table: TableAddress, text: &str) -> Result<(), DocumentError> {
         doc.create_table_caption(engine_table(table), text).map_err(edit_error)
     }
@@ -3484,8 +3705,18 @@ impl DocumentEngine for RhwpWrap {
     fn insert_shape(&self, document: &mut Document, at: TextPosition, kind: u8, size: (PageLength, PageLength), offset: (PageLength, PageLength), text: &str) -> Result<(), DocumentError> {
         let length = |value: PageLength| rhwp_wrap::PageLength(value.0);
         document.apply(DocumentEdit::InsertShape { at: engine_position(at), kind, size: (length(size.0), length(size.1)), offset: (length(offset.0), length(offset.1)), text })
-            .map(|_| ())
-            .map_err(edit_error)
+            .map_err(edit_error)?;
+        // 새 그리기 속성: a drawn shape takes the line, fill and shadow set for new ones, in the same edit.
+        if kind < 8 && crate::has_new_object_look() {
+            if let Some(object) = document.front_object(at.paragraph.section) {
+                if let Some(mut look) = document.object_look(object) {
+                    crate::apply_new_object_look(&mut look);
+                    // A shape that cannot take it keeps the look it was drawn with.
+                    let _ = document.set_object_looks(&[(object, look)]);
+                }
+            }
+        }
+        Ok(())
     }
 
     fn insert_form_object(&self, document: &mut Document, at: TextPosition, kind: u8) -> Result<(), DocumentError> {
@@ -3588,7 +3819,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn char_overlap_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
-        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        let engine = engine_caret(caret);
         document.char_overlap_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
@@ -3800,6 +4031,36 @@ impl DocumentEngine for RhwpWrap {
         document.delete_hidden_comment_in(&engine_comment_paragraph(&comment.paragraph), comment.control).map_err(edit_error)
     }
 
+    fn document_stories(&self, document: &Document) -> crate::DocumentStories {
+        story_screen_calls::document_stories(document)
+    }
+
+    fn page_master(&self, document: &Document, page: u32) -> Option<crate::MasterPageInfo> {
+        story_screen_calls::page_master(document, page)
+    }
+
+    fn shown_header_footer(&self, document: &Document, page: u32, kind: HeaderFooterKind) -> Option<HeaderFooterAddress> {
+        story_screen_calls::shown_header_footer(document, page, kind)
+    }
+
+    fn story_screen(&self, document: &Document, story: crate::EditedStory, page: u32) -> Result<crate::StoryScreen, DocumentError> {
+        story_screen_calls::story_screen(document, story, page)
+    }
+
+    fn change_master_pages(&self, document: &mut Document, change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
+        story_screen_calls::change_master_pages(document, change)
+    }
+
+    fn create_story_header_footer(
+        &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        story_screen_calls::create_story_header_footer(document, section, kind, pages, template)
+    }
+
+    fn insert_page_number(&self, document: &mut Document, at: TextPosition, total: bool) -> Result<TextPosition, DocumentError> {
+        story_screen_calls::insert_page_number(document, at, total)
+    }
+
     fn cross_reference_targets(&self, document: &Document) -> Vec<crate::CrossReferenceTarget> {
         document.cross_reference_targets().into_iter().map(app_cross_reference_target).collect()
     }
@@ -3893,6 +4154,50 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn text_look(&self, document: &Document, target: &crate::text_format::FormatTarget) -> Result<crate::text_format::TextLook, DocumentError> {
+        Self::read_text_look(document, target)
+    }
+
+    fn format_text(&self, document: &mut Document, request: &crate::text_format::FormatRequest) -> Result<bool, DocumentError> {
+        Self::change_text_shapes(document, request)
+    }
+
+    fn format_places(&self, document: &Document, target: &crate::text_format::FormatTarget) -> Result<Vec<(crate::ConversionPlace, Range<usize>)>, DocumentError> {
+        Self::list_format_places(document, target)
+    }
+
+    fn highlighted_runs(&self, document: &Document) -> Vec<(DocumentSourceLocation, Range<usize>)> {
+        document.highlighted_runs().into_iter().map(|(location, bytes)| (app_source_location(location), bytes)).collect()
+    }
+
+    fn tab_paragraphs(&self, document: &mut Document, places: &[crate::ConversionPlace], add: bool) -> Result<bool, DocumentError> {
+        let places: Vec<_> = places.iter().map(engine_conversion_place).collect();
+        document.tab_paragraphs(&places, add).map_err(edit_error)
+    }
+
+    fn apply_style_set(&self, document: &mut Document, entries: &[crate::text_format::StyleSetEntry]) -> Result<bool, DocumentError> {
+        let entries: Vec<_> = entries.iter().map(|entry| rhwp_wrap::StyleSetEntry {
+            name: entry.name.clone(), size: entry.size, bold: entry.bold, color: entry.color,
+            alignment: engine_paragraph_alignment(entry.alignment), margin_left: entry.margin_left, indent: entry.indent,
+            spacing_before: entry.spacing_before, spacing_after: entry.spacing_after, line_spacing: entry.line_spacing,
+        }).collect();
+        document.apply_style_set(&entries).map_err(edit_error)
+    }
+
+    fn numbering_spec(&self, document: &Document, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        Self::read_numbering_spec(document, id)
+    }
+
+    fn picture_bullets(&self, document: &Document) -> Vec<(u16, Vec<u8>)> {
+        document.picture_bullets()
+    }
+
+    fn insert_in_story(
+        &self, document: &mut Document, place: &crate::ConversionPlace, byte: usize, object: &crate::text_format::StoryObject,
+    ) -> Result<usize, DocumentError> {
+        Self::put_in_story(document, place, byte, object)
+    }
+
     fn replace_characters(&self, document: &mut Document, replacements: &[crate::CharacterReplacement]) -> Result<bool, DocumentError> {
         let replacements: Vec<rhwp_wrap::CharacterReplacement> = replacements.iter().map(|replacement| rhwp_wrap::CharacterReplacement {
             range: rhwp_wrap::TextRange { paragraph: body_paragraph(replacement.range.paragraph), bytes: replacement.range.bytes.clone() },
@@ -3931,6 +4236,20 @@ impl DocumentEngine for RhwpWrap {
             .collect()
     }
 
+    fn object_geometry(&self, document: &Document, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        document.object_geometry(engine_body_object(object)).map(app_object_geometry)
+    }
+
+    fn object_points(&self, document: &Document, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        document.object_points(engine_body_object(object))
+    }
+
+    fn edit_object_geometry(&self, document: &mut Document, edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        document.edit_object_geometry(&engine_object_edit(edit))
+            .map(|chosen| chosen.into_iter().map(app_body_object).collect())
+            .map_err(edit_error)
+    }
+
     fn set_object_lock(&self, document: &mut Document, object: Option<BodyObjectAddress>, locked: bool) -> Result<bool, DocumentError> {
         let object = object.map(|owner| (body_paragraph(owner.anchor), owner.control));
         document.apply(DocumentEdit::SetObjectLock { object, locked })
@@ -3956,6 +4275,26 @@ impl DocumentEngine for RhwpWrap {
 
     fn export_html(&self, document: &Document, title: &str) -> Option<String> {
         document.export_html(title)
+    }
+
+    fn conversion_hwpx(&self, document: &Document) -> Option<Vec<u8>> {
+        document.conversion_hwpx()
+    }
+
+    fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        use crate::CopyPart;
+        let part = match part.clone() {
+            CopyPart::Whole => rhwp_wrap::CopyPart::Whole,
+            CopyPart::Text { from, to } => rhwp_wrap::CopyPart::Text { from: engine_position(from), to: engine_position(to) },
+            CopyPart::CellText { paragraph, bytes } => rhwp_wrap::CopyPart::CellText { paragraph: engine_cell(paragraph), bytes },
+            CopyPart::Cells { table, rows, columns } => rhwp_wrap::CopyPart::Cells { table: engine_table(table), rows, columns },
+            CopyPart::Object(object) => rhwp_wrap::CopyPart::Object(engine_body_object(object)),
+            CopyPart::Phone { width, height, margin } => rhwp_wrap::CopyPart::Phone { width, height, margin },
+        };
+        rhwp_wrap::document_copy(bytes, &part, match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        })
     }
 
     fn body_object_description(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<String> {
@@ -4013,6 +4352,31 @@ impl DocumentEngine for RhwpWrap {
 
     fn set_document_summary(&self, document: &mut Document, values: &[String; 6]) -> Result<bool, DocumentError> {
         document.set_document_summary(values).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn document_fonts(&self, document: &Document) -> Result<Vec<crate::DocumentFont>, DocumentError> {
+        Ok(document.document_fonts().into_iter().map(|font| crate::DocumentFont {
+            name: font.name, substitute: font.substitute, used: font.used, embedded: font.embedded,
+        }).collect())
+    }
+
+    fn document_picture_files(&self, document: &Document) -> Result<Vec<crate::DocumentPictureFile>, DocumentError> {
+        Ok(document.document_picture_files().into_iter().map(|picture| crate::DocumentPictureFile {
+            name: picture.name, format: picture.format, bytes: picture.bytes, pixels: picture.pixels,
+            linked: picture.linked, uses: picture.uses, shown: picture.shown,
+        }).collect())
+    }
+
+    fn custom_properties(&self, document: &Document) -> Result<Vec<(String, String)>, DocumentError> {
+        Ok(document.custom_properties())
+    }
+
+    fn set_custom_properties(&self, document: &mut Document, properties: &[(String, String)]) -> Result<bool, DocumentError> {
+        document.set_custom_properties(properties).map(|applied| applied.changed).map_err(edit_error)
+    }
+
+    fn set_hwp_compression(&self, document: &mut Document, compressed: bool) -> Result<bool, DocumentError> {
+        Ok(document.set_hwp_compression(compressed))
     }
 
     fn document_last_saved_by(&self, document: &Document) -> Result<String, DocumentError> {
@@ -4351,6 +4715,22 @@ impl DocumentEngine for RhwpWrap {
         Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
     }
 
+    fn insert_equation_in(&self, document: &mut Document, place: &crate::CommentParagraph, byte: usize, script: &str) -> Result<usize, DocumentError> {
+        document.insert_equation_in(&engine_comment_paragraph(place), byte, script).map_err(edit_error)
+    }
+
+    fn set_equation_script(&self, document: &mut Document, path: &crate::ObjectPath, script: Option<&str>) -> Result<bool, DocumentError> {
+        document.set_equation_script(&page_drawings::engine_path(path), script).map_err(edit_error)
+    }
+
+    fn equation_script(&self, document: &Document, path: &crate::ObjectPath) -> Option<String> {
+        document.equation_script(&page_drawings::engine_path(path)).map(str::to_owned)
+    }
+
+    fn equations_at(&self, document: &Document, place: &crate::CommentParagraph, byte: usize) -> Vec<crate::ObjectPath> {
+        document.equations_at(&engine_comment_paragraph(place), byte).iter().map(page_drawings::app_path).collect()
+    }
+
     fn insert_clipboard_equation(
         &self, document: &mut Document, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<(), DocumentError> {
@@ -4477,7 +4857,7 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn note_mark_caret_sides(&self, document: &Document, caret: BodyCaretRect) -> Option<(BodyCaretRect, BodyCaretRect)> {
-        let engine = rhwp_wrap::CaretRect { page_index: caret.page_index, x: caret.x, y: caret.y, height: caret.height };
+        let engine = engine_caret(caret);
         document.note_mark_caret_sides(engine).map(|(before, after)| (app_caret(before), app_caret(after)))
     }
 
@@ -4634,6 +5014,22 @@ impl DocumentEngine for RhwpWrap {
 
     fn delete_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress) -> Result<(), DocumentError> {
         document.delete_body_bookmark(engine_bookmark(address)).map_err(bookmark_error)
+    }
+
+    fn annotations(&self, document: &Document) -> crate::annotations::Annotations {
+        annotation_calls::annotations(document)
+    }
+
+    fn page_annotations(&self, document: &Document, page: u32) -> crate::annotations::PageAnnotations {
+        annotation_calls::page_annotations(document, page)
+    }
+
+    fn form_font(&self, document: &Document, place: &crate::annotations::ControlPlace) -> Option<crate::annotations::FormFont> {
+        annotation_calls::form_font(document, place)
+    }
+
+    fn edit_annotation(&self, document: &mut Document, edit: &crate::annotations::AnnotationEdit) -> Result<(), DocumentError> {
+        annotation_calls::edit(document, edit)
     }
 
     fn body_memos(&self, document: &Document) -> Result<Vec<BodyMemo>, DocumentError> {
@@ -5220,12 +5616,13 @@ fn run_effects(effects: rhwp_wrap::RunEffects) -> crate::RunEffects {
         lines: effects.lines.into_iter().map(|line| crate::RunStroke {
             from: line.from, to: line.to, y: line.y, width: line.width, shape: line.shape, color: line.color,
         }).collect(),
-        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(),
+        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(), vertical: effects.vertical,
     }
 }
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            drawings: page_drawings::app_drawings(&page),
             gradient_background: page.gradient_background.map(|gradient| crate::PageGradientPaint {
                 bounds: page_rect(gradient.bounds), start: gradient.start, end: gradient.end, stops: gradient.stops,
             }),

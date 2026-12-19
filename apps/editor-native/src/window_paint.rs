@@ -134,6 +134,7 @@ impl WindowState {
                 let mut object_mix = preview.ordered_object_bounds();
                 // A chosen OLE object is framed with Hangul's eight handles, as other chosen objects.
                 object_mix.extend(preview.selected_ole_object().map(|ole| ole.bounds));
+                object_mix.extend(preview.inner_object_bounds());
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -170,6 +171,7 @@ impl WindowState {
                     painted_object_owners: Some(&painted_object_owners),
                 };
                 renderer.set_tiles(tiles);
+                self.prepare_object_overlay(&preview);
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
                 renderer.set_body_gutter(self.chrome_body_gutter(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });
@@ -180,11 +182,12 @@ impl WindowState {
                 } else {
                     Vec::new()
                 });
-                renderer.set_memos(if self.chrome_attached() && crate::hangul_chrome::view_flag("메모") {
-                    preview.memo_marks()
+                renderer.set_memos(if self.chrome_attached() {
+                    preview.annotation_marks(crate::hangul_chrome::view_flag("메모"), crate::hangul_chrome::view_flag("메모 안내선"))
                 } else {
-                    Vec::new()
+                    Default::default()
                 });
+                renderer.set_story_backdrop(preview.story_backdrop());
                 renderer.set_quick_marks(self.quick_bookmark_marks(&preview));
                 renderer.set_field_guides(if self.chrome_attached() { preview.field_guide_marks() } else { Vec::new() });
                 renderer.set_form_marks(preview.form_marks());
@@ -272,6 +275,8 @@ impl WindowState {
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
         self.recheck_ordered_restore_after_paint(hwnd);
+        self.place_box_editor(hwnd);
+        self.sync_memo_pane();
         self.refresh_chrome();
     }
 

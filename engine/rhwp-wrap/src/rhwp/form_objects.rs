@@ -15,17 +15,21 @@ fn form_type(kind: u8) -> Option<FormType> {
         2 => FormType::ComboBox,
         3 => FormType::RadioButton,
         4 => FormType::Edit,
+        5 => FormType::ListBox,
+        6 => FormType::ScrollBar,
         _ => return None,
     })
 }
 
-fn kind_of(form_type: FormType) -> u8 {
+pub(super) fn kind_of(form_type: FormType) -> u8 {
     match form_type {
         FormType::PushButton => 0,
         FormType::CheckBox => 1,
         FormType::ComboBox => 2,
         FormType::RadioButton => 3,
         FormType::Edit => 4,
+        FormType::ListBox => 5,
+        FormType::ScrollBar => 6,
     }
 }
 
@@ -38,7 +42,28 @@ fn defaults(form_type: FormType) -> (u32, u32, &'static str, &'static str) {
         FormType::ComboBox => (9500, 1600, "ComboBox", ""),
         FormType::RadioButton => (9600, 1600, "RadioButton", "라디오 단추"),
         FormType::Edit => (7000, 1600, "Edit", ""),
+        FormType::ListBox => (9921, 7087, "ListBox", ""),
+        FormType::ScrollBar => (1417, 7087, "ScrollBar", ""),
     }
+}
+
+/// The other values Hangul 2024 writes for a new object (read from the HWPX it saved, 12-20).
+fn default_properties(form_type: FormType) -> std::collections::HashMap<String, String> {
+    let border = match form_type {
+        FormType::PushButton | FormType::ScrollBar => "4",
+        FormType::CheckBox | FormType::RadioButton => "0",
+        FormType::ComboBox | FormType::ListBox | FormType::Edit => "5",
+    };
+    let own: &[(&str, &str)] = match form_type {
+        FormType::ComboBox => &[("ListBoxRows", "10"), ("ListBoxWidth", "0"), ("EditEnable", "1")],
+        FormType::Edit => &[("PasswordChar", "")],
+        FormType::ListBox => &[("ItemHeight", "0"), ("TopIndex", "-1")],
+        FormType::ScrollBar => &[
+            ("Delay", "500"), ("LargeChange", "10"), ("SmallChange", "1"), ("Min", "0"), ("Max", "100"), ("Page", "0"), ("Type", "0"),
+        ],
+        _ => &[],
+    };
+    [("BorderType", border)].iter().chain(own).map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 
 impl EngineDocument {
@@ -81,8 +106,8 @@ impl EngineDocument {
             let caption = if caption_stem.is_empty() { String::new() } else { format!("{caption_stem}{}", taken + 1) };
             let form = FormObject {
                 common, form_type, name, caption, text: String::new(), width, height,
-                fore_color: 0, back_color: if form_type == FormType::PushButton { 0x00F0_F0F0 } else { 0x00FF_FFFF },
-                value: 0, enabled: true, properties: Default::default(),
+                fore_color: 0, back_color: if matches!(form_type, FormType::PushButton | FormType::ListBox | FormType::ScrollBar) { 0x00F0_F0F0 } else { 0x00FF_FFFF },
+                value: 0, enabled: true, properties: default_properties(form_type),
             };
             paragraph.controls[slot] = Control::Form(Box::new(form));
             core.insert_text_native(target.section, target.paragraph, 0, " ").map_err(|_| EditDocumentError::EditFailed)?;
@@ -108,11 +133,11 @@ impl EngineDocument {
 pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
     use ::rhwp::model::control::FieldType;
     paragraph.controls.iter().any(|control| {
-        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink
+        matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_)) || matches!(control, Control::Field(field) if field.field_type == FieldType::Hyperlink || field.field_type == FieldType::Memo
             || super::hyperlinks::is_proof_mark(&field.command))
     })
         && paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Form(_) | Control::Field(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))
         })
 }
 
@@ -120,7 +145,7 @@ pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragrap
 /// but not inside, so typing beside a form never removes it.
 pub(super) fn edit_keeps_forms(paragraph: &::rhwp::model::paragraph::Paragraph, start: usize, end: usize) -> bool {
     paragraph.controls.iter().zip(paragraph.control_text_positions())
-        .all(|(control, position)| !matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)) || start == end || position <= start || position >= end)
+        .all(|(control, position)| !matches!(control, Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_)) || start == end || position <= start || position >= end)
 }
 
 fn collect(node: &RenderNode, marks: &mut Vec<FormMark>) {
@@ -129,9 +154,11 @@ fn collect(node: &RenderNode, marks: &mut Vec<FormMark>) {
     }
     if let RenderNodeType::FormObject(form) = &node.node_type {
         let (label, checked) = match form.form_type {
-            // An empty combo or edit box shows its name, in red, as Hangul does while designing.
-            FormType::ComboBox | FormType::Edit if form.display_or_text().is_empty() => (form.name.clone(), true),
+            // A combo or edit box shows its text; an empty one stays blank (Hangul 2024, 12-20).
             FormType::ComboBox | FormType::Edit => (form.display_or_text().to_owned(), false),
+            // The items, one a line, with the chosen one last after a blank line; or the bar's numbers.
+            FormType::ListBox => (format!("{}\n\n{}", form.display_or_text(), form.text), false),
+            FormType::ScrollBar => (format!("{} {}", form.display_or_text(), form.value), false),
             _ => (form.caption.clone(), form.value != 0),
         };
         marks.push(FormMark { bounds: page_rect(node.bbox), kind: kind_of(form.form_type), label, checked });

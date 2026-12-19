@@ -106,7 +106,7 @@ fn model_digest(paragraph: &Paragraph) -> [u8; 32] {
 fn plain_section(document: &::rhwp::model::document::Document, index: usize) -> bool {
     let Some(section) = document.sections.get(index) else { return false };
     let definition = &section.section_def;
-    definition.text_direction == 0 && definition.master_pages.is_empty() && !definition.line_numbers.enabled
+    definition.master_pages.is_empty() && !definition.line_numbers.enabled
         && definition.extra_child_records.is_empty()
         && section.paragraphs.iter().all(supports_plain_body_edit)
         && section.paragraphs.iter().enumerate().all(|(paragraph, body)| body.controls.iter().all(|control| match control {

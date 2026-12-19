@@ -755,12 +755,16 @@ impl Preview {
     }
 
     pub(crate) fn can_delete_table_strip(&self, by_row: bool) -> bool {
-        self.deletable_table_cell(by_row).is_some()
+        self.deletable_table_cell(by_row).is_some() || self.table_op_target().is_some()
     }
 
     pub(crate) fn delete_table_strip(&mut self, by_row: bool) {
         let Some(source) = self.deletable_table_cell(by_row) else {
-            return self.show_notice("삭제할 일반 본문 표의 셀 하나를 선택하세요.");
+            // A block, merged cells, or a table inside a cell.
+            return match self.delete_table_strips(by_row) {
+                Ok(()) => self.show_notice(if by_row { "선택한 행을 삭제했습니다." } else { "선택한 열을 삭제했습니다." }),
+                Err(_) => self.show_notice("이 표에서 선택한 행 또는 열을 삭제할 수 없습니다."),
+            };
         };
         if !by_row && !matches!(self.view_source(), Ok(_) | Err(FileError::NoFileBinding)) {
             return self.show_notice("디스크의 원본 파일이 바뀌어 열을 삭제하지 않았습니다.");
@@ -1207,29 +1211,6 @@ impl Preview {
         Some((target, size))
     }
 
-    pub(crate) fn table_outer_margin_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
-        let target = self.single_table_cell_target()?;
-        let margin = self.editor.table_outer_margin(self.version, target.cell.table).ok()?;
-        Some((target, margin))
-    }
-
-    pub(crate) fn apply_table_outer_margin(
-        &mut self, target: TableCellTarget, margin: [i16; 4],
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_outer_margin(version, cell.table, margin))
-    }
-
-    /// 표마당: gives the whole table of `target` a look.
-    pub(crate) fn apply_table_look(&mut self, target: TableCellTarget, look: [Option<[u8; 3]>; 4]) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_look(version, cell.table, look))
-    }
-
-    pub(crate) fn table_default_padding_target(&self) -> Option<(TableCellTarget, [i16; 4])> {
-        let target = self.single_table_cell_target()?;
-        let padding = self.editor.table_default_padding(self.version, target.cell.table).ok()?;
-        Some((target, padding))
-    }
-
     pub(crate) fn table_cell_padding_target(&self) -> Option<(TableCellTarget, jueony_editor_native::CellPadding)> {
         let target = self.single_table_cell_target()?;
         let padding = self.editor.table_cell_padding(self.version, target.cell).ok()?;
@@ -1240,18 +1221,6 @@ impl Preview {
         &mut self, target: TableCellTarget, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
         self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_size(version, cell, size))
-    }
-
-    pub(crate) fn apply_table_cell_padding(
-        &mut self, target: TableCellTarget, padding: Option<[i16; 4]>,
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
-    }
-
-    pub(crate) fn apply_table_default_padding(
-        &mut self, target: TableCellTarget, padding: [i16; 4],
-    ) -> Result<bool, DocumentError> {
-        self.apply_table_geometry(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
     }
 
     fn apply_table_geometry(

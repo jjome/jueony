@@ -179,7 +179,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "날짜 코드는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }
         let stored = self.calendar_profile().ok().and_then(|profile| crate::preference_session::calendar_style(&profile));

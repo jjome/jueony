@@ -35,9 +35,13 @@ pub(crate) use self::picture::tests::sample_page_background;
 use self::picture::PictureCache;
 mod amd_display;
 mod equation;
+pub(crate) mod object_overlay;
+mod object_ink;
 mod page_gradient;
 pub(crate) mod page_tiles;
 mod run_effects;
+pub(crate) mod story_backdrop;
+mod vertical_text;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -167,7 +171,7 @@ pub struct Renderer {
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
     field_guides: Vec<([f32; 3], String)>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
-    memos: Vec<([f32; 3], String)>,
+    memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
     /// 조판 부호 markers (caret x, y, height in page DIPs, label).
     control_marks: Vec<([f32; 3], String)>,
@@ -175,6 +179,8 @@ pub struct Renderer {
     change_marks: crate::preview::ChangeMarks,
     /// Border edges per table cell (left, right, top, bottom drawn); empty draws every edge.
     cell_edges: Vec<(jueony_editor_native::TableAddress, u16, u16, [bool; 4])>,
+    /// The page behind a 바탕쪽 or 머리말/꼬리말 being edited.
+    story_backdrop: story_backdrop::StoryBackdropPaint,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     target_probe: Option<target_loss_test::TargetProbe>,
 }
@@ -227,11 +233,12 @@ impl Renderer {
                 quick_marks: Vec::new(),
                 paragraph_marks: Vec::new(),
                 field_guides: Vec::new(),
-                memos: Vec::new(),
+                memos: Default::default(),
                 form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
                 cell_edges: Vec::new(),
+                story_backdrop: story_backdrop::StoryBackdropPaint::default(),
                 hwnd_target_type: if amd_display::present() {
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE
                 } else {
@@ -298,7 +305,12 @@ impl Renderer {
         self.form_marks = marks;
     }
 
-    pub fn set_memos(&mut self, memos: Vec<([f32; 3], String)>) {
+    /// Sets the page shown behind a 바탕쪽 or 머리말/꼬리말 being edited.
+    pub fn set_story_backdrop(&mut self, backdrop: Option<std::sync::Arc<crate::preview::StoryBackdrop>>) {
+        self.story_backdrop.set(backdrop);
+    }
+
+    pub(crate) fn set_memos(&mut self, memos: crate::memo_boxes::AnnotationMarks) {
         self.memos = memos;
     }
 
@@ -328,6 +340,7 @@ impl Renderer {
         }
         if self.surface.is_none() {
             self.text_formats.clear_body_layouts();
+            self.story_backdrop.forget_bitmap();
             self.surface = Some(Surface::new(
                 &self.factory, hwnd, size, dpi, self.hwnd_target_type,
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -363,7 +376,7 @@ impl Renderer {
         surface.change_marks.clone_from(&self.change_marks);
         surface.cell_edges.clone_from(&self.cell_edges);
         let carets = match surface.paint(
-            &mut self.text_formats, &self.status_format, frame, top_pixels, content_left, content_width,
+            &mut self.text_formats, &self.status_format, frame, &mut self.story_backdrop, top_pixels, content_left, content_width,
             direct_objects, (passes - 1, passes),
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
@@ -396,7 +409,7 @@ struct Surface {
     paragraph_marks: Vec<[f32; 3]>,
     quick_marks: Vec<([f32; 3], char)>,
     field_guides: Vec<([f32; 3], String)>,
-    memos: Vec<([f32; 3], String)>,
+    memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
     control_marks: Vec<([f32; 3], String)>,
     change_marks: crate::preview::ChangeMarks,
@@ -412,6 +425,7 @@ struct Surface {
     text: ID2D1SolidColorBrush,
     equation_ink: ID2D1SolidColorBrush,
     pictures: PictureCache,
+    inks: object_ink::ObjectInks,
     page_background: PictureCache,
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
@@ -449,7 +463,7 @@ impl Surface {
                 paragraph_marks: Vec::new(),
                 quick_marks: Vec::new(),
                 field_guides: Vec::new(),
-                memos: Vec::new(),
+                memos: Default::default(),
                 form_marks: Vec::new(),
                 control_marks: Vec::new(),
                 change_marks: crate::preview::ChangeMarks::default(),
@@ -464,6 +478,7 @@ impl Surface {
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
                 equation_ink: target.CreateSolidColorBrush(&rgb(0, 0, 0), None)?,
                 pictures: PictureCache::default(),
+                inks: object_ink::ObjectInks::default(),
                 page_background: PictureCache::default(),
                 target,
                 size,
@@ -493,6 +508,7 @@ impl Surface {
         formats: &mut TextFormats,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
+        story_backdrop: &mut story_backdrop::StoryBackdropPaint,
         top_pixels: u32,
         content_left: i32, content_width: u32,
         direct_objects: Option<&DirectObjectHighlight>,
@@ -672,7 +688,29 @@ impl Surface {
                     rgb(255, 255, 255)
                 }));
             }
-            self.target.SetTransform(&Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0));
+            let view = Matrix3x2::translation(content_left as f32 * dip_per_pixel, 0.0);
+            self.target.SetTransform(&view);
+            let drawings = document_page.map(|document| &document.drawings);
+            // The drawing objects of one plane: 0 behind the text, 1 with it, 2 in front of it.
+            let show_pictures = crate::hangul_chrome::view_flag("그림");
+            let inks = &mut self.inks;
+            let (ink_target, ink_factory, ink_brush, ink_frame) = (&self.target, &self.factory, &self.paper, &self.outline);
+            let mut draw_plane = |plane: u8| -> Result<()> {
+                for item in drawings.into_iter().flat_map(|drawings| &drawings.items).filter(|item| item.plane == plane) {
+                    if item.picture && !show_pictures {
+                        // Hangul keeps the layout and shows only the picture's frame.
+                        ink_target.DrawRectangle(&document_rect(item.bounds, &page), ink_frame, 1.0, None::<&ID2D1StrokeStyle>);
+                    } else if item.native {
+                        for picture in pictures.iter().filter(|picture| picture.owner() == item.owner) {
+                            picture.draw(ink_target);
+                        }
+                    } else {
+                        inks.draw(ink_target, ink_factory, ink_brush, &page, view, item)?;
+                    }
+                }
+                Ok(())
+            };
+            let inked = |owner: jueony_editor_native::BodyObjectAddress| drawings.is_some_and(|drawings| drawings.paints(owner));
             if draw_body {
                 if let Some(clip) = &clipped_viewport {
                     self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -724,6 +762,7 @@ impl Surface {
                     self.target.DrawRectangle(&edge, &self.outline, pixel, None::<&ID2D1StrokeStyle>);
                 }
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                story_backdrop.draw(&self.target, &paper, page.zoom)?;
                 // 제본 belongs to the body.s outside: the left (맞쪽: right on even pages) or the top.
                 let even = frame.document_page.is_some_and(|shown| shown.index % 2 == 1);
                 let body_margins = self.body_margins.map(|[left, top, right, bottom]| match self.body_gutter {
@@ -749,25 +788,7 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if let Some([left, top, right, bottom]) = body_margins.filter(|_| crate::hangul_chrome::view_flag("격자")) {
-                    // 보기 > 격자: grey dots over the body, 6 mm across and 5 mm down, as Hangul shows.
-                    const ACROSS: f32 = 6.0 * 96.0 / 25.4;
-                    const DOWN: f32 = 5.0 * 96.0 / 25.4;
-                    self.paper.SetColor(&rgb(150, 150, 150));
-                    let (l, t) = (paper.left + left * page.zoom, paper.top + top * page.zoom);
-                    let (r, b) = (paper.right - right * page.zoom, paper.bottom - bottom * page.zoom);
-                    let mut y = t;
-                    while y <= b {
-                        let mut x = l;
-                        while x <= r {
-                            let dot = D2D_RECT_F { left: x.round(), top: y.round(), right: x.round() + 1.0, bottom: y.round() + 1.0 };
-                            self.target.FillRectangle(&dot, &self.paper);
-                            x += ACROSS * page.zoom;
-                        }
-                        y += DOWN * page.zoom;
-                    }
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                }
+                object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, false);
                 if !self.change_marks.inserted.is_empty() || !self.change_marks.deleted.is_empty() {
                     // 변경 내용 추적: inserted text is underlined in blue, removed text leaves a red mark.
                     // 변경 내용 표시 설정 picks the colours, a double line and whether removals show.
@@ -841,44 +862,8 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
-                if !self.memos.is_empty() {
-                    // Hangul's memo: a yellow box in the right margin, joined to its anchor.
-                    let right_margin = self.body_margins.map_or(85.0, |[_, _, right, _]| right);
-                    // 메모 모양: the chosen width, kept inside the margin the box sits in.
-                    let look = crate::phrases::memo_look();
-                    let [edge, fill] = [crate::phrases::MEMO_EDGES[usize::from(look.edge)].1, crate::phrases::MEMO_FILLS[usize::from(look.fill)].1];
-                    let weight = crate::phrases::MEMO_WEIGHTS[usize::from(look.weight)].1;
-                    let width = (f32::from(look.width) / 10.0 * 96.0 / 25.4).min(right_margin - 12.0).max(0.0);
-                    let box_right = paper.right - 6.0 * page.zoom;
-                    let box_left = box_right - width * page.zoom;
-                    let mut next_top = paper.top;
-                    for ([x, y, height], text) in &self.memos {
-                        let anchor_x = paper.left + x * page.zoom;
-                        let anchor_y = paper.top + (y + height) * page.zoom;
-                        let top = (paper.top + y * page.zoom).max(next_top);
-                        let bounds = D2D_RECT_F { left: box_left, top, right: box_right, bottom: top + 44.0 * page.zoom };
-                        self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
-                        self.target.DrawLine(
-                            windows_numerics::Vector2 { X: anchor_x, Y: anchor_y },
-                            windows_numerics::Vector2 { X: box_left, Y: anchor_y },
-                            &self.paper, 1.0, None::<&ID2D1StrokeStyle>,
-                        );
-                        self.paper.SetColor(&rgb(fill[0], fill[1], fill[2]));
-                        self.target.FillRectangle(&bounds, &self.paper);
-                        if look.line == 0 {
-                            self.paper.SetColor(&rgb(edge[0], edge[1], edge[2]));
-                            self.target.DrawRectangle(&bounds, &self.paper, weight, None::<&ID2D1StrokeStyle>);
-                        }
-                        self.paper.SetColor(&rgb(60, 60, 60));
-                        let inner = D2D_RECT_F { left: bounds.left + 4.0, top: bounds.top + 2.0, right: bounds.right - 4.0, bottom: bounds.bottom - 2.0 };
-                        let wide: Vec<u16> = text.encode_utf16().collect();
-                        self.target.DrawText(&wide, status_format, &inner, &self.paper,
-                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
-                        next_top = bounds.bottom + 4.0 * page.zoom;
-                    }
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                }
+                crate::memo_boxes::shade(&self.target, &self.paper, &self.memos, (paper.left, paper.top), page.zoom);
+                self.paper.SetColor(&rgb(255, 255, 255));
                 if !self.field_guides.is_empty() {
                     // An empty 누름틀 shows its prompt in red until something is typed in it.
                     self.paper.SetColor(&rgb(220, 40, 40));
@@ -911,6 +896,10 @@ impl Surface {
                         let mark = ((bounds.bottom - bounds.top) * 0.62).min(13.0 * page.zoom);
                         let mut text_left = bounds.left + 4.0;
                         let mut text_right = bounds.right - 4.0;
+                        if matches!(kind, 5 | 6) {
+                            crate::form_list_draw::draw(&self.target, &self.paper, status_format, &bounds, page.zoom, *kind, label);
+                            continue;
+                        }
                         match kind {
                             0 => {
                                 self.paper.SetColor(&rgb(240, 240, 240));
@@ -1057,6 +1046,7 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                draw_plane(0)?;
                 if let Some(document) = document_page {
                     for &(bounds, [r, g, b]) in document.cell_backgrounds.iter().chain(&document.paragraph_backgrounds) {
                         self.paper.SetColor(&rgb(r, g, b));
@@ -1108,17 +1098,19 @@ impl Surface {
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
+                draw_plane(1)?;
                 for rectangle in document_page.into_iter().flat_map(|document| {
                     document.basic_rectangle.into_iter().chain(document.basic_rectangle_pair.into_iter().flatten())
                         .chain(document.basic_rectangle_triple.into_iter().flatten())
                         .chain(document.basic_rectangle_set.iter().copied())
                 }) {
                     let bounds = document_rect(rectangle.bounds, &page);
-                    if let Some([r, g, b]) = rectangle.fill {
+                    let drawn = inked(rectangle.owner);
+                    if let Some([r, g, b]) = rectangle.fill.filter(|_| !drawn) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.FillRectangle(&bounds, &self.paper);
                     }
-                    if let Some(([r, g, b], width)) = rectangle.stroke {
+                    if let Some(([r, g, b], width)) = rectangle.stroke.filter(|_| !drawn) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.DrawRectangle(&bounds, &self.paper, width as f32 * page.zoom, None::<&ID2D1StrokeStyle>);
                     }
@@ -1134,9 +1126,10 @@ impl Surface {
                         self.target.DrawRectangle(&bounds, &self.focus, width, None::<&ID2D1StrokeStyle>);
                     }
                 }
-                let show_pictures = crate::hangul_chrome::view_flag("그림");
-                for picture in pictures {
-                    if show_pictures {
+                for picture in &pictures {
+                    if picture.owner().is_some_and(inked) {
+                        // Painted in its place among the drawing objects.
+                    } else if show_pictures {
                         picture.draw(&self.target);
                     } else {
                         // Hangul keeps the layout and shows only the picture's frame.
@@ -1148,17 +1141,6 @@ impl Surface {
                             Some(picture::PaintedPictureOwner::Floating(owner)) => painted_floating_pictures.push(owner),
                             None => {}
                         }
-                    }
-                }
-                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
-                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
-                    let outline = document_rect(bounds, &page);
-                    self.target.DrawRectangle(&outline, &self.focus, width, None::<&ID2D1StrokeStyle>);
-                    // Hangul marks each chosen object with eight small handles on its outline.
-                    self.paper.SetColor(&rgb(255, 255, 255));
-                    for handle in object_handles(outline) {
-                        self.target.FillRectangle(&handle, &self.paper);
-                        self.target.DrawRectangle(&handle, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
                     }
                 }
                 if let Some([first, active]) = frame.selected_picture_pair {
@@ -1231,8 +1213,15 @@ impl Surface {
                     }
                 }
                 // Each run in its own colour (links, 글자 색); black runs keep the text brush.
-                let runs = document_page.into_iter().flat_map(|document| document.text.iter().filter(|run| !run.text.is_empty()));
-                for (span, run) in spans.iter().zip(runs).chain(note_marks.iter().map(|(span, run)| (span, *run))) {
+                // Text in a turned shape is painted turned, with its shape.
+                let runs = document_page.into_iter().flat_map(|document| {
+                    document.text.iter().enumerate().filter(|(_, run)| !run.text.is_empty())
+                        .map(|(index, run)| (run, document.drawings.paints_run(index)))
+                });
+                for (span, (run, own)) in spans.iter().zip(runs).chain(note_marks.iter().map(|(span, run)| (span, (*run, false)))) {
+                    if own {
+                        continue;
+                    }
                     run_effects::draw(&self.target, &self.factory, &self.text, &self.paper, span, run, &page);
                 }
                 self.paper.SetColor(&rgb(255, 255, 255));
@@ -1309,7 +1298,11 @@ impl Surface {
                     }
                 }
                 // Ellipses and straight lines in their own paint.
-                for shape in document_page.into_iter().flat_map(|document| &document.simple_shapes) {
+                for (index, shape) in document_page.into_iter().flat_map(|document| document.simple_shapes.iter().enumerate()) {
+                    // `simple_shape_owners` goes with the shapes that are objects, in order.
+                    if document_page.and_then(|document| document.simple_shape_owners.get(index).copied().flatten()).is_some_and(inked) {
+                        continue;
+                    }
                     match shape {
                         &jueony_editor_native::PageSimpleShape::Ellipse { bounds, fill, stroke } => {
                             let rect = document_rect(bounds, &page);
@@ -1337,7 +1330,10 @@ impl Surface {
                                 &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
                             );
                         }
-                        jueony_editor_native::PageSimpleShape::Path { points, closed, stroke, .. } => {
+                        jueony_editor_native::PageSimpleShape::Path { points, closed, fill, stroke } => {
+                            if let Some(fill) = *fill {
+                                let _ = object_overlay::fill_figure(&self.factory, &self.target, &self.paper, &page, points, fill);
+                            }
                             // Stroked as joined segments; a closed figure also joins its ends.
                             if let Some(([r, g, b], width)) = *stroke {
                                 self.paper.SetColor(&rgb(r, g, b));
@@ -1358,7 +1354,7 @@ impl Surface {
                 }
                 // Text box frames, in each box's own line colour and width.
                 for item in document_page.into_iter().flat_map(|document| &document.text_boxes) {
-                    if let Some(([r, g, b], width)) = item.stroke {
+                    if let Some(([r, g, b], width)) = item.stroke.filter(|_| !inked(item.owner)) {
                         self.paper.SetColor(&rgb(r, g, b));
                         self.target.DrawRectangle(
                             &document_rect(item.bounds, &page), &self.paper, (width as f32).max(1.0), None::<&ID2D1StrokeStyle>,
@@ -1430,6 +1426,13 @@ impl Surface {
                     for equation in &document.equations {
                         let bounds = document_rect(equation.bounds, &page);
                         let selected = frame.selected_equation == Some(equation.owner);
+                        if inked(equation.owner) {
+                            // Painted as Hangul shows it: no box until it is chosen.
+                            if selected {
+                                self.target.DrawRectangle(&bounds, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
+                            }
+                            continue;
+                        }
                         if selected {
                             self.target.FillRectangle(&bounds, &self.selection);
                         }
@@ -1438,8 +1441,22 @@ impl Surface {
                             1.0, None::<&ID2D1StrokeStyle>,
                         );
                     }
-                    for (_, ink) in &equations {
-                        ink.draw(&self.target, &self.equation_ink);
+                    for (equation, ink) in &equations {
+                        if !inked(equation.owner) {
+                            ink.draw(&self.target, &self.equation_ink);
+                        }
+                    }
+                }
+                draw_plane(2)?;
+                for (index, &bounds) in frame.selected_object_bounds.iter().enumerate() {
+                    let width = if index + 1 == frame.selected_object_bounds.len() { 2.0 } else { 1.0 };
+                    let outline = document_rect(bounds, &page);
+                    self.target.DrawRectangle(&outline, &self.focus, width, None::<&ID2D1StrokeStyle>);
+                    // Hangul marks each chosen object with eight small handles on its outline.
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                    for handle in object_handles(outline) {
+                        self.target.FillRectangle(&handle, &self.paper);
+                        self.target.DrawRectangle(&handle, &self.focus, 1.0, None::<&ID2D1StrokeStyle>);
                     }
                 }
                 if let Some(composition) = &composition {
@@ -1457,10 +1474,16 @@ impl Surface {
                     .and_then(|((_, acp), story)| {
                         if let Some(caret) = selected_empty_caret {
                             let bounds = document_rect(caret, &page);
+                            if caret.height == 0.0 {
+                                return (acp == 0).then(|| vertical_text::caret_bounds(&paper, bounds.left, bounds.top, bounds.right - bounds.left)).flatten();
+                            }
                             return (acp == 0).then(|| caret_bounds(&paper, bounds.left, bounds.top, bounds.bottom - bounds.top)).flatten();
                         }
                         let (run, position, trailing) = rectangle_story_caret_run(document_page?, story, acp)?;
                         let span = spans.get(run)?;
+                        if let Some(place) = span.vertical {
+                            return vertical_text::caret_at(&paper, place, trailing);
+                        }
                         composition_hit(&span.layout, &paper, span.origin, position, trailing).ok().flatten()
                     })
                     .filter(|caret| {
@@ -1483,7 +1506,12 @@ impl Surface {
                         }
                     }
                 }
+                object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
+                object_overlay::draw(&self.target, &self.paper, &page);
                 self.target.PopAxisAlignedClip();
+                crate::memo_boxes::draw(
+                    &self.target, &self.paper, &self.memos, &paper, page.zoom, viewport.right, content_left as f32 * dip_per_pixel,
+                );
                 if clipped_viewport.is_some() {
                     self.target.PopAxisAlignedClip();
                 }
@@ -1546,6 +1574,9 @@ fn page_body_caret(page: &Page, shown_page: u32, caret: &TextCaret) -> Option<Dr
     if source.page_index != shown_page || ![source.x, source.y, source.height].iter().all(|value| value.is_finite()) {
         return None;
     }
+    if source.turned {
+        return vertical_text::body_caret(page, &source).map(|bounds| DrawnCaret { position: caret.position, bounds });
+    }
     let x = page.left + source.x as f32 * page.zoom;
     let y = page.top + source.y as f32 * page.zoom;
     let height = source.height as f32 * page.zoom;
@@ -1563,6 +1594,9 @@ fn caret_bounds(paper: &D2D_RECT_F, x: f32, y: f32, height: f32) -> Option<D2D_R
 }
 
 fn selected_line(anchor: D2D_RECT_F, active: D2D_RECT_F) -> Option<D2D_RECT_F> {
+    if vertical_text::is_level(&anchor) && vertical_text::is_level(&active) {
+        return vertical_text::selected_column(anchor, active);
+    }
     if (active.top - anchor.top).abs() > 0.1 || active.left == anchor.left {
         return None;
     }
@@ -1583,6 +1617,9 @@ struct CompositionLayout {
 
 impl CompositionLayout {
     fn new(formats: &mut TextFormats, paper: &D2D_RECT_F, preedit: &LocatedPreedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
+        if vertical_text::is_level(&anchor) {
+            return vertical_text::composition(formats, paper, preedit, anchor);
+        }
         let text: Vec<_> = preedit.text.encode_utf16().collect();
         let origin = Vector2::new(anchor.left, anchor.top);
         let width = paper.right - origin.X;
@@ -1662,6 +1699,8 @@ struct TextSpan {
     width_ratio: f32,
     /// 강조점 over the run.
     marks: Vec<(IDWriteTextLayout, Vector2)>,
+    /// The place of a character of vertical text.
+    vertical: Option<vertical_text::Place>,
 }
 
 /// Isolated observation of the same TextSpan instances passed to DrawTextLayout.
@@ -1779,6 +1818,9 @@ impl TextSpan {
     }
 
     fn highlight(&self, utf16: std::ops::Range<u32>) -> Vec<D2D_RECT_F> {
+        if let Some(place) = self.vertical {
+            return vec![place.bounds];
+        }
         let length = utf16.end - utf16.start;
         let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); length as usize];
         let mut count = 0;
@@ -1840,7 +1882,9 @@ impl TextSpan {
                 page.top + (run.baseline_y + rise) as f32 * page.zoom - line[0].baseline,
             );
             let marks = run_effects::marks(formats, run, page)?;
-            Ok(Self { layout, origin, width_ratio, marks })
+            let placed = vertical_text::place(run, &layout, line[0].baseline, width_ratio, page)?;
+            let (vertical, origin) = placed.map_or((None, origin), |(place, origin)| (Some(place), origin));
+            Ok(Self { layout, origin, width_ratio, marks, vertical })
         }
     }
 }
@@ -1980,7 +2024,7 @@ mod tests {
     #[test]
     fn suppresses_body_carets_beyond_the_rendered_page() {
         let page = View::fit().page(800.0, 600.0, Sheet::A4);
-        let source = BodyCaretRect { page_index: 0, x: 25.0, y: 25.0, height: 16.0 };
+        let source = BodyCaretRect { page_index: 0, x: 25.0, y: 25.0, height: 16.0, turned: false };
         assert!(page_body_caret(&page, 0, &TextCaret { position: 0, source }).is_some());
         assert!(page_body_caret(&page, 1, &TextCaret { position: 0, source }).is_none());
         assert!(page_body_caret(&page, 0, &TextCaret {

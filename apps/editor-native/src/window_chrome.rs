@@ -329,6 +329,12 @@ impl WindowState {
         if !crate::optional_modules::allows(command) {
             return false;
         }
+        if let Some((available, _)) = self.story_command_state(command) {
+            return available;
+        }
+        if let Some(available) = self.object_tool_available(command) {
+            return available;
+        }
         let Ok(preview) = self.preview.try_borrow() else { return true };
         match command {
             MenuCommand::Undo => preview.history_menu_availability().0,
@@ -345,6 +351,8 @@ impl WindowState {
             MenuCommand::HyperlinkBack => super::window_hyperlink_history::hyperlink_history_has(true),
             MenuCommand::HyperlinkForward => super::window_hyperlink_history::hyperlink_history_has(false),
             MenuCommand::GroupObjects => preview.boxed_object_count() >= 2,
+            MenuCommand::ResetNewObjectLook => true,
+            command if crate::object_commands::is_object_command(command) => preview.has_chosen_object(),
             MenuCommand::UngroupObjects => preview.boxed_group().is_some(),
             MenuCommand::Cut | MenuCommand::Copy => preview.tsf_text_snapshot().ok()
                 .is_some_and(|snapshot| snapshot.anchor.is_some_and(|anchor| anchor != snapshot.caret)),
@@ -556,7 +564,7 @@ impl WindowState {
                         available: &available,
                         marks: format_marks,
                         alignment: format_alignment,
-                        hidden_comment: self.hidden_comment_screen.try_borrow().is_ok_and(|screen| screen.is_some()),
+                        hidden_comment: self.hidden_comment_shown(),
                         landscape: self.preview.try_borrow().ok().and_then(|preview| preview.current_page_setup().ok())
                             .is_some_and(|(_, _, setup)| setup.orientation == jueony_editor_native::PageOrientation::Landscape),
                     })
@@ -687,6 +695,7 @@ impl WindowState {
                         windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
                     )
                 };
+                self.memo_view_changed(owner);
                 self.refresh_chrome();
             }
             Action::FontLanguageList => self.chrome_font_language_list(hwnd, anchor),
@@ -844,19 +853,20 @@ impl WindowState {
         use FileEntry::*;
         use MenuCommand as M;
         const ENTRIES: &[FileEntry] = &[
-            Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)", M::BusinessTemplates),
-            Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
+            Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)...", M::StartAssistant),
+            Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ConvertPdf),
             // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
-            Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), Item("호환 문서(&U)...", M::CompatibleDocument),
+            Item("그림을 오피스 문서로 변환하기(&H)...", M::ConvertPictures), Item("호환 문서(&U)...", M::CompatibleDocument),
             GreySub("XML 문서(&M)"), Separator,
-            Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
-            Item("PDF로 저장하기(&F)...", M::ExportPdf), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
+            Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs), Item("블록 저장(&R)...", M::SaveBlock),
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings),
+            Item("모바일 최적화 문서로 저장하기(&B)...", M::SavePhoneCopy), Item("한글 97 문서로 저장하기(&7)...", M::SaveHangul97), Separator,
             Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
             Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
-            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("인쇄(&P)...", M::Print),
+            Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
             Separator, Recent, Separator, Classic, Separator,
             Item("문서 닫기(&C)", M::CloseTab), Item("끝(&X)", M::Close),
         ];
@@ -984,6 +994,10 @@ impl WindowState {
                     if let Ok(submenu) = unsafe { CreatePopupMenu() } {
                         for command in *commands {
                             append_command(submenu, *command, self.chrome_available(*command));
+                            if self.section_tool_checked(*command) {
+                                let checked = windows::Win32::UI::WindowsAndMessaging::MF_BYCOMMAND | windows::Win32::UI::WindowsAndMessaging::MF_CHECKED;
+                                unsafe { windows::Win32::UI::WindowsAndMessaging::CheckMenuItem(submenu, *command as u32, checked.0) };
+                            }
                         }
                         let text = wide(label);
                         let _ = unsafe { AppendMenuW(menu, MF_POPUP, submenu.0 as usize, PCWSTR(text.as_ptr())) };
@@ -1102,8 +1116,7 @@ impl WindowState {
             }
             LIST_PREFERENCES => self.open_preferences(owner),
             LIST_MEMO_SHAPE => {
-                crate::look_dialogs::show_memo_shape(owner);
-                invalidate(owner);
+                self.memo_shape_dialog(owner);
             }
             LIST_SKIN => {
                 if crate::look_dialogs::show_skin(owner) {
@@ -1113,10 +1126,7 @@ impl WindowState {
             }
             LIST_RUBY => self.insert_body_ruby(owner),
             LIST_CCL => self.insert_body_ccl(owner),
-            LIST_PASSWORD_CHANGE => {
-                self.set_notice(owner, "암호를 바꾸거나 풀 문서를 고르세요. 암호 입력 창에서 암호 변경과 암호 없는 사본 저장을 고를 수 있습니다.");
-                self.change_or_remove_document_password(owner);
-            }
+
             LIST_KOGL => self.insert_body_kogl(owner),
             LIST_DROP_CAP => {
                 if let Some(lines) = crate::look_dialogs::show_drop_cap(owner) {
@@ -1131,16 +1141,10 @@ impl WindowState {
                     }
                 }
             }
-            LIST_MOBILE_SAVE => {
-                // There is no separate mobile form here; the document is saved under a new name.
-                self.set_notice(owner, "모바일용 변환은 따로 없어 다른 이름으로 저장하기를 엽니다.");
-                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
-            }
-
             LIST_OLE => self.update_ole_links(owner),
-            LIST_DISTRIBUTED => self.set_notice(owner, "지금 문서는 배포용 문서가 아닙니다. 배포용 문서로 저장한 뒤에 쓸 수 있습니다."),
+
             LIST_WINDOWS => self.chrome_window_list(owner, source, anchor),
-            LIST_INSERT_DOCUMENT => self.insert_body_document(owner),
+            LIST_INSERT_DOCUMENT => self.insert_document_file(owner),
             LIST_EDIT_OBJECT => self.modify_control(owner),
             LIST_OBJECT_PROPERTIES => {
                 if let Some(command) = self.object_properties_command(owner) {
@@ -1150,6 +1154,7 @@ impl WindowState {
             flag if (FLAG_BASE..FLAG_BASE + hangul_chrome::VIEW_FLAGS.len()).contains(&flag) => {
                 // As the 보기 tab's check boxes: some flags change the layout, all repaint.
                 hangul_chrome::toggle_view_flag(hangul_chrome::VIEW_FLAGS[flag - FLAG_BASE].0);
+                self.memo_view_changed(owner);
                 self.layout_chat_pane(owner);
                 self.layout_chrome(owner);
                 let _ = unsafe { InvalidateRect(Some(owner), None, false) };
@@ -1181,8 +1186,8 @@ impl WindowState {
         ];
         const VIEW: &[FileEntry] = &[
             Item("확대/축소(&S)...", M::SetZoomPercent), Flag("쪽 윤곽(&A)", "쪽 윤곽"), FlagSub("표시/숨기기(&H)", &[("문단 부호(&P)", "문단 부호"), ("조판 부호(&C)", "조판 부호"), ("교정 부호(&R)", "교정 부호"), ("그림(&G)", "그림"), ("투명 선(&T)", "투명 선"), ("메모(&M)", "메모")]),
-            Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
-            Sub("한자 발음(&P)", &[M::ToggleHanjaReading, M::HanjaReadingSettings]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
+            FlagSub("메모(&E)", &[("모든 메모 표시(&A)", "메모"), ("메모 안내선 표시(&L)", "메모 안내선"), ("메모 내용 보기(&C)", "메모 내용")]),
+            Sub("한자 발음(&P)", &[M::ToggleHanjaReading, M::HanjaReadingSettings]), List("격자 보기(&G)", LIST_GRID), Item("격자 설정(&I)...", M::GridSettings), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::ToggleUserToolbar, M::CustomizeToolbars]),
             Sub("작업 창(&W)", &[M::PaneOutline, M::PanePages, M::PaneClipboard, M::PaneStyles, M::PaneBookmarks, M::PaneObjects, M::PaneQuickRun, M::PaneDictionary, M::PaneSide,
                 M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
@@ -1192,51 +1197,87 @@ impl WindowState {
             Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth, M::NextSplitPane]), List("창 배열(&O)...", LIST_ARRANGE), List("창 목록(&F)...", LIST_WINDOWS), Separator,
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
+        const BORDERS: &[M] = &[M::CellBorderAll, M::CellBorderOutside, M::CellBorderInside, M::CellBorderInsideHorizontal, M::CellBorderInsideVertical,
+            M::CellBorderTop, M::CellBorderBottom, M::CellBorderLeft, M::CellBorderRight, M::CellDiagonalDown, M::CellDiagonalUp, M::CellBorderNone,
+            M::CellLineKind, M::CellLineWidth, M::CellLineColour, M::CellLookEach, M::CellLookAsOne];
+        const FILLS: &[M] = &[M::CellFillDialog, M::CellFillColour, M::CellFillNone, M::CellShadeMore, M::CellShadeLess];
+        const ALIGNS: &[M] = &[M::CellAlignTopLeft, M::CellAlignTopCentre, M::CellAlignTopRight, M::CellAlignMiddleLeft, M::CellAlignMiddleCentre,
+            M::CellAlignMiddleRight, M::CellAlignBottomLeft, M::CellAlignBottomCentre, M::CellAlignBottomRight, M::CellVerticalTop, M::CellVerticalMiddle, M::CellVerticalBottom];
+        const MARGINS: &[M] = &[M::CellMarginNone, M::CellMarginNarrow, M::CellMarginNormal, M::CellMarginWide, M::CellMarginDialog, M::TableInnerMarginDialog,
+            M::TableMarginNone, M::TableMarginNarrow, M::TableMarginNormal, M::TableMarginWide, M::TableMarginDialog];
+        const CAPTIONS: &[M] = &[M::CaptionTop, M::CaptionBottom, M::CaptionLeftTop, M::CaptionLeftMiddle, M::CaptionLeftBottom, M::CaptionRightTop,
+            M::CaptionRightMiddle, M::CaptionRightBottom, M::CaptionNone, M::CaptionNumber, M::EditObjectCaption, M::EditFirstTableCaption];
         const INSERT: &[FileEntry] = &[
-            Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
-            Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
+            Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve, M::ShapeFreeLine, M::ShapeRoundRectangle, M::ShapePalette, M::DrawContinuously]),
+            Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
+                M::ConnectorCurved, M::ConnectorCurvedArrow, M::ConnectorCurvedBoth]),
+            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::ResizePicture, M::DeletePicture]),
+            Sub("표(&T)", &[M::InsertTable, M::InsertTableGrid, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
+            Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
-            Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
+            Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
-            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::InsertHiddenComment]),
+            Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::PreviousNote, M::NextNote, M::DeleteNote, M::ConvertNote, M::ConvertFootnotes, M::ConvertEndnotes, M::ExchangeNotes, M::RestoreNoteNumber, M::SaveNotes, M::InsertHiddenComment]),
+            Sub("양식 개체(&Z)", &[M::InsertFormPushButton, M::InsertFormCheckBox, M::InsertFormComboBox, M::InsertFormListBox, M::InsertFormRadioButton, M::InsertFormEdit, M::InsertFormScrollBar, M::FormDesignMode, M::FormProperties, M::FormCharacterShape, M::FormRadioGroup]),
             Sub("날짜/시간/파일 이름(&D)", &[M::InsertCalendarStampNow, M::InsertCalendarCode, M::InsertCalendarStamp]), List("덧말 넣기(&A)...", LIST_RUBY),
             List("문서 끼워 넣기(&F)...", LIST_INSERT_DOCUMENT), Separator,
             Item("문자표(&C)...", M::InsertSymbol), Sub("한자 입력(&H)", &[M::ConvertHanja, M::RegisterHanjaWord, M::InputHanjaByRadical, M::InputHanjaByMeaning]), Separator,
-            Sub("메모(&U)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
+            Sub("메모(&U)", &[M::InsertBodyMemo, M::MemoShapeDialog, M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo, M::DeleteBodyMemo]),
             Item("상호 참조(&E)...", M::InsertCrossReference), List("책갈피(&B)...", LIST_BOOKMARKS), Item("하이퍼링크(&Y)...", M::InsertHyperlink),
         ];
         const FORMAT: &[FileEntry] = &[
             Item("글자 모양(&L)...", M::CharacterShapeDialog), Item("문단 모양(&M)...", M::ParagraphShapeDialog), List("문단 첫 글자 장식(&D)...", LIST_DROP_CAP), Separator,
+            Sub("글자 서식(&H)", &[M::Bold, M::Italic, M::Underline, M::Strikethrough, M::BodySuperscript, M::BodySubscript, M::CharacterBorder, M::NormalCharacterShape,
+                M::BodySizeLarger, M::BodySizeSmaller, M::NarrowerSpacing, M::WiderSpacing, M::NarrowerRatio, M::WiderRatio]),
+            Sub("글자 색(&J)", &[M::TextColourBlack, M::TextColourRed, M::TextColourBlue, M::TextColourPurple, M::TextColourGreen, M::TextColourYellow, M::TextColourCyan, M::TextColourWhite]),
+            Sub("형광펜(&K)", &[M::HighlightText, M::HighlightColour, M::PreviousHighlight, M::NextHighlight, M::RemoveHighlight]),
+            Sub("문단 서식(&G)", &[M::SingleLineInput, M::KeepWithNextParagraph, M::ProtectParagraph, M::QuickHangingIndent, M::InsertLineTabs, M::RemoveLineTabs]), Separator,
             Item("문단 번호 모양(&N)...", M::NumberBulletDialog), List("문단 번호 적용/해제(&U)\tCtrl+Shift+Insert", LIST_NUMBER_TOGGLE),
-            List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Separator,
+            List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Item("그림 글머리표 적용/해제(&E)", M::TogglePictureBullet),
+            Item("글머리표 모양(&F)...", M::BulletDialog), Item("그림 글머리표 모양(&I)...", M::PictureBulletDialog), Separator,
             List("개요 번호 모양(&T)...", LIST_OUTLINE_SHAPE), List("개요 적용/해제(&O)\tCtrl+Insert", LIST_OUTLINE_TOGGLE), Separator,
             List("한 수준 증가(&A)\tCtrl+Num -", LIST_OUTLINE_SHALLOWER), List("한 수준 감소(&C)\tCtrl+Num +", LIST_OUTLINE_DEEPER), Separator,
-            Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::PreviewStyleGallery), Separator,
+            Item("스타일(&S)...", M::ParagraphStyle), Item("스타일마당(&Y)...", M::StyleMadang), Separator,
             List("개체 속성(&P)...", LIST_OBJECT_PROPERTIES),
+            Sub("개체 모양(&Q)", crate::object_commands::SHAPE), Sub("개체 그림자(&J)", crate::object_commands::SHADOW),
+            Sub("개체 배치(&I)", crate::object_commands::PLACE), Sub("개체 맞춤(&K)", crate::object_commands::ALIGN),
+            Sub("회전/대칭(&W)", crate::object_commands::TURN), Sub("글상자(&X)", crate::object_commands::TEXT_BOX),
+            Sub("그림(&G)", crate::object_commands::PICTURE),
         ];
         const PAGE: &[FileEntry] = &[
-            Item("편집 용지(&J)...", M::PageSetup), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
-            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::SectionMasterLine), Separator,
-            Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog), Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
+            Item("편집 용지(&J)...", M::PageSetup), Sub("용지 방향(&V)", &[M::PagePortrait, M::PageLandscape]),
+            Sub("쪽 여백(&Y)", &[M::PageMarginsBasic, M::PageMarginsNarrow, M::PageMarginsNormal, M::PageMarginsWide, M::PageMarginsCustom]), Item("글자 방향(&C)...", M::TextDirectionSettings),
+            Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::MasterPageEdit),
+            Sub("바탕쪽 편집(&Q)", &[M::MasterPageKinds, M::MasterKindBoth, M::MasterKindOdd, M::MasterKindEven, M::MasterKindLast, M::MasterKindPage,
+                M::MasterPreviousSection, M::MasterNextSection, M::MasterPrevious, M::MasterNext, M::MasterDelete, M::MasterDeleteSection, M::MasterDeleteAll,
+                M::MasterToFront, M::MasterHideFirst, M::MasterImport, M::MasterLinkPrevious, M::MasterOverlap, M::MasterNewSection, M::MasterShowMargins,
+                M::StoryScreenClose, M::SectionMasterLine, M::SectionMasterPosition]), Separator,
+            Item("머리말/꼬리말(&H)...", M::HeaderFooterDialog),
+            Sub("머리말/꼬리말 편집(&X)", &[M::EditHeader, M::EditFooter, M::HeaderFooterPrevious, M::HeaderFooterNext, M::HeaderFooterDelete,
+                M::MasterShowMargins, M::StoryScreenClose]),
+            Item("쪽 번호 매기기(&G)...", M::PageNumberPlacement),
             Item("새 번호로 시작(&W)...", M::InsertNewNumber), Item("현재 쪽만 감추기(&I)...", M::HideBodyPage),
-            Sub("줄 번호(&M)", &[M::SectionLineNumbers]), Separator,
+            Sub("쪽 번호 넣기(&T)", &[M::InsertCurrentPageNumber, M::InsertPageCount, M::InsertPageNumberOfCount, M::InsertPageNumberDialog]),
+            Sub("줄 번호(&M)", &[M::LineNumbersShow, M::LineNumbersSkipParagraph, M::SectionLineNumbers]), Separator,
             Item("쪽 나누기(&P)", M::InsertPageBreak), Item("단 나누기(&D)", M::InsertColumnBreak), Separator,
-            Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionColumnsDialog]),
+            Sub("단(&U)", &[M::SectionOneColumn, M::SectionTwoColumns, M::SectionThreeColumns, M::SectionLeftColumns, M::SectionRightColumns,
+                M::SectionColumnsDialog, M::MoveToLeftColumn, M::MoveToRightColumn]),
             Item("단 설정 나누기(&N)", M::InsertMultiColumnBreak), Item("구역 설정(&E)...", M::SectionSettings),
-            Item("구역 나누기(&S)", M::InsertSectionBreak), Separator,
-            Item("쪽 복사하기(&K)", M::CaptureBodyPageText), Item("쪽 붙이기(&O)", M::PasteBodyPageText),
-            Item("쪽 지우기(&R)", M::RemoveBodyPage), Separator,
+            Item("구역 나누기(&S)", M::InsertSectionBreak), Item("앞 구역과 합치기(&Z)", M::MergeBodySection), Separator,
+            Item("쪽 복사하기(&K)", M::CopyPage), Item("쪽 붙이기(&O)", M::PastePage),
+            Item("쪽 지우기(&R)", M::DeletePage), Separator,
             Item("원고지(&A)...", M::ManuscriptDocument), Sub("라벨(&L)", &[M::LabelDocument, M::LabelAddPage]),
         ];
         const SECURITY: &[FileEntry] = &[
-            Item("문서 암호 설정(&W)...", M::ProtectOriginal), List("문서 암호 변경/해제(&R)...", LIST_PASSWORD_CHANGE), Separator,
-            Item("배포용 문서로 저장(&B)...", M::SavePasswordCopy), List("배포용 문서 편집(&I)...", LIST_DISTRIBUTED),
-            List("배포용 문서 암호 변경/해제(&H)...", LIST_DISTRIBUTED), Separator,
-            Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
-            Item("문서 보안 설정(&S)...", M::ResolveInterruptedConversions),
+            Item("문서 암호 설정(&W)...", M::ProtectOriginal), Item("문서 암호 변경/해제(&R)...", M::ChangeDocumentPassword),
+            Item("쓰기 암호 입력(&K)...", M::UnlockWriting), Separator,
+            Item("배포용 문서로 저장(&B)...", M::SaveDistribution), Item("배포용 문서 편집(&I)...", M::EditDistribution),
+            Item("배포용 문서 암호 변경/해제(&H)...", M::ChangeDistributionPassword), Separator,
+            Sub("개인 정보 보호(&P)", &[M::PrivacyProtect, M::PrivacyProtectSelection, M::PrivacyRelease, M::PrivacyPasswordChange]), Separator,
+            Item("문서 보안 설정(&S)...", M::DocumentSecurityLevel),
         ];
         const REVIEW: &[FileEntry] = &[
             Sub("교정 부호(&R)", &[M::ProofMarkClipping, M::ProofMarkChange, M::ProofMarkErase, M::ProofMarkAttach, M::ProofMarkLineAttach, M::ProofMarkSawtooth, M::ProofMarkThinking, M::ProofMarkPraise, M::ProofMarkLine, M::ProofMarkSpace, M::ProofMarkInsert, M::ProofMarkSymbol, M::ProofMarkLineBreak, M::ProofMarkLineSpace]), Separator,
@@ -1249,7 +1290,7 @@ impl WindowState {
             Item("낱말 사전(&W)...", M::WordDictionary),
             Sub("번역(&B)", &[M::TranslateEnglish, M::TranslateKorean, M::TranslateJapanese, M::TranslateChinese]), List("빠른 교정(&Q)...", LIST_QUICK_CORRECT), Separator,
             Item("업무 관리(&D)...", M::Workspaces), Sub("메일 머지(&M)", &[M::InsertMailMergeField, M::MakeMailMerge, M::FillBodyFormFields]),
-            Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::StopKeyMacro, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
+            Sub("스크립트 매크로(&R)", &[M::DefineKeyMacro, M::RunKeyMacro, M::PauseKeyMacro, M::StopKeyMacro, M::DocumentMacros, M::MacroSecurityLevel, M::MacroLibrary, M::MacroReplace, M::BusinessTemplates]),
             Sub("차례/색인(&C)", &[M::MakeContents, M::RefreshContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark]), Sub("참고 문헌(&G)", &[M::CitationAdd, M::CitationManage, M::CitationBibliography]),
             Sub("블록 계산(&L)", &[M::CalculateTableCell, M::FillTableFormulas, M::FillTableFormulaValues]),
             List("문서 찾기(&F)...", LIST_FIND_DOCUMENT), Sub("개인 정보 바꾸기(&E)", &[M::PrivacyReplaceNow, M::PrivacyFindReplace]), Separator,
@@ -1273,7 +1314,7 @@ impl WindowState {
     }
 
     /// Shows a list as a popup under `anchor` and returns the chosen index.
-    fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
+    pub(super) fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         for (index, item) in items.iter().enumerate() {
@@ -1579,28 +1620,9 @@ impl WindowState {
     }
 
     /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.
-    /// Hangul's 글자 방향 list. Sections here are written across the page, so 가로쓰기 is the
-    /// checked choice; the two 세로쓰기 layouts are shown greyed until the engine can lay them out.
-    fn chrome_text_direction_list(&self, source: HWND, anchor: POINT) {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let items = [("가로쓰기(&H)", MF_STRING | MF_CHECKED), ("세로쓰기 - 영문 눕힘(&V)", MF_STRING | MF_GRAYED),
-            ("세로쓰기 - 영문 세움(&U)", MF_STRING | MF_GRAYED)];
-        for (index, (label, flags)) in items.into_iter().enumerate() {
-            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
-            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
-        }
-        let mut point = anchor;
-        let _ = unsafe { ClientToScreen(source, &mut point) };
-        let _ = unsafe {
-            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
-        };
-        let _ = unsafe { DestroyMenu(menu) };
-        self.refresh_chrome();
-    }
 
     fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
         const GUIDES: [(&str, &str); 2] = [("그리기 안내선", "그리기 안내선 보기(&G)"), ("개체 이동 안내선", "개체 이동 안내선 보기(&V)")];
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
         for (index, (flag, label)) in GUIDES.iter().enumerate() {
@@ -1608,15 +1630,18 @@ impl WindowState {
             let flags = if hangul_chrome::view_flag(flag) { MF_STRING | MF_CHECKED } else { MF_STRING };
             let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
         }
-        // The guide settings dialog is not offered yet; Hangul's item is shown greyed.
         let settings: Vec<u16> = "개체 이동 안내선 설정(&D)...".encode_utf16().chain([0]).collect();
-        let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, PCWSTR(settings.as_ptr())) };
+        let _ = unsafe { AppendMenuW(menu, MF_STRING, 3, PCWSTR(settings.as_ptr())) };
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let chosen = unsafe {
             TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
         };
         let _ = unsafe { DestroyMenu(menu) };
+        if chosen.0 == 3 {
+            self.object_tool_command(owner, MenuCommand::ObjectGuideSettings);
+            return;
+        }
         if let Some((flag, _)) = usize::try_from(chosen.0).ok().and_then(|chosen| chosen.checked_sub(1)).and_then(|index| GUIDES.get(index)) {
             hangul_chrome::toggle_view_flag(flag);
             invalidate(owner);
@@ -1647,11 +1672,7 @@ impl WindowState {
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let Some(colour) = crate::color_palette::pick_colour(owner, point) else { return };
-        let target = match self.preview.try_borrow().map(|preview| preview.character_shape_target()) {
-            Ok(Ok(target)) => target,
-            _ => return self.set_notice(owner, "형광펜을 칠할 본문을 선택하세요."),
-        };
-        self.run_edit_key(owner, |preview| preview.apply_highlight(&target, colour));
+        self.run_edit_key(owner, |preview| preview.highlight_characters(colour));
         self.refresh_chrome();
     }
 
@@ -1750,13 +1771,15 @@ pub(super) fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrom
     Some(match command {
         MenuCommand::New | MenuCommand::NewWindow => Icon::New,
         MenuCommand::Open => Icon::Open,
-        MenuCommand::ImportPdfCopy | MenuCommand::ExportPdf => Icon::PdfDocument,
-        MenuCommand::ImportPdfOcrCopy => Icon::PictureDocument,
+        MenuCommand::ImportPdfCopy | MenuCommand::ConvertPdf | MenuCommand::ExportPdf => Icon::PdfDocument,
+        MenuCommand::ImportPdfOcrCopy | MenuCommand::ConvertPictures => Icon::PictureDocument,
         MenuCommand::Save => Icon::Save,
-        MenuCommand::SaveAs => Icon::SaveAs,
+        MenuCommand::SaveAs | MenuCommand::SaveBlock | MenuCommand::SaveHangul97 | MenuCommand::SavePhoneCopy => Icon::SaveAs,
         MenuCommand::CurrentDocumentHistory | MenuCommand::DocumentInfo => Icon::Info,
         MenuCommand::PageSetup => Icon::EditPaper,
         MenuCommand::PrintPreview => Icon::Preview,
+        MenuCommand::PrintWatermark => Icon::Glyph,
+        MenuCommand::SavePagesAsPictures => Icon::PictureDocument,
         MenuCommand::Print => Icon::Print,
         MenuCommand::Undo => Icon::Undo,
         MenuCommand::Redo => Icon::Redo,
@@ -1820,13 +1843,9 @@ const LIST_MEMO_SHAPE: usize = 0xE116;
 const LIST_SKIN: usize = 0xE117;
 pub(super) const LIST_RUBY: usize = 0xE118;
 const LIST_CCL: usize = 0xE119;
-const LIST_PASSWORD_CHANGE: usize = 0xE11A;
 const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
-const LIST_MOBILE_SAVE: usize = 0xE11D;
-
 const LIST_OLE: usize = 0xE11F;
-const LIST_DISTRIBUTED: usize = 0xE120;
 /// 서식 › 문단 번호·글머리표 적용/해제: toggled straight away, as Hangul's Ctrl+Shift+Insert and Ctrl+Shift+Delete.
 const LIST_NUMBER_TOGGLE: usize = 0xE1F0;
 const LIST_BULLET_TOGGLE: usize = 0xE1F1;

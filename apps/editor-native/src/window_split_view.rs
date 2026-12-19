@@ -451,7 +451,7 @@ impl WindowState {
             paragraph_marks: if chrome && view_flag("문단 부호") { preview.paragraph_end_marks() } else { Vec::new() },
             quick_marks: self.quick_bookmark_marks(preview),
             field_guides: if chrome { preview.field_guide_marks() } else { Vec::new() },
-            memos: if chrome && view_flag("메모") { preview.memo_marks() } else { Vec::new() },
+            memos: if chrome { preview.annotation_marks(view_flag("메모"), view_flag("메모 안내선")) } else { Default::default() },
             form_marks: preview.form_marks(),
             control_marks: if chrome && view_flag("조판 부호") { preview.control_mark_positions() } else { Vec::new() },
             change_marks: if chrome { self.tracked_change_marks(preview) } else { Default::default() },

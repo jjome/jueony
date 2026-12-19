@@ -2,6 +2,8 @@ use super::*;
 
 impl WindowState {
     pub(super) fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        // What is being typed in a memo box or form object belongs to the document first.
+        self.finish_box_editor(hwnd);
         // A 숨은 설명 editing screen closes, as 닫기 does, before the document is saved, printed or
         // closed or another is shown.
         if super::window_hidden_comment::leaves_screen(&command) && !self.finish_hidden_comment_screen(hwnd) {
@@ -22,6 +24,14 @@ impl WindowState {
             self.preview.borrow_mut().show_notice("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
             invalidate(hwnd);
             return;
+        }
+        if matches!(command, FileCommand::Print(_) | FileCommand::PrintFit | FileCommand::PrintOrdered(_) | FileCommand::PrintPreview)
+            && !self.preview.borrow().print_allowed()
+        {
+            return self.set_notice(hwnd, "인쇄를 제한한 배포용 문서입니다.");
+        }
+        if command == FileCommand::ExportPdf && self.preview.borrow().protection().distribution.is_some() {
+            return self.set_notice(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");
         }
         if !self.begin_file_prompt(hwnd) {
             return;
@@ -100,7 +110,6 @@ impl WindowState {
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::NavigateBookmark(mode) => self.navigate_bookmark(hwnd, mode),
-            FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
             FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::FindBodyMemo => self.find_body_memo(hwnd),
             FileCommand::MoveBodyMemo { forward } => self.navigate_body_memo(hwnd, None, forward),
@@ -114,6 +123,7 @@ impl WindowState {
             FileCommand::EditEquation => self.change_selected_equation(hwnd, false),
             FileCommand::DeleteEquation => self.change_selected_equation(hwnd, true),
             FileCommand::InspectRectangle => self.inspect_selected_rectangle(hwnd),
+            FileCommand::ObjectProperties => self.open_chosen_object_properties(hwnd),
             FileCommand::OleObjectProperties => self.edit_selected_ole_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind, false),
             FileCommand::HeaderFooterDialog => self.create_header_footer(hwnd, HeaderFooterKind::Header, true),

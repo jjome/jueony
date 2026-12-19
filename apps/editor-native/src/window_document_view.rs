@@ -18,8 +18,7 @@ use super::*;
 mod rectangle_set_view;
 #[path = "window_cell_text_box_view.rs"]
 mod cell_text_box_view;
-#[path = "window_protected_original.rs"]
-mod protected_original;
+
 #[path = "window_nested_group_edit.rs"]
 mod nested_group_edit;
 #[path = "window_deep_group_view.rs"]
@@ -1510,6 +1509,23 @@ impl DocumentFileSession<'_> {
         self.preview.borrow_mut().attach_prepared_file(prepared)?;
         self.replace_view(true, viewport);
         Ok(())
+    }
+
+    pub(super) fn attach_protected_file(
+        &self, selected: jueony_editor_native::ProtectedFileOpen, password: &[u8], viewport: Option<(f32, f32)>,
+    ) -> std::result::Result<(), FileError> {
+        self.persist_view();
+        self.preview.borrow_mut().attach_protected_file(selected, password)?;
+        self.replace_view(true, viewport);
+        Ok(())
+    }
+
+    pub(super) fn publish_distribution_copy(
+        &self, path: &Path, password: &str, limits: jueony_editor_native::document_security::DistributionLimits,
+    ) -> std::result::Result<(), FileError> {
+        self.publish_new_copy(path, |target| {
+            self.preview.borrow().write_distribution_copy(target.to_owned(), password, limits)
+        })
     }
 
     pub(super) fn save_dialog_target(&self, new_path: bool) -> Option<(DocumentFormat, DocumentVersion)> {

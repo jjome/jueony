@@ -479,8 +479,28 @@ fn in_temporary_folder(path: &std::path::Path, temporary: &std::path::Path) -> b
     let temporary = plain(temporary);
     !temporary.as_os_str().is_empty() && plain(path).starts_with(temporary)
 }
+/// 한글 문서(*.hwp) 압축 저장: a changed HWP document is saved with its streams deflated.
+pub(crate) const COMPRESS: u16 = 3110;
+/// 저장할 때 개인 정보 지우기: a save empties 지은이 and names no person as the last to save.
+pub(crate) const REMOVE_PERSONAL: u16 = 3145;
+
+/// Keeps the 환경 설정 choices in `ticks` and `texts`, leaving the others as they are (저장 설정).
+pub(crate) fn update_preferences(ticks: &[(u16, bool)], texts: &[(u16, String)]) -> bool {
+    let kept = PREFERENCES.map(|(id, _)| (id, ticks.iter().find(|(chosen, _)| *chosen == id).map_or_else(|| preference(id), |(_, on)| *on)));
+    let _ = preference_text(USER_NAME);
+    let mut all = TEXT_CACHE.with_borrow(|cache| cache.clone().unwrap_or_default());
+    for (id, text) in texts {
+        match all.iter_mut().find(|(kept, _)| kept == id) {
+            Some((_, value)) => value.clone_from(text),
+            None => all.push((*id, text.clone())),
+        }
+    }
+    save_preferences(&kept) && save_preference_texts(&all)
+}
+
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 33] = [
+pub(crate) const PREFERENCES: [(u16, bool); 35] = [
+    (COMPRESS, true), (REMOVE_PERSONAL, false),
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
     (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, true), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true), (OBJECT_PASTE_AS_PICTURE, false),
 ];
@@ -839,37 +859,80 @@ pub(crate) struct MemoLook {
     pub(crate) line: u8,
     pub(crate) weight: u8,
     pub(crate) fill: u8,
+    /// 선택 색, for the memo being worked on.
+    pub(crate) active: u8,
 }
 
 pub(crate) const MEMO_EDGES: [(&str, [u8; 3]); 5] =
     [("주황", [240, 150, 30]), ("검정", [0, 0, 0]), ("빨강", [220, 40, 40]), ("파랑", [40, 90, 220]), ("초록", [40, 150, 70])];
-pub(crate) const MEMO_LINES: [&str; 2] = ["실선", "없음"];
-pub(crate) const MEMO_WEIGHTS: [(&str, f32); 3] = [("0.12 mm", 1.0), ("0.4 mm", 1.5), ("0.7 mm", 2.5)];
+/// 실선 and 없음 came first; saved looks keep these places.
+pub(crate) const MEMO_LINES: [&str; 12] = [
+    "실선", "없음", "점선", "파선", "일점쇄선", "이점쇄선", "긴 파선", "원형 점선", "이중 실선", "얇고 굵은 이중선", "굵고 얇은 이중선", "삼중선",
+];
+/// The names HWPX gives [`MEMO_LINES`].
+pub(crate) const MEMO_LINE_NAMES: [&str; 12] = [
+    "SOLID", "NONE", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM",
+];
+/// 굵기 with the number HWP gives it.
+pub(crate) const MEMO_WEIGHTS: [(&str, u8); 5] = [("0.12 mm", 1), ("0.4 mm", 6), ("0.7 mm", 9), ("1.0 mm", 10), ("2.0 mm", 12)];
 pub(crate) const MEMO_FILLS: [(&str, [u8; 3]); 5] = [
     ("연한 노랑", [255, 244, 196]), ("흰색", [255, 255, 255]), ("연한 파랑", [222, 235, 255]), ("연한 초록", [224, 245, 224]),
     ("연한 분홍", [255, 228, 236]),
 ];
 
+pub(crate) const MEMO_ACTIVES: [(&str, [u8; 3]); 5] = [
+    ("노랑", [255, 226, 110]), ("하늘색", [192, 219, 251]), ("초록", [180, 230, 180]), ("분홍", [255, 200, 215]), ("회색", [215, 215, 215]),
+];
+
 impl Default for MemoLook {
     fn default() -> Self {
-        Self { width: 550, edge: 0, line: 0, weight: 0, fill: 0 }
+        Self { width: 550, edge: 0, line: 0, weight: 0, fill: 0, active: 0 }
     }
 }
 
 impl MemoLook {
     pub(crate) fn to_line(self) -> String {
-        format!("{} {} {} {} {}", self.width, self.edge, self.line, self.weight, self.fill)
+        format!("{} {} {} {} {} {}", self.width, self.edge, self.line, self.weight, self.fill, self.active)
     }
 
     /// Reads a saved line; anything outside the offered choices is not a look.
     pub(crate) fn from_line(line: &str) -> Option<Self> {
         let mut parts = line.split_whitespace().map(str::parse::<u16>);
         let mut next = || parts.next()?.ok();
-        let look = Self { width: next()?, edge: next()? as u8, line: next()? as u8, weight: next()? as u8, fill: next()? as u8 };
-        let fits = (100..=1000).contains(&look.width) && usize::from(look.edge) < MEMO_EDGES.len()
+        let look = Self { width: next()?, edge: next()? as u8, line: next()? as u8, weight: next()? as u8, fill: next()? as u8, active: 0 };
+        // Looks saved before 선택 색 came have five numbers.
+        let look = match parts.next() {
+            Some(active) => Self { active: active.ok()? as u8, ..look },
+            None => look,
+        };
+        let fits = (100..=2100).contains(&look.width) && usize::from(look.edge) < MEMO_EDGES.len()
             && usize::from(look.line) < MEMO_LINES.len() && usize::from(look.weight) < MEMO_WEIGHTS.len()
-            && usize::from(look.fill) < MEMO_FILLS.len();
+            && usize::from(look.fill) < MEMO_FILLS.len() && usize::from(look.active) < MEMO_ACTIVES.len();
         (fits && parts.next().is_none()).then_some(look)
+    }
+
+    /// The look as a document keeps it.
+    pub(crate) fn to_shape(self) -> jueony_editor_native::annotations::MemoShape {
+        let colour = |[r, g, b]: [u8; 3]| u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16;
+        jueony_editor_native::annotations::MemoShape {
+            width: (f64::from(self.width) / 10.0 * 7200.0 / 25.4).round() as u32,
+            line: MEMO_LINE_NAMES[usize::from(self.line)].to_owned(), weight: MEMO_WEIGHTS[usize::from(self.weight)].1,
+            edge: colour(MEMO_EDGES[usize::from(self.edge)].1), fill: colour(MEMO_FILLS[usize::from(self.fill)].1),
+            active: colour(MEMO_ACTIVES[usize::from(self.active)].1),
+        }
+    }
+
+    /// The choices that make `shape`, if it is one the dialog offers.
+    pub(crate) fn of_shape(shape: &jueony_editor_native::annotations::MemoShape) -> Option<Self> {
+        let same = |[r, g, b]: [u8; 3], value: u32| u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16 == value;
+        Some(Self {
+            width: ((f64::from(shape.width) * 254.0 / 7200.0).round() as i64).clamp(100, 2100) as u16,
+            edge: MEMO_EDGES.iter().position(|(_, rgb)| same(*rgb, shape.edge))? as u8,
+            line: MEMO_LINE_NAMES.iter().position(|name| *name == shape.line)? as u8,
+            weight: MEMO_WEIGHTS.iter().position(|(_, weight)| *weight == shape.weight)? as u8,
+            fill: MEMO_FILLS.iter().position(|(_, rgb)| same(*rgb, shape.fill))? as u8,
+            active: MEMO_ACTIVES.iter().position(|(_, rgb)| same(*rgb, shape.active))? as u8,
+        })
     }
 }
 
@@ -1108,10 +1171,10 @@ mod tests {
 
     #[test]
     fn a_memo_look_round_trips_and_refuses_choices_that_are_not_offered() {
-        let look = MemoLook { width: 320, edge: 3, line: 1, weight: 2, fill: 4 };
+        let look = MemoLook { width: 320, edge: 3, line: 1, weight: 2, fill: 4, active: 3 };
         assert_eq!(MemoLook::from_line(&look.to_line()), Some(look));
         assert_eq!(MemoLook::from_line(&MemoLook::default().to_line()), Some(MemoLook::default()));
-        for damaged in ["", "550 0 0 0", "550 0 0 0 0 0", "50 0 0 0 0", "550 9 0 0 0", "550 0 2 0 0", "550 0 0 3 0", "550 0 0 0 5", "x 0 0 0 0"] {
+        for damaged in ["", "550 0 0 0", "550 0 0 0 0 0 0", "50 0 0 0 0", "550 9 0 0 0", "550 0 12 0 0", "550 0 0 5 0", "550 0 0 0 5", "x 0 0 0 0"] {
             assert_eq!(MemoLook::from_line(damaged), None, "{damaged}");
         }
         assert_eq!(memo_look(), MemoLook::default());

@@ -44,6 +44,8 @@ impl From<FileError> for PasswordChangeError {
 impl ProtectedFileOpen {
     pub(crate) fn from_bound(source: FileBinding) -> Self { Self(source) }
 
+    pub(crate) fn into_binding(self) -> FileBinding { self.0 }
+
     pub fn original_path(&self) -> &Path { self.0.path() }
 
     pub fn format(&self) -> DocumentFormat { self.0.format() }

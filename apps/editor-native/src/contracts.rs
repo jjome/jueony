@@ -16,6 +16,9 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 #[path = "contracts_queries.rs"]
 mod queries;
 pub(crate) use queries::*;
+#[path = "contracts_security.rs"]
+mod security;
+pub(crate) use security::*;
 // The verified file port's errors and receipts.
 #[path = "contracts_file.rs"]
 mod file;
@@ -40,6 +43,34 @@ pub enum TableDelimiter {
     Text(String),
     /// 선 그리기 문자: a Hangul 97 box drawn with ─│┌┐└┘├┤┬┴┼ (문자열을 표로 only).
     LineDrawing,
+}
+
+/// One font the document names, for 문서 정보 › 글꼴 정보.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentFont {
+    pub name: String,
+    /// The font the file names to stand in for it.
+    pub substitute: Option<String>,
+    /// Whether some text in the document is set in it.
+    pub used: bool,
+    /// Whether the file carries the font.
+    pub embedded: bool,
+}
+
+/// One picture file the document holds or links to, for 문서 정보 › 그림 정보.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentPictureFile {
+    pub name: String,
+    /// The format in capitals ("PNG").
+    pub format: String,
+    pub bytes: u64,
+    /// Zero where the picture's header does not say.
+    pub pixels: (u32, u32),
+    pub linked: bool,
+    /// How many picture objects show it.
+    pub uses: u32,
+    /// The size of the first of them, in HWPUNIT.
+    pub shown: (u32, u32),
 }
 
 /// Hangul 2024's 호환 문서 programs, in its target code order (0 한글 문서 … 3 훈민정음).
@@ -453,6 +484,23 @@ pub(crate) trait DocumentEngine {
     fn delete_body_bookmark(
         &self, _document: &mut Self::Document, _address: BodyBookmarkAddress,
     ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every memo, note and form object of the body, table cells and text boxes.
+    fn annotations(&self, _document: &Self::Document) -> crate::annotations::Annotations {
+        crate::annotations::Annotations::default()
+    }
+
+    fn page_annotations(&self, _document: &Self::Document, _page: u32) -> crate::annotations::PageAnnotations {
+        crate::annotations::PageAnnotations::default()
+    }
+
+    fn form_font(&self, _document: &Self::Document, _place: &crate::annotations::ControlPlace) -> Option<crate::annotations::FormFont> {
+        None
+    }
+
+    fn edit_annotation(&self, _document: &mut Self::Document, _edit: &crate::annotations::AnnotationEdit) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1029,6 +1077,41 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// A copied piece, or a sample of 모양 복사; the document stays as it is.
+    fn clip_read(&self, _document: &Self::Document, _read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One clipboard edit; returns where the caret goes.
+    fn clip_edit(&self, _document: &mut Self::Document, _edit: crate::clip_model::ClipEdit<'_>) -> Result<Option<crate::clip_model::ClipSpot>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 끼워 넣기 with Hangul's choices; returns the caret after what went in.
+    fn insert_document_with(
+        &self, _document: &mut Self::Document, _at: TextPosition, _bytes: &[u8], _options: &crate::DocumentInsertOptions,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호 넣기: page number controls at `at` in number shape `format`.
+    fn insert_page_number_text(
+        &self, _document: &mut Self::Document, _at: TextPosition, _what: crate::PageNumberText, _format: u8,
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Whether a body paragraph is left out of 줄 번호 (현재 문단 건너뜀).
+    fn paragraph_skips_line_numbers(&self, _document: &Self::Document, _at: Paragraph) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraphs_skip_line_numbers(
+        &self, _document: &mut Self::Document, _section: usize, _paragraphs: std::ops::RangeInclusive<usize>, _skip: bool,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// OLE 개체 삽입: an embedded OLE object (its compound-file storage) of `width`×`height` HWP units at `at`.
     fn insert_ole_object(&self, _document: &mut Self::Document, _at: TextPosition, _storage: &[u8], _width: u32, _height: u32) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1066,6 +1149,26 @@ pub(crate) trait DocumentEngine {
 
     /// Sets the 개체 속성 of the OLE object at `owner`; false when nothing changed.
     fn set_ole_object_frame(&self, _document: &mut Self::Document, _owner: BodyObjectAddress, _frame: &crate::model::OleFrame) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 개체 속성 of the drawing object, picture, group, equation or OLE object at `owner`.
+    fn object_look(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The picture the shape at `owner` is filled with.
+    fn object_fill_picture(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// 이전 글상자 and 다음 글상자 the text box at `owner` is linked to.
+    fn linked_text_boxes(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        (None, None)
+    }
+
+    /// Applies one change to body objects; false when nothing changed.
+    fn change_objects(&self, _document: &mut Self::Document, _change: &crate::ObjectChange) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1171,6 +1274,28 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// What a rectangle of cells looks like, and its looks, settings, margins and 표마당 as one edit.
+    fn cells_state(&self, _: &Self::Document, _: &crate::cell_looks::CellsRange) -> Result<crate::cell_looks::CellsState, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn edit_cells(
+        &self, _: &mut Self::Document, _: &crate::cell_looks::CellsRange, _: &[crate::cell_looks::CellsEdit],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A body object's caption: its place and paragraphs, and every change to it.
+    fn caption_state(
+        &self, _: &Self::Document, _: BodyObjectAddress,
+    ) -> Result<Option<(crate::cell_looks::CaptionPlace, Vec<String>)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn edit_caption(&self, _: &mut Self::Document, _: BodyObjectAddress, _: &crate::cell_looks::CaptionEdit) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 캡션 넣기: a caption reading `text` under a body table that has none.
     fn create_table_caption(&self, _: &mut Self::Document, _: TableAddress, _: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1249,6 +1374,16 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    fn conversion_hwpx(&self, _document: &Self::Document) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// `part` of the document in `bytes` (HWP, HWPX, HWPML or Hangul 97) as a file of its own.
+    fn document_copy(&self, _bytes: &[u8], _part: &crate::CopyPart, _format: DocumentFormat) -> Option<Vec<u8>> {
+        None
+    }
+
     /// 개체 설명문 of a body picture, table or drawing object.
     fn body_object_description(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<String> {
         None
@@ -1305,6 +1440,31 @@ pub(crate) trait DocumentEngine {
 
     /// Replaces the six summary strings; true when they changed.
     fn set_document_summary(&self, _document: &mut Self::Document, _values: &[String; 6]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 글꼴 정보: every font the document names.
+    fn document_fonts(&self, _document: &Self::Document) -> Result<Vec<DocumentFont>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    fn document_picture_files(&self, _document: &Self::Document) -> Result<Vec<DocumentPictureFile>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    fn custom_properties(&self, _document: &Self::Document) -> Result<Vec<(String, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Replaces the 사용자 지정 pairs; true when they changed.
+    fn set_custom_properties(&self, _document: &mut Self::Document, _properties: &[(String, String)]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. Not an edit.
+    fn set_hwp_compression(&self, _document: &mut Self::Document, _compressed: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -1647,6 +1807,44 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Every 바탕쪽 and 머리말/꼬리말 of the document.
+    fn document_stories(&self, _document: &Self::Document) -> crate::DocumentStories {
+        Default::default()
+    }
+
+    /// The 바탕쪽 drawn on a page (from 0), its section's own or one it goes on with.
+    fn page_master(&self, _document: &Self::Document, _page: u32) -> Option<crate::MasterPageInfo> {
+        None
+    }
+
+    /// The 머리말 or 꼬리말 drawn on a page, whatever it holds.
+    fn shown_header_footer(&self, _document: &Self::Document, _page: u32, _kind: crate::HeaderFooterKind) -> Option<crate::HeaderFooterAddress> {
+        None
+    }
+
+    /// The editing screen of a whole 바탕쪽 or 머리말/꼬리말.
+    fn story_screen(&self, _document: &Self::Document, _story: crate::EditedStory, _page: u32) -> Result<crate::StoryScreen, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One change of the document's 바탕쪽; gives the one it made or changed.
+    fn change_master_pages(&self, _document: &mut Self::Document, _change: crate::MasterPageChange) -> Result<Option<crate::EditedStory>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// A new 머리말/꼬리말 in one of the 마당 layouts, whatever else its section holds.
+    fn create_story_header_footer(
+        &self, _document: &mut Self::Document, _section: usize, _kind: crate::HeaderFooterKind, _pages: crate::HeaderFooterPages,
+        _template: crate::HeaderFooterTemplate,
+    ) -> Result<crate::HeaderFooterAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 쪽 번호 넣기 (or 전체 쪽수) at a body caret; gives the caret after it.
+    fn insert_page_number(&self, _document: &mut Self::Document, _at: TextPosition, _total: bool) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// What 상호 참조 can refer to: 표, 그림, 수식, 각주, 미주, 개요 headings and 책갈피.
     fn cross_reference_targets(&self, _document: &Self::Document) -> Vec<crate::CrossReferenceTarget> {
         Vec::new()
@@ -1741,6 +1939,53 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The character and paragraph shape where `target` starts, in the body or any other story.
+    fn text_look(&self, _document: &Self::Document, _target: &crate::text_format::FormatTarget) -> Result<crate::text_format::TextLook, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Changes the shapes of everything a request reaches, as one edit; false when nothing changed.
+    fn format_text(&self, _document: &mut Self::Document, _request: &crate::text_format::FormatRequest) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every paragraph a target reaches, with the bytes taken.
+    fn format_places(&self, _document: &Self::Document, _target: &crate::text_format::FormatTarget) -> Result<Vec<(ConversionPlace, Range<usize>)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every run of highlighted text in the body and in body tables' cells, in text order.
+    fn highlighted_runs(&self, _document: &Self::Document) -> Vec<(crate::DocumentSourceLocation, Range<usize>)> {
+        Vec::new()
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph, as one edit; false when none changed.
+    fn tab_paragraphs(&self, _document: &mut Self::Document, _places: &[ConversionPlace], _add: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one edit.
+    fn apply_style_set(&self, _document: &mut Self::Document, _entries: &[crate::text_format::StyleSetEntry]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The first seven levels of a numbering the document defines (ids count from 1).
+    fn numbering_spec(&self, _document: &Self::Document, _id: u16) -> Option<crate::text_format::NumberingSpec> {
+        None
+    }
+
+    /// The document's picture bullets: each one's id and its stored picture.
+    fn picture_bullets(&self, _document: &Self::Document) -> Vec<(u16, Vec<u8>)> {
+        Vec::new()
+    }
+
+    /// Puts an object or field in a paragraph outside the body, as one edit; the byte after it.
+    fn insert_in_story(
+        &self, _document: &mut Self::Document, _place: &ConversionPlace, _byte: usize, _object: &crate::text_format::StoryObject,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 개체 선택's 지우기: removes the body objects at `objects` as one edit.
     fn delete_body_objects(&self, _document: &mut Self::Document, _objects: &[BodyObjectAddress]) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -1760,6 +2005,21 @@ pub(crate) trait DocumentEngine {
     /// bounds and whether each is a group.
     fn page_drawing_objects(&self, _document: &Self::Document, _page: u32) -> Vec<(BodyObjectAddress, crate::PageRect, bool)> {
         Vec::new()
+    }
+
+    /// What a body object is for the pointer: its kind, size, turn and what may be done to it.
+    fn object_geometry(&self, _document: &Self::Document, _object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        None
+    }
+
+    /// The points of an unturned line, 연결선, 다각형 or 곡선 on the paper, and whether it is closed.
+    fn object_points(&self, _document: &Self::Document, _object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        None
+    }
+
+    /// One move, resize, turn, reshape or drawing of body objects; the objects to choose after it.
+    fn edit_object_geometry(&self, _document: &mut Self::Document, _edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
     }
 
     /// 개체 보호하기 on one object, or with None (and `locked` false) every protected object.
@@ -1920,6 +2180,26 @@ pub(crate) trait DocumentEngine {
         &self, _document: &mut Self::Document, _owner: BodyObjectAddress, _png: &[u8],
     ) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
+    }
+
+    /// 수식 at `byte` of a body, cell, text box, 머리말/꼬리말, note or nested cell paragraph; its
+    /// control index.
+    fn insert_equation_in(&self, _document: &mut Self::Document, _place: &crate::CommentParagraph, _byte: usize, _script: &str) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The equation at `path` takes `script`, or goes away with `None`. False when nothing changed.
+    fn set_equation_script(&self, _document: &mut Self::Document, _path: &crate::ObjectPath, _script: Option<&str>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equation_script(&self, _document: &Self::Document, _path: &crate::ObjectPath) -> Option<String> {
+        None
+    }
+
+    /// The equations right at `byte` of a paragraph, in order.
+    fn equations_at(&self, _document: &Self::Document, _place: &crate::CommentParagraph, _byte: usize) -> Vec<crate::ObjectPath> {
+        Vec::new()
     }
 
     fn insert_clipboard_equation(
@@ -2328,6 +2608,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// The grid of a body or nested table: every cell's place, shown size and text.
+    fn table_grid(&self, _document: &Self::Document, _path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    fn table_sort_rows(&self, _document: &Self::Document, _path: &crate::view_preferences::CellTablePath, _first: (u16, u16), _last: (u16, u16)) -> Result<Vec<Vec<String>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included.
+    fn apply_table_op(&self, _document: &mut Self::Document, _path: &crate::view_preferences::CellTablePath, _op: &crate::table_ops::TableOp) -> Result<crate::table_ops::TableOpOutcome, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size (HWPUNIT), `offset` from the paper's corner.
+    fn insert_drawn_table(&self, _document: &mut Self::Document, _at: Paragraph, _offset: (i32, i32), _size: (u32, u32)) -> Result<TableAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 맨 앞으로 (`front`) or 맨 뒤로 for a body table.
     fn move_table_to_edge(&self, _document: &mut Self::Document, _table: TableAddress, _front: bool) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
@@ -2659,6 +2959,22 @@ pub(crate) trait DocumentEngine {
     fn set_selected_sections_settings(
         &self, _: &mut Self::Document, _: usize, _: usize, _: crate::SectionSettings,
     ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// 글자 방향 of a target and whether its headers and footers are vertical with it; the first
+    /// of several sections or cells answers for them.
+    fn text_direction(
+        &self, _: &Self::Document, _: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Writes the target in a 글자 방향. Returns whether anything changed and the start of the
+    /// section made for it, if one was.
+    fn set_text_direction(
+        &self, _: &mut Self::Document, _: &crate::TextDirectionTarget, _: crate::TextDirection, _vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

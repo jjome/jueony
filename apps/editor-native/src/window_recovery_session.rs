@@ -25,6 +25,13 @@ impl WindowState {
             match selected {
                 Ok(draft) => {
                     if let Some(snapshot) = draft.snapshot {
+                        // The password prompt pumps messages, which paint the preview.
+                        drop(preview);
+                        let password = self.draft_password(hwnd, &snapshot.snapshot);
+                        preview = self.preview.borrow_mut();
+                        if let Some(password) = password {
+                            preview.give_draft_password(password);
+                        }
                         if preview.restore_claimed_untitled(snapshot).is_ok() {
                             self.sync_active_tsf(&mut preview);
                         } else {
@@ -159,6 +166,10 @@ impl WindowState {
             || (confirmed_document != version && self.preview.borrow().has_unsaved_changes())
         {
             return self.set_notice(hwnd, "복구를 확인하는 동안 문서가 바뀌었습니다. 다시 선택하세요.");
+        }
+        if snapshot.snapshot.needs_password() {
+            let Some(password) = self.draft_password(hwnd, &snapshot.snapshot) else { return };
+            self.preview.borrow_mut().give_draft_password(password);
         }
         self.persist_document_view();
         let result = self.preview.borrow_mut().restore_claimed_untitled(snapshot);

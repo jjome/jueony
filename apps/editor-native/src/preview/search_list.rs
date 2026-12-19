@@ -132,17 +132,12 @@ impl Preview {
 
     /// 누름틀 넣기: an empty input field at the body caret, shown with `guide` until filled.
     pub(crate) fn insert_input_field(&mut self, guide: &str) -> Result<(), DocumentError> {
+        let object = |_: &Self| jueony_editor_native::text_format::StoryObject::InputField { guide: guide.to_owned() };
+        if let Some(done) = self.put_in_cell(object) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         let updated = self.editor.insert_input_field(version, at, guide)?;
-        self.cancel_pending_input();
-        self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
-        Ok(())
-    }
-
-    /// 새 메모: a memo with `text` at the body caret.
-    pub(crate) fn insert_memo(&mut self, text: &str) -> Result<(), DocumentError> {
-        let (version, at) = self.body_insertion()?;
-        let updated = self.editor.insert_memo(version, at, text, &crate::phrases::user_name())?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: at }));
         Ok(())
@@ -589,12 +584,17 @@ impl Preview {
         setup.paper_width = paper.0;
         setup.paper_height = paper.1;
         setup.orientation = jueony_editor_native::PageOrientation::Portrait;
-        self.apply_page_setup(version, section, setup)?;
         let margins = setup.margins;
         let body_width = paper.0.0.saturating_sub(margins.left.0 + margins.right.0 + margins.gutter.0);
         let body_height = paper.1.0.saturating_sub(margins.top.0 + margins.bottom.0 + margins.header.0 + margins.footer.0);
-        let cell = body_width / u32::from(columns.max(1));
-        let rows = rows.min(u16::try_from(body_height / cell.max(1)).unwrap_or(u16::MAX)).max(1);
+        // Every square of the sheet is on the page: the cells shrink to the tighter side and the
+        // grid stands in the middle of the paper. A little height is left for the line after it.
+        let rows = rows.max(1);
+        let cell = (body_width / u32::from(columns.max(1))).min(body_height.saturating_sub(600) / u32::from(rows));
+        let side = paper.0.0.saturating_sub(margins.gutter.0 + cell * u32::from(columns)) / 2;
+        setup.margins.left = PageLength(side);
+        setup.margins.right = PageLength(side);
+        self.apply_page_setup(version, section, setup)?;
         let updated = self.editor.make_manuscript(self.version, columns, rows, PageLength(cell), color)?;
         self.cancel_pending_input();
         let caret = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
@@ -602,17 +602,22 @@ impl Preview {
         Ok(())
     }
 
-    /// 라벨 문서 만들기 on a blank document: A4 with the sheet's margins and `pages` borderless
-    /// tables of `columns` × `rows` labels of `size` (each in 1/7200 inch), caret in the first label.
+    /// 라벨 문서 만들기 on a blank document: `paper` with the first label at `margins` (left, top)
+    /// and `pages` borderless tables of `columns` × `rows` labels, each `size` from the next (in
+    /// 1/7200 inch), caret in the first label.
     pub(crate) fn build_label_sheet(
-        &mut self, margins: (PageLength, PageLength), columns: u16, rows: u16, size: (PageLength, PageLength), pages: u16,
+        &mut self, paper: (PageLength, PageLength), margins: (PageLength, PageLength), columns: u16, rows: u16,
+        size: (PageLength, PageLength), pages: u16,
     ) -> Result<(), DocumentError> {
         let (version, section, mut setup) = self.current_page_setup()?;
-        setup.paper_width = PageLength(59528);
-        setup.paper_height = PageLength(84188);
+        setup.paper_width = paper.0;
+        setup.paper_height = paper.1;
         setup.orientation = jueony_editor_native::PageOrientation::Portrait;
+        // What the grid leaves free at the right and the bottom, at most as much as before it.
+        let free = |whole: u32, start: u32, used: u32| PageLength(whole.saturating_sub(start + used).min(start.max(283)));
         setup.margins = jueony_editor_native::PageMargins {
-            left: margins.0, right: margins.0, top: margins.1, bottom: margins.1,
+            left: margins.0, right: free(paper.0.0, margins.0.0, size.0.0 * u32::from(columns)),
+            top: margins.1, bottom: PageLength(free(paper.1.0, margins.1.0, size.1.0 * u32::from(rows) + 566).0),
             header: PageLength(0), footer: PageLength(0), gutter: PageLength(0),
         };
         self.apply_page_setup(version, section, setup)?;
@@ -1160,6 +1165,11 @@ impl Preview {
     }
 
     fn put_hyperlink(&mut self, display: &str, uri: &str, ahead: bool) -> Result<(), DocumentError> {
+        if !display.is_empty() && !display.contains(['\r', '\n']) && self.inserts_in_cell() {
+            let (text, uri) = (display.to_owned(), uri.to_owned());
+            return self.put_in_cell(|_| jueony_editor_native::text_format::StoryObject::Hyperlink { text, uri })
+                .unwrap_or(Err(DocumentError::Unsupported));
+        }
         if display.is_empty() || display.contains(['\r', '\n']) || self.cell_focus.is_some() || self.active_cell_view().is_some() {
             return Err(DocumentError::InvalidRange);
         }
@@ -1367,6 +1377,9 @@ impl Preview {
     /// 도형: a 가로 글상자 (kind 0) or 직사각형 (kind 1) in front of the text, its corner at the
     /// body caret. Hangul draws it by dragging; a click there gives its default size.
     pub(crate) fn insert_shape(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
+        if let Some(done) = self.insert_cell_shape(kind, text) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         // 문단 띠 (8) is Hangul's band: a black bar 100% of the paragraph wide and 300 HWPUNIT
         // (1.06 mm) tall at the paragraph's top left corner. The engine keeps the body width it
@@ -1437,6 +1450,9 @@ impl Preview {
 
     /// 양식 개체 menu: a form object of `kind` (Hangul's menu order) at the body caret.
     pub(crate) fn insert_form_object(&mut self, kind: u8) -> Result<(), DocumentError> {
+        if let Some(done) = self.put_in_cell(|_| jueony_editor_native::text_format::StoryObject::Form { kind }) {
+            return done;
+        }
         let (version, at) = self.body_insertion()?;
         let updated = self.editor.insert_form_object(version, at, kind)?;
         self.cancel_pending_input();
@@ -1701,16 +1717,6 @@ impl Preview {
         out
     }
 
-    /// Memos anchored on the shown page: their anchor caret and text, for the margin boxes.
-    pub(crate) fn memo_marks(&self) -> Vec<([f32; 3], String)> {
-        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
-        let Ok(memos) = self.editor.body_memos(self.version) else { return Vec::new() };
-        memos.into_iter().filter_map(|memo| {
-            let rect = self.editor.caret_rect(self.version, memo.position).ok()?;
-            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], memo.text))
-        }).collect()
-    }
-
     /// The caret's body paragraph on the shown page: its top and bottom in page DIPs, cut to the
     /// page when it runs over from or onto another.
     pub(crate) fn caret_paragraph_extent(&self) -> Option<(f64, f64)> {
@@ -1783,11 +1789,7 @@ impl Preview {
             }
         }
         if memos {
-            for memo in self.editor.body_memos(self.version).unwrap_or_default() {
-                if let Ok(rect) = self.editor.caret_rect(self.version, memo.position) {
-                    marks.push(PrintMark::Memo { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text: memo.text });
-                }
-            }
+            marks.extend(self.memo_print_marks());
         }
         if proofs {
             for (page, bounds, kind, text) in self.proof_mark_bounds(None) {
@@ -1899,7 +1901,8 @@ mod label_sheet_tests {
     fn a_label_sheet_builds_pages_and_stays_saveable() {
         let mut preview = Preview::new().unwrap();
         let size = (PageLength(28346), PageLength(19488));
-        let built = preview.build_label_sheet((PageLength(1417), PageLength(2835)), 2, 4, size, 1);
+        let paper = (PageLength(59528), PageLength(84188));
+        let built = preview.build_label_sheet(paper, (PageLength(1417), PageLength(2835)), 2, 4, size, 1);
         assert_eq!(built, Ok(()));
         assert!(preview.recovery_snapshot(preview.document_version()).is_ok(), "one page");
         let edges = preview.cell_edge_styles();

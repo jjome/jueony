@@ -10,15 +10,15 @@ use ::rhwp::model::control::AutoNumberType;
 use crate::{BodyObjectAddress, TableAddress};
 
 /// The object header bit that says a caption follows.
-const CAPTION_FLAG: u32 = 1 << 29;
+pub(super) const CAPTION_FLAG: u32 = 1 << 29;
 /// Hangul 2024's new caption (measured 12-13 on tables and 12-14 on pictures and equations): 30 mm
 /// side-caption width and a 3 mm gap, the text as wide as the object.
-const CAPTION_WIDTH: u32 = 8504;
-const CAPTION_GAP: i16 = 850;
+pub(super) const CAPTION_WIDTH: u32 = 8504;
+pub(super) const CAPTION_GAP: i16 = 850;
 
 /// The common attributes and caption of a control 캡션 넣기 works on: a table, a picture, an
 /// equation or a drawn shape (line, rectangle and text box, ellipse, arc, polygon, curve).
-fn caption_slot(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)> {
+pub(super) fn caption_slot(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)> {
     match control {
         Control::Table(table) => Some((&table.common, table.caption.as_ref())),
         Control::Picture(picture) => Some((&picture.common, picture.caption.as_ref())),
@@ -30,13 +30,16 @@ fn caption_slot(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)>
             ShapeObject::Arc(s) => Some((&s.common, s.drawing.caption.as_ref())),
             ShapeObject::Polygon(s) => Some((&s.common, s.drawing.caption.as_ref())),
             ShapeObject::Curve(s) => Some((&s.common, s.drawing.caption.as_ref())),
-            _ => None,
+            ShapeObject::Group(s) => Some((&s.common, s.caption.as_ref())),
+            ShapeObject::Picture(s) => Some((&s.common, s.caption.as_ref())),
+            ShapeObject::Ole(s) => Some((&s.common, s.caption.as_ref())),
+            ShapeObject::Chart(s) => Some((&s.common, s.caption.as_ref())),
         },
         _ => None,
     }
 }
 
-fn caption_slot_mut(control: &mut Control) -> Option<(&mut CommonObjAttr, &mut Option<Caption>)> {
+pub(super) fn caption_slot_mut(control: &mut Control) -> Option<(&mut CommonObjAttr, &mut Option<Caption>)> {
     match control {
         Control::Table(table) => Some((&mut table.common, &mut table.caption)),
         Control::Picture(picture) => Some((&mut picture.common, &mut picture.caption)),
@@ -48,7 +51,10 @@ fn caption_slot_mut(control: &mut Control) -> Option<(&mut CommonObjAttr, &mut O
             ShapeObject::Arc(s) => Some((&mut s.common, &mut s.drawing.caption)),
             ShapeObject::Polygon(s) => Some((&mut s.common, &mut s.drawing.caption)),
             ShapeObject::Curve(s) => Some((&mut s.common, &mut s.drawing.caption)),
-            _ => None,
+            ShapeObject::Group(s) => Some((&mut s.common, &mut s.caption)),
+            ShapeObject::Picture(s) => Some((&mut s.common, &mut s.caption)),
+            ShapeObject::Ole(s) => Some((&mut s.common, &mut s.caption)),
+            ShapeObject::Chart(s) => Some((&mut s.common, &mut s.caption)),
         },
         _ => None,
     }
@@ -56,7 +62,7 @@ fn caption_slot_mut(control: &mut Control) -> Option<(&mut CommonObjAttr, &mut O
 
 /// An object's 번호 종류: the model's, or for an object the engine made without one, the HWP
 /// attribute bits 26-28 it stores (1 그림, 2 표, 3 수식).
-fn numbering_kind(common: &CommonObjAttr) -> ObjectNumberingType {
+pub(super) fn numbering_kind(common: &CommonObjAttr) -> ObjectNumberingType {
     match (common.numbering_type, (common.attr >> 26) & 0x7) {
         (ObjectNumberingType::None, 1) => ObjectNumberingType::Picture,
         (ObjectNumberingType::None, 2) => ObjectNumberingType::Table,
@@ -238,7 +244,7 @@ impl EngineDocument {
     /// there and stores the fewer rows' height (12-17, 평행 단 after 30 lines: 13 rows of a
     /// 20-row table, 11 after 캡션 넣기; after 25 lines 19 and 18). Lays the table out whole
     /// again and fits its height to the rows its first page now holds.
-    fn refit_split_table_for_caption(&mut self, owner: BodyObjectAddress) -> Result<(), EditDocumentError> {
+    pub(super) fn refit_split_table_for_caption(&mut self, owner: BodyObjectAddress) -> Result<(), EditDocumentError> {
         use EditDocumentError::EditFailed;
         let BodyParagraph { section, paragraph } = owner.anchor;
         let address = TableAddress { anchor: owner.anchor, control: owner.control };

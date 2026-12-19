@@ -115,7 +115,7 @@ impl EngineDocument {
             paragraphs += section.paragraphs.len();
             characters += section.paragraphs.iter().map(|paragraph| paragraph.text.chars().count()).sum::<usize>();
             if paragraphs > 5000 || characters > 100_000 || section.paragraphs.is_empty()
-                || def.text_direction != 0 || def.hide_empty_line || def.page_num_type != 0
+                || def.hide_empty_line || def.page_num_type != 0
                 || !def.master_pages.is_empty() || def.line_numbers.enabled || def.memo_shape_id != 0
                 || !def.extra_child_records.is_empty() || def.raw_ctrl_extra.iter().any(|byte| *byte != 0)
             {

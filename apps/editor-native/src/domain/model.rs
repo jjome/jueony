@@ -702,6 +702,8 @@ pub enum CommentParagraph {
     Body(Paragraph),
     Story(StoryParagraph),
     NestedCell(crate::NestedCellAddress),
+    /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is.
+    Whole(crate::EditedStory),
 }
 
 /// A 숨은 설명: the paragraph holding it, its control index there and the byte the caret stands
@@ -714,6 +716,11 @@ pub struct HiddenCommentAddress {
 }
 
 impl HiddenCommentAddress {
+    /// A whole 바탕쪽 or 머리말/꼬리말, edited on a screen of its own as a 숨은 설명 is.
+    pub fn of_story(story: crate::EditedStory) -> Self {
+        Self { paragraph: CommentParagraph::Whole(story), control: 0, byte: 0 }
+    }
+
     /// The 숨은 설명 a body 고치기 target names.
     pub fn of_body(target: &ModifyTarget) -> Self {
         Self { paragraph: CommentParagraph::Body(target.object.anchor), control: target.object.control, byte: target.at.byte }
@@ -762,6 +769,32 @@ pub struct PageCaretRect {
     pub x: f64,
     pub y: f64,
     pub height: f64,
+    /// A caret of vertical text: a level bar from (`x`, `y`) `height` long.
+    pub turned: bool,
+}
+
+/// A caret's place by the lines of its text: in vertical text a line runs down the page and
+/// the next one stands to its left, so `along` grows downward and `line` grows leftward.
+impl PageCaretRect {
+    /// How far the caret is along its line.
+    pub fn along(&self) -> f64 {
+        if self.turned { self.y } else { self.x }
+    }
+
+    /// Where its line begins; a later line of the story has a larger one.
+    pub fn line(&self) -> f64 {
+        if self.turned { -(self.x + self.height) } else { self.y }
+    }
+
+    /// The page point `along` the lines of this caret's text and at `line` across them.
+    pub fn point(&self, along: f64, line: f64) -> (f64, f64) {
+        if self.turned { (-line, along) } else { (along, line) }
+    }
+
+    /// The middle of the caret.
+    pub fn middle(&self) -> (f64, f64) {
+        self.point(self.along(), self.line() + self.height / 2.0)
+    }
 }
 
 pub type BodyCaretRect = PageCaretRect;
@@ -1218,14 +1251,38 @@ pub struct PageMargins {
     pub gutter: PageLength,
 }
 
-/// Restart numbering at each page or at the beginning of the section.
+/// The choices of Hangul 2024's 문서 끼워 넣기 dialog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentInsertOptions {
+    /// 스타일의 글자 모양 유지
+    pub keep_characters: bool,
+    /// 스타일의 문단 모양 유지
+    pub keep_paragraphs: bool,
+    /// 스타일 유지
+    pub keep_styles: bool,
+    /// 쪽 모양 유지
+    pub keep_pages: bool,
+    /// 파일 이름으로 책갈피 넣기
+    pub bookmark: Option<String>,
+}
+
+/// What 쪽 번호 넣기 puts at the caret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageNumberText {
+    Current,
+    Total,
+    CurrentOfTotal,
+}
+
+/// Restart numbering at each page, at the beginning of the section, or go on from before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineNumberRestart {
     Page = 1,
     Section = 2,
+    Continue = 3,
 }
 
-/// Basic horizontal HWPX body line numbering for one section.
+/// Body line numbering for one section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SectionLineNumbers {
     pub enabled: bool,
@@ -1471,6 +1528,9 @@ pub struct RunEffects {
     pub lines: Vec<RunStroke>,
     /// 강조점.
     pub marks: Vec<RunMark>,
+    /// A character of vertical text, whose `bounds` are its place in the column: 1 upright, 2
+    /// lying on its side (turned a quarter to the right). Its middle is the place's middle.
+    pub vertical: u8,
 }
 
 /// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.
@@ -1543,6 +1603,115 @@ pub struct DocumentPage {
     pub paragraph_patterns: Vec<(PageRect, u8, [u8; 3])>,
     /// Direct body OLE objects drawn on the page, for choosing one with the pointer.
     pub ole_objects: Vec<PageOleObject>,
+    /// The page's objects, and what its drawing objects paint.
+    pub drawings: PageDrawings,
+}
+
+/// One step down from a paragraph: the control, its cell in the table's cell list (0 for a text
+/// box or note) and the paragraph in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectStep {
+    pub control: usize,
+    pub cell: usize,
+    pub paragraph: usize,
+}
+
+/// Where an object is, in the body or anywhere inside it: a body paragraph, the steps down
+/// through cells, text boxes and notes, and the object's control in the paragraph reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectPath {
+    pub anchor: Paragraph,
+    pub steps: Vec<ObjectStep>,
+    pub control: usize,
+}
+
+impl ObjectPath {
+    pub fn body(owner: BodyObjectAddress) -> Self {
+        Self { anchor: owner.anchor, steps: Vec::new(), control: owner.control }
+    }
+
+    /// The object's address when it is directly in the body.
+    pub fn body_owner(&self) -> Option<BodyObjectAddress> {
+        self.steps.is_empty().then_some(BodyObjectAddress { anchor: self.anchor, control: self.control })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageObjectKind {
+    Table,
+    Picture,
+    Equation,
+    Chart,
+    Ole,
+    Group,
+    TextArt,
+    TextBox,
+    Rectangle,
+    /// 타원, 직선, 호, 다각형, 곡선 or 연결선.
+    Shape,
+    Form,
+}
+
+/// An object on a page, wherever it is, with the box it takes there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageObject {
+    pub path: ObjectPath,
+    pub kind: PageObjectKind,
+    pub bounds: PageRect,
+}
+
+/// A drawing object as painted, in page DIPs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageDrawing {
+    /// Its control when it is directly in the body.
+    pub owner: Option<BodyObjectAddress>,
+    /// 0 behind the text, 1 with it, 2 in front of it.
+    pub plane: u8,
+    pub clip: Option<PageRect>,
+    pub bounds: PageRect,
+    /// A picture, which 보기 > 그림 can hide.
+    pub picture: bool,
+    /// Painted from `DocumentPage::pictures` at this place in the order; `ink` is empty.
+    pub native: bool,
+    pub ink: std::sync::Arc<Vec<crate::InkCommand>>,
+}
+
+/// Pages compare equal whatever this holds: it only says again, for painting and choosing, what
+/// the page's document already has.
+impl PartialEq for PageDrawings {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PageDrawings {
+    /// In painting order.
+    pub items: Vec<PageDrawing>,
+    /// Every object of the page, an object in another after it.
+    pub objects: Vec<PageObject>,
+    /// Ranges of `DocumentPage::text` the drawings paint themselves (text in turned shapes).
+    pub own_text: Vec<(usize, usize)>,
+}
+
+impl PageDrawings {
+    /// Whether the body object `owner` is painted from `items`.
+    pub fn paints(&self, owner: BodyObjectAddress) -> bool {
+        self.items.iter().any(|item| item.owner == Some(owner))
+    }
+
+    /// Whether the page's text run `index` is painted by a drawing.
+    pub fn paints_run(&self, index: usize) -> bool {
+        self.own_text.iter().any(|&(from, to)| (from..to).contains(&index))
+    }
+
+    /// The innermost object at a page point that `wanted` takes.
+    pub fn object_at(&self, x: f64, y: f64, wanted: impl Fn(&PageObject) -> bool) -> Option<&PageObject> {
+        self.objects.iter().rev().filter(|object| {
+            let bounds = object.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height && wanted(object)
+        }).min_by(|a, b| (a.bounds.width * a.bounds.height).total_cmp(&(b.bounds.width * b.bounds.height)))
+    }
 }
 
 /// An OLE object's place on a page.

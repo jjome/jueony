@@ -375,7 +375,7 @@ mod tests {
     fn rect(x: f64, y: f64, width: f64, height: f64) -> PageRect { PageRect { x, y, width, height } }
 
     fn empty_page() -> DocumentPage {
-        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(), cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), note_marks: Vec::new(), tables: Vec::new(),
+        DocumentPage { index: 7, solid_background: None, gradient_background: None, png_background: None, basic_rectangle: None, basic_rectangle_pair: None, basic_rectangle_triple: None, basic_rectangle_set: Vec::new(), rotated_text_boxes: Vec::new(), cell_text_boxes: Vec::new(), simple_shapes: Vec::new(), simple_shape_owners: Vec::new(), rules: Vec::new(), paragraph_patterns: Vec::new(), ole_objects: Vec::new(), drawings: Default::default(), cell_backgrounds: Vec::new(), paragraph_backgrounds: Vec::new(), paragraph_borders: Vec::new(), size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), note_marks: Vec::new(), tables: Vec::new(),
             table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new() }
     }
 
@@ -574,7 +574,7 @@ pub mod projected_cells {
                 let bounds = run_bounds?;
                 let _ = edges(bounds)?;
                 Some(crate::PageCaretRect {
-                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height,
+                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height, turned: false,
                 })
             })?;
             (caret.page_index == issue.page_index).then_some((path, location, caret))

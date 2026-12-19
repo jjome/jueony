@@ -509,6 +509,7 @@ impl ManualReplayReview {
                 let restart = match settings.restart {
                     crate::LineNumberRestart::Page => "쪽",
                     crate::LineNumberRestart::Section => "구역",
+                    crate::LineNumberRestart::Continue => "문서",
                 };
                 format!("구역 {} · 줄 번호 {display}\n{restart}마다 다시 시작 · 시작 {} · 주기 {} · 거리 {} HWPUNIT",
                     section + 1, settings.start, settings.interval, settings.distance)

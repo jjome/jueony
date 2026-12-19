@@ -60,7 +60,7 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Scope::Section => "현재 구역",
             Scope::Document => "문서 전체",

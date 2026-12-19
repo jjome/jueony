@@ -557,14 +557,16 @@ fn n021_table_strip_keys_open_the_choice_menu_and_insert_once_in_both_formats() 
             press(&window, VK_INSERT.0, (false, true, false));
             assert_eq!(cells(), 4, "{ext}: dismissed Alt+Insert menu");
 
-            choose_listed_item_in_test(MenuCommand::InsertRowBelow);
+            crate::table_strip_dialog::TEST_ANSWER.set(Some(crate::table_strip_dialog::TestAnswer::Insert(
+                crate::table_strip_dialog::Strips { rows: true, after: true, count: 1 },
+            )));
             press(&window, VK_INSERT.0, (false, true, false));
             assert_eq!(cells(), 6, "{ext}: Alt+Insert inserted one row");
             key(&window, WM_SYSKEYDOWN, VK_INSERT.0, (false, true, false), 1 << 30, 0);
             assert_eq!(cells(), 6, "{ext}: autorepeat does not reopen the menu");
 
             click_table_cell(&window, 0, 0, false);
-            choose_listed_item_in_test(MenuCommand::DeleteTableColumn);
+            crate::table_strip_dialog::TEST_ANSWER.set(Some(crate::table_strip_dialog::TestAnswer::Delete(false)));
             press(&window, VK_DELETE.0, (false, true, false));
             assert_eq!(cells(), 3, "{ext}: Alt+Delete removed one column");
 
@@ -882,6 +884,9 @@ fn n021_top_level_cell_block_lines_merge_and_split_in_both_formats() {
             assert!(state.preview.borrow().direct_cell_block_for_size_shortcut(), "{ext}: the merged cell stays selected");
 
             // 한 칸 블록의 S는 병합 셀을 나눈다.
+            crate::table_strip_dialog::TEST_ANSWER.set(Some(crate::table_strip_dialog::TestAnswer::Split(
+                crate::table_strip_dialog::Split { rows: 2, columns: 1, equal: true, merge: false },
+            )));
             press(&window, VK_S.0, (false, false, false));
             assert_eq!(merged(), 0, "{ext}: S split the merged cell");
 

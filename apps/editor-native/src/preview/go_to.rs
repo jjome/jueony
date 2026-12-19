@@ -98,6 +98,10 @@ impl Preview {
     /// 줄 간격 넓게·좁게 (Alt+Shift+Z / Alt+Shift+A): `delta` percent on the caret's paragraph, or
     /// on each paragraph of a selection, kept between 0% and 500% as in Hangul. Returns whether one changed.
     pub(crate) fn step_body_line_spacing(&mut self, delta: i32) -> Result<bool, DocumentError> {
+        if let Some(target) = self.story_format_target() {
+            let paragraphs = jueony_editor_native::text_format::ParagraphChange { line_spacing_step: delta, ..Default::default() };
+            return self.apply_format(&jueony_editor_native::text_format::FormatRequest::paragraphs(target, paragraphs));
+        }
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_picture_focus() || self.has_rectangle_focus()
             || self.equation_focus.is_some() || self.text_box_focus.is_some() || self.has_read_only_body_span()
         {
@@ -137,29 +141,31 @@ impl Preview {
     }
 
     /// The body position one visual line above or below `from`, at about the same x, crossing
-    /// paragraphs and pages as Hangul's ↑ and ↓ do. None at the first or last line.
+    /// paragraphs and pages as Hangul's ↑ and ↓ do. None at the first or last line. In vertical
+    /// text `x` is the place down the line and the next line stands to the left.
     pub(super) fn body_line_neighbour(&self, from: TextPosition, x: f64, down: bool) -> Option<TextPosition> {
         let rect = self.editor.caret_rect(self.version, from).ok()?;
         let height = if rect.height.is_finite() && rect.height > 0.0 { rect.height } else { 10.0 };
         let different_line = |at: TextPosition| {
             self.editor.caret_rect(self.version, at).ok().is_some_and(|probe| {
-                probe.page_index != rect.page_index || if down { probe.y > rect.y + height / 2.0 } else { probe.y < rect.y - height / 2.0 }
+                probe.page_index != rect.page_index
+                    || if down { probe.line() > rect.line() + height / 2.0 } else { probe.line() < rect.line() - height / 2.0 }
             })
         };
         // Probe below or above the line in half-line steps, so wider line spacing is crossed too.
         for step in 1..=12 {
             let offset = height * (0.5 + f64::from(step) * 0.5);
-            let y = if down { rect.y + offset } else { rect.y + height - offset };
-            if y < 0.0 {
+            let (px, py) = rect.point(x, if down { rect.line() + offset } else { rect.line() + height - offset });
+            if px < 0.0 || py < 0.0 {
                 break;
             }
-            if let Ok(Some(at)) = self.editor.hit_test_body(self.version, rect.page_index, x, y) {
+            if let Ok(Some(at)) = self.editor.hit_test_body(self.version, rect.page_index, px, py) {
                 if different_line(at) {
                     // A probe in the gap between lines can land beside the column; ask again
                     // through the middle of the line it found.
                     let line = self.editor.caret_rect(self.version, at).ok()?;
-                    let middle = line.y + line.height / 2.0;
-                    let settled = self.editor.hit_test_body(self.version, line.page_index, x, middle).ok().flatten();
+                    let (px, py) = line.point(x, line.line() + line.height / 2.0);
+                    let settled = self.editor.hit_test_body(self.version, line.page_index, px, py).ok().flatten();
                     return Some(settled.filter(|settled| different_line(*settled)).unwrap_or(at));
                 }
             }
@@ -169,12 +175,15 @@ impl Preview {
         let page_index = if down { rect.page_index.checked_add(1).filter(|page| *page < count)? } else { rect.page_index.checked_sub(1)? };
         let page = document_page(&self.editor, self.version, page_index).ok()?;
         let mut runs: Vec<_> = page.text.iter().filter(|run| !run.text.is_empty()).collect();
-        runs.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y));
+        let across = |bounds: &jueony_editor_native::PageRect| if rect.turned { -(bounds.x + bounds.width) } else { bounds.y };
+        runs.sort_by(|a, b| across(&a.bounds).total_cmp(&across(&b.bounds)));
         if !down {
             runs.reverse();
         }
         runs.into_iter().find_map(|run| {
-            self.editor.hit_test_body(self.version, page_index, x, run.bounds.y + run.bounds.height / 2.0).ok().flatten()
+            let thickness = if rect.turned { run.bounds.width } else { run.bounds.height };
+            let (px, py) = rect.point(x, across(&run.bounds) + thickness / 2.0);
+            self.editor.hit_test_body(self.version, page_index, px, py).ok().flatten()
         })
     }
 
@@ -213,7 +222,7 @@ impl Preview {
                 .or_else(|| Some(CellTextPosition { paragraph: CellParagraph { table: region.table, row: region.row, column: region.column, paragraph: 0 }, byte: 0 }))?;
             preview.set_cell_selection(caret, caret.byte)?;
             let rect = preview.editor.cell_caret_rect(preview.version, caret).ok()?;
-            Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+            Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned })
         };
         if let Some(cell) = self.cell_focus.filter(|_| !self.cell_view_active() && self.merged_cell.is_none()) {
             let caret = cell.caret;
@@ -226,10 +235,10 @@ impl Preview {
             if let Some(next) = self.cell_line_neighbour(caret, down) {
                 self.set_cell_selection(next, next.byte)?;
                 let line = self.editor.cell_caret_rect(self.version, next).ok()?;
-                return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height });
+                return Some(BodyCaretRect { page_index: line.page_index, x: line.x, y: line.y, height: line.height, turned: line.turned });
             }
             // Then the cell above or below in the same column.
-            let column_x = rect.x;
+            let column_x = if rect.turned { bounds.x + bounds.width / 2.0 } else { rect.x };
             let neighbour = regions.iter().filter(|region| {
                 region.table == current.table && region.bounds.x <= column_x && column_x < region.bounds.x + region.bounds.width
                     && if down { region.bounds.y >= bounds.y + bounds.height - 0.5 } else { region.bounds.y + region.bounds.height <= bounds.y + 0.5 }
@@ -257,6 +266,10 @@ impl Preview {
         // From the body: a table row between this line and the next body line takes the caret.
         let rect = self.editor.caret_rect(self.version, self.caret).ok()?;
         if rect.page_index != page.index {
+            return None;
+        }
+        // Vertical text passes the tables in it: they stand among its lines, not between them.
+        if rect.turned {
             return None;
         }
         let x = rect.x;
@@ -293,7 +306,7 @@ impl Preview {
         let anchor = if extend { self.selection.anchor().unwrap_or(self.caret) } else { self.caret };
         // A hair left of the caret, so a column exactly on a character edge keeps the left side
         // of that edge as Hangul does.
-        let x = self.editor.caret_rect(self.version, self.caret).ok()?.x - 0.25;
+        let x = self.editor.caret_rect(self.version, self.caret).ok()?.along() - 0.25;
         let mut target = self.caret;
         for _ in 0..lines.max(1) {
             match self.body_line_neighbour(target, x, down) {
@@ -617,6 +630,7 @@ impl Preview {
         self.plain_body_caret() && !self.has_body_span()
     }
 
+    #[cfg(test)]
     pub(crate) fn insert_document_file(&mut self, bytes: &[u8]) -> Result<(), DocumentError> {
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
@@ -661,6 +675,10 @@ impl Preview {
 
     /// 필드 입력 (Ctrl+K,E): the chosen field at the caret, which then follows its text.
     pub(crate) fn insert_field_input(&mut self, spec: &jueony_editor_native::FieldInputSpec, editable: bool) -> Result<(), DocumentError> {
+        let object = |_: &Self| jueony_editor_native::text_format::StoryObject::Field { spec: spec.clone(), editable };
+        if let Some(done) = self.put_in_cell(object) {
+            return done;
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }
@@ -673,6 +691,9 @@ impl Preview {
     /// OLE 개체 삽입: the object goes in at the caret, placed 어울림 as in Hangul, and the caret
     /// follows it.
     pub(crate) fn insert_ole_object(&mut self, storage: &[u8], width: u32, height: u32, icon: bool, link: bool) -> Result<(), DocumentError> {
+        if let Some(done) = self.insert_cell_ole(storage, (width, height), icon, link) {
+            return done;
+        }
         if !self.can_insert_document() {
             return Err(DocumentError::Unsupported);
         }

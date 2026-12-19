@@ -232,6 +232,11 @@ pub(super) fn all_commands() -> Vec<MenuCommand> {
             }
         }
     }
+    for (command, _) in crate::cell_menu::items().chain(crate::object_commands::ITEMS) {
+        if !commands.contains(command) {
+            commands.push(*command);
+        }
+    }
     commands
 }
 

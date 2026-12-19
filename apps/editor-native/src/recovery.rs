@@ -397,7 +397,13 @@ impl DraftSnapshot {
         version: DocumentVersion,
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
-        let bytes = editor.encode_document(version, format)?;
+        let bytes = editor.encode_draft(version, format)?;
+        // An encrypted draft holds no plain content, so it names no original for a conversion.
+        #[cfg(windows)]
+        if editor.document_protection(version).open_password {
+            return Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None, origin: None, scope: None },
+                RecoveryReadEvidence::default(), None));
+        }
         // Keep the draft publishable even if its saved source cannot be verified.
         #[cfg(windows)]
         let origin = editor.verified_streaming_view_source(version).ok().map(|source| DraftSourceOrigin(source.generation.0));
@@ -461,6 +467,18 @@ impl DraftSnapshot {
     /// Opens verified bytes as a new document without a file binding.
     pub fn restore(&self, editor: &mut Jueony) -> Result<DocumentVersion, DocumentError> {
         editor.open_document(&self.0.bytes)
+    }
+
+    /// Whether the draft is encrypted under the password of the document it was taken from.
+    #[cfg(windows)]
+    pub fn needs_password(&self) -> bool {
+        crate::adapters::protected_format::is_password_protected(&self.0.bytes)
+    }
+
+    /// As `restore` for an encrypted draft; the opened document keeps the password.
+    #[cfg(windows)]
+    pub fn restore_with_password(&self, editor: &mut Jueony, password: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        editor.open_protected_draft(&self.0.bytes, self.0.format, password)
     }
 }
 

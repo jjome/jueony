@@ -1,0 +1,2284 @@
+diff --git a/src/document_core/commands/clip_export.rs b/src/document_core/commands/clip_export.rs
+new file mode 100644
+index 0000000..0d23830
+--- /dev/null
++++ b/src/document_core/commands/clip_export.rs
+@@ -0,0 +1,499 @@
++//! [Jueony -zzzzzzc] A copied piece as plain text, HTML and RTF for Hangul, Word and browsers.
++
++use super::*;
++use crate::model::style::{Alignment, BorderLineType, LineSpacingType, UnderlineType};
++
++impl DocumentCore {
++    /// The piece `paras` of this document make, in every clipboard form.
++    pub fn clip_piece_native(&self, paras: &[Paragraph]) -> Result<ClipPieceData, HwpError> {
++        if paras.is_empty() {
++            return Err(fail("복사할 내용이 없습니다"));
++        }
++        let mut text = String::new();
++        self.clip_text(paras, &mut text);
++        let picture = match paras {
++            [only] if only.text.is_empty() => match only.controls.as_slice() {
++                [Control::Picture(picture)] => self.clip_picture_bytes(picture.image_attr.bin_data_id),
++                [Control::Shape(shape)] => match shape.as_ref() {
++                    ShapeObject::Picture(picture) => self.clip_picture_bytes(picture.image_attr.bin_data_id),
++                    _ => None,
++                },
++                _ => None,
++            },
++            _ => None,
++        };
++        let mut html = String::new();
++        for para in paras {
++            self.clip_para_html(para, 0, &mut html);
++        }
++        Ok(ClipPieceData { document: self.clip_piece_file(paras)?, html, rtf: self.clip_rtf(paras), text, picture })
++    }
++
++    // ───────────── 글 ─────────────
++
++    fn clip_text(&self, paras: &[Paragraph], out: &mut String) {
++        for (index, para) in paras.iter().enumerate() {
++            if index > 0 {
++                out.push('\n');
++            }
++            let mut piece = String::new();
++            for (text, control) in clip_runs(para) {
++                piece.push_str(&visible(&text));
++                match control {
++                    Some(Control::Table(table)) => {
++                        if !piece.is_empty() && !piece.ends_with('\n') {
++                            piece.push('\n');
++                        }
++                        for row in 0..table.row_count {
++                            if row > 0 {
++                                piece.push('\n');
++                            }
++                            for (at, cell) in row_cells(table, row).into_iter().enumerate() {
++                                if at > 0 {
++                                    piece.push('\t');
++                                }
++                                let mut inner = String::new();
++                                self.clip_text(&cell.paragraphs, &mut inner);
++                                piece.push_str(&inner.replace('\n', " "));
++                            }
++                        }
++                    }
++                    Some(Control::Equation(equation)) => piece.push_str(&equation.script),
++                    Some(Control::Shape(shape)) => {
++                        if let Some(text_box) = get_textbox_from_shape(shape) {
++                            self.clip_text(&text_box.paragraphs, &mut piece);
++                        }
++                    }
++                    _ => {}
++                }
++            }
++            out.push_str(&piece);
++        }
++    }
++
++    // ───────────── HTML ─────────────
++
++    fn clip_para_html(&self, para: &Paragraph, depth: usize, out: &mut String) {
++        let open = format!("<p style=\"margin:0;{}\">", self.para_style_to_css(para.para_shape_id));
++        let flush = |line: &mut String, out: &mut String| {
++            out.push_str(&open);
++            out.push_str(if line.is_empty() { "&nbsp;" } else { line.as_str() });
++            out.push_str("</p>\n");
++            line.clear();
++        };
++        let mut line = String::new();
++        let mut blocks = false;
++        let mut start = 0;
++        for (text, control) in clip_runs(para) {
++            let chars: Vec<char> = text.chars().collect();
++            let end = start + chars.len();
++            if end > start {
++                for (from, to, shape) in self.get_char_style_ranges(para, start, end) {
++                    let part = visible(&chars[from - start..to - start].iter().collect::<String>());
++                    if !part.is_empty() {
++                        let escaped = clipboard_escape_html(&part).replace('\n', "<br>").replace('\t', "&#9;");
++                        line.push_str(&format!("<span style=\"{}white-space:pre-wrap;\">{escaped}</span>", self.char_style_to_css(shape)));
++                    }
++                }
++            }
++            start = end;
++            match control {
++                Some(Control::Table(table)) if depth < MAX_NEST_DEPTH => {
++                    if !line.is_empty() {
++                        flush(&mut line, out);
++                    }
++                    self.clip_table_html(table, depth, out);
++                    blocks = true;
++                }
++                Some(Control::Picture(picture)) => line.push_str(self.picture_to_html(picture).trim()),
++                Some(Control::Equation(equation)) => {
++                    line.push_str(&format!("<span style=\"font-style:italic;\">{}</span>", clipboard_escape_html(&equation.script)));
++                }
++                Some(Control::Shape(shape)) => {
++                    if let ShapeObject::Picture(picture) = shape.as_ref() {
++                        line.push_str(self.picture_to_html(picture).trim());
++                    } else if let Some(text_box) = get_textbox_from_shape(shape).filter(|_| depth < MAX_NEST_DEPTH) {
++                        if !line.is_empty() {
++                            flush(&mut line, out);
++                        }
++                        for inner in &text_box.paragraphs {
++                            self.clip_para_html(inner, depth + 1, out);
++                        }
++                        blocks = true;
++                    }
++                }
++                _ => {}
++            }
++        }
++        if !line.is_empty() || !blocks {
++            flush(&mut line, out);
++        }
++    }
++
++    fn clip_table_html(&self, table: &Table, depth: usize, out: &mut String) {
++        let pt = |units: u32| f64::from(units) / 100.0;
++        let total: u32 = table.get_column_widths().iter().sum();
++        out.push_str(&format!(
++            "<table cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse;border:none;width:{:.1}pt;\">\n", pt(total),
++        ));
++        for row in 0..table.row_count {
++            out.push_str("<tr>\n");
++            for cell in row_cells(table, row) {
++                let padding = cell.effective_padding(&table.padding);
++                let mut css = format!(
++                    "width:{:.1}pt;height:{:.1}pt;padding:{:.1}pt {:.1}pt {:.1}pt {:.1}pt;", pt(cell.width), pt(cell.height),
++                    f64::from(padding.top) / 100.0, f64::from(padding.right) / 100.0,
++                    f64::from(padding.bottom) / 100.0, f64::from(padding.left) / 100.0,
++                );
++                css.push_str(match cell.vertical_align {
++                    crate::model::table::VerticalAlign::Top => "vertical-align:top;",
++                    crate::model::table::VerticalAlign::Bottom => "vertical-align:bottom;",
++                    _ => "vertical-align:middle;",
++                });
++                if let Some(fill) = self.clip_cell_fill(table, cell) {
++                    for (line, side) in fill.borders.iter().zip(["left", "right", "top", "bottom"]) {
++                        let kind = match line.line_type {
++                            BorderLineType::None => {
++                                css.push_str(&format!("border-{side}:none;"));
++                                continue;
++                            }
++                            BorderLineType::Dash | BorderLineType::LongDash | BorderLineType::DashDot | BorderLineType::DashDotDot => "dashed",
++                            BorderLineType::Dot | BorderLineType::Circle => "dotted",
++                            BorderLineType::Double | BorderLineType::ThinThickDouble | BorderLineType::ThickThinDouble => "double",
++                            _ => "solid",
++                        };
++                        css.push_str(&format!("border-{side}:{:.2}pt {kind} {};", border_points(line.width), clipboard_color_to_css(line.color)));
++                    }
++                    if let Some(color) = solid_color(fill) {
++                        css.push_str(&format!("background-color:{};", clipboard_color_to_css(color)));
++                    }
++                }
++                out.push_str(&format!("<td style=\"{css}\""));
++                if cell.col_span > 1 {
++                    out.push_str(&format!(" colspan=\"{}\"", cell.col_span));
++                }
++                if cell.row_span > 1 {
++                    out.push_str(&format!(" rowspan=\"{}\"", cell.row_span));
++                }
++                out.push_str(">\n");
++                for para in &cell.paragraphs {
++                    self.clip_para_html(para, depth + 1, out);
++                }
++                out.push_str("</td>\n");
++            }
++            out.push_str("</tr>\n");
++        }
++        out.push_str("</table>\n");
++    }
++
++    fn clip_cell_fill(&self, table: &Table, cell: &crate::model::table::Cell) -> Option<&BorderFill> {
++        let id = html_cell_border_fill_id(table, cell).checked_sub(1)?;
++        self.document.doc_info.border_fills.get(usize::from(id))
++    }
++
++    // ───────────── RTF ─────────────
++
++    fn clip_rtf(&self, paras: &[Paragraph]) -> Vec<u8> {
++        let mut writer = RtfWriter { core: self, fonts: Vec::new(), colors: Vec::new(), body: String::new() };
++        for para in paras {
++            writer.paragraph(para, false, "\\par\n");
++        }
++        writer.finish().into_bytes()
++    }
++}
++
++fn visible(text: &str) -> String {
++    text.chars().filter(|c| !c.is_control() || matches!(c, '\t' | '\n')).collect()
++}
++
++fn row_cells(table: &Table, row: u16) -> Vec<&crate::model::table::Cell> {
++    let mut cells: Vec<_> = table.cells.iter().filter(|cell| cell.row == row).collect();
++    cells.sort_by_key(|cell| cell.col);
++    cells
++}
++
++/// The colour a cell is painted with; a colour above 0xFFFFFF stands for none.
++fn solid_color(fill: &BorderFill) -> Option<u32> {
++    fill.fill.solid.as_ref().map(|solid| solid.background_color).filter(|color| *color <= 0x00FF_FFFF)
++}
++
++/// The width index of a border line in points.
++fn border_points(width: u8) -> f64 {
++    const MILLIMETRES: [f64; 16] = [0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
++    (MILLIMETRES.get(usize::from(width)).copied().unwrap_or(0.12) * 72.0 / 25.4).max(0.28)
++}
++
++/// The text of `para` cut at its objects: each piece of text with the control right after it.
++fn clip_runs(para: &Paragraph) -> Vec<(String, Option<&Control>)> {
++    let chars: Vec<char> = para.text.chars().collect();
++    let positions = para.control_text_positions();
++    let mut order: Vec<(usize, usize)> = para.controls.iter().enumerate()
++        .filter(|(_, control)| matches!(control, Control::Table(_) | Control::Picture(_) | Control::Shape(_) | Control::Equation(_)))
++        .map(|(index, _)| (positions.get(index).copied().unwrap_or(chars.len()).min(chars.len()), index))
++        .collect();
++    order.sort_unstable();
++    let mut runs = Vec::with_capacity(order.len() + 1);
++    let mut at = 0;
++    for (position, index) in order {
++        runs.push((chars[at..position].iter().collect(), para.controls.get(index)));
++        at = position;
++    }
++    runs.push((chars[at..].iter().collect(), None));
++    runs
++}
++
++struct RtfWriter<'a> {
++    core: &'a DocumentCore,
++    fonts: Vec<String>,
++    colors: Vec<u32>,
++    body: String,
++}
++
++impl RtfWriter<'_> {
++    fn finish(self) -> String {
++        let mut out = String::from("{\\rtf1\\ansi\\ansicpg949\\deff0\\uc1{\\fonttbl");
++        for (index, name) in self.fonts.iter().enumerate() {
++            out.push_str(&format!("{{\\f{index}\\fnil\\fcharset129 "));
++            rtf_text(name, &mut out);
++            out.push_str(";}");
++        }
++        out.push_str("}{\\colortbl;");
++        for color in &self.colors {
++            out.push_str(&format!("\\red{}\\green{}\\blue{};", color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF));
++        }
++        out.push_str("}\n");
++        out.push_str(&self.body);
++        out.push('}');
++        out
++    }
++
++    fn color(&mut self, color: u32) -> usize {
++        match self.colors.iter().position(|held| *held == color) {
++            Some(index) => index + 1,
++            None => {
++                self.colors.push(color);
++                self.colors.len()
++            }
++        }
++    }
++
++    fn character(&mut self, id: u32) -> String {
++        let info = &self.core.document.doc_info;
++        let Some(shape) = info.char_shapes.get(id as usize) else { return "\\plain ".into() };
++        let name = info.font_faces.first().and_then(|faces| faces.get(usize::from(shape.font_ids[0])))
++            .map_or_else(|| "바탕".to_string(), |font| font.name.clone());
++        let font = match self.fonts.iter().position(|held| *held == name) {
++            Some(index) => index,
++            None => {
++                self.fonts.push(name);
++                self.fonts.len() - 1
++            }
++        };
++        // Both sides count 1/100 pt here, RTF half points.
++        let mut run = format!("\\plain\\f{font}\\fs{}", (shape.base_size.max(100) + 25) / 50);
++        if shape.bold {
++            run.push_str("\\b");
++        }
++        if shape.italic {
++            run.push_str("\\i");
++        }
++        if shape.underline_type != UnderlineType::None {
++            run.push_str("\\ul");
++        }
++        if shape.strikethrough {
++            run.push_str("\\strike");
++        }
++        if shape.superscript {
++            run.push_str("\\super");
++        } else if shape.subscript {
++            run.push_str("\\sub");
++        }
++        if shape.text_color & 0x00FF_FFFF != 0 {
++            run.push_str(&format!("\\cf{}", self.color(shape.text_color & 0x00FF_FFFF)));
++        }
++        if shape.shade_color < 0x00FF_FFFF {
++            let color = self.color(shape.shade_color);
++            run.push_str(&format!("\\chshdng0\\chcbpat{color}\\cb{color}"));
++        }
++        run.push(' ');
++        run
++    }
++
++    fn paragraph(&mut self, para: &Paragraph, in_table: bool, end: &str) {
++        let mut head = String::from(if in_table { "\\pard\\intbl" } else { "\\pard" });
++        if let Some(shape) = self.core.document.doc_info.para_shapes.get(usize::from(para.para_shape_id)) {
++            head.push_str(match shape.alignment {
++                Alignment::Left => "\\ql",
++                Alignment::Right => "\\qr",
++                Alignment::Center => "\\qc",
++                _ => "\\qj",
++            });
++            // The model keeps paragraph distances at twice the HWPUNIT; a twip is five HWPUNIT. Its
++            // left margin is the first line's, RTF's that of the lines after it.
++            head.push_str(&format!(
++                "\\li{}\\ri{}\\fi{}\\sb{}\\sa{}", (shape.margin_left - shape.indent.min(0)) / 10, shape.margin_right / 10,
++                shape.indent / 10, shape.spacing_before / 10, shape.spacing_after / 10,
++            ));
++            match shape.line_spacing_type {
++                // Word's single spacing is about 130 % of the letters' height.
++                LineSpacingType::Percent => head.push_str(&format!("\\sl{}\\slmult1", shape.line_spacing * 240 / 130)),
++                LineSpacingType::Fixed => head.push_str(&format!("\\sl-{}\\slmult0", (shape.line_spacing / 10).max(1))),
++                _ => {}
++            }
++        }
++        head.push(' ');
++        self.body.push_str(&head);
++        let mut start = 0;
++        for (text, control) in clip_runs(para) {
++            let chars: Vec<char> = text.chars().collect();
++            let finish = start + chars.len();
++            if finish > start {
++                for (from, to, shape) in self.core.get_char_style_ranges(para, start, finish) {
++                    let run = self.character(shape);
++                    self.body.push('{');
++                    self.body.push_str(&run);
++                    rtf_text(&visible(&chars[from - start..to - start].iter().collect::<String>()), &mut self.body);
++                    self.body.push('}');
++                }
++            }
++            start = finish;
++            match control {
++                Some(Control::Table(table)) if !in_table => {
++                    if finish > 0 {
++                        self.body.push_str("\\par\n");
++                    }
++                    self.table(table);
++                    self.body.push_str(&head);
++                }
++                // A table in a cell goes in as its text.
++                Some(Control::Table(table)) => {
++                    for cell in &table.cells {
++                        let mut inner = String::new();
++                        self.core.clip_text(&cell.paragraphs, &mut inner);
++                        rtf_text(&inner, &mut self.body);
++                        self.body.push_str("\\tab ");
++                    }
++                }
++                Some(Control::Picture(picture)) => self.picture(picture),
++                Some(Control::Equation(equation)) => {
++                    self.body.push_str("{\\i ");
++                    rtf_text(&equation.script, &mut self.body);
++                    self.body.push('}');
++                }
++                Some(Control::Shape(shape)) => match shape.as_ref() {
++                    ShapeObject::Picture(picture) => self.picture(picture),
++                    other => {
++                        if let Some(text_box) = get_textbox_from_shape(other) {
++                            let mut inner = String::new();
++                            self.core.clip_text(&text_box.paragraphs, &mut inner);
++                            rtf_text(&inner, &mut self.body);
++                        }
++                    }
++                },
++                _ => {}
++            }
++        }
++        self.body.push_str(end);
++    }
++
++    fn table(&mut self, table: &Table) {
++        let edges: Vec<u32> = table.get_column_widths().iter().scan(0u32, |at, width| {
++            *at += width / 5;
++            Some(*at)
++        }).collect();
++        let core = self.core;
++        for row in 0..table.row_count {
++            let height = table.cells.iter().filter(|cell| cell.row == row && cell.row_span <= 1).map(|cell| cell.height / 5).max().unwrap_or(0);
++            self.body.push_str(&format!("\\trowd\\trgaph108\\trleft0\\trrh{height}"));
++            let mut owners = Vec::new();
++            let mut col = 0;
++            while col < table.col_count {
++                let covering = table.cells.iter().find(|cell| {
++                    cell.row <= row && row < cell.row + cell.row_span.max(1) && cell.col <= col && col < cell.col + cell.col_span.max(1)
++                });
++                let Some(cell) = covering else {
++                    col += 1;
++                    continue;
++                };
++                if cell.row_span > 1 {
++                    self.body.push_str(if cell.row == row { "\\clvmgf" } else { "\\clvmrg" });
++                }
++                self.body.push_str(match cell.vertical_align {
++                    crate::model::table::VerticalAlign::Top => "\\clvertalt",
++                    crate::model::table::VerticalAlign::Bottom => "\\clvertalb",
++                    _ => "\\clvertalc",
++                });
++                if let Some(fill) = core.clip_cell_fill(table, cell) {
++                    for (line, side) in fill.borders.iter().zip(["l", "r", "t", "b"]) {
++                        let kind = match line.line_type {
++                            BorderLineType::None => continue,
++                            BorderLineType::Dash | BorderLineType::LongDash => "\\brdrdash",
++                            BorderLineType::Dot | BorderLineType::Circle => "\\brdrdot",
++                            BorderLineType::Double => "\\brdrdb",
++                            _ => "\\brdrs",
++                        };
++                        let color = self.color(line.color & 0x00FF_FFFF);
++                        self.body.push_str(&format!("\\clbrdr{side}{kind}\\brdrw{}\\brdrcf{color}", (border_points(line.width) * 20.0) as u32));
++                    }
++                    if let Some(color) = solid_color(fill) {
++                        let color = self.color(color);
++                        self.body.push_str(&format!("\\clcbpat{color}"));
++                    }
++                }
++                let last = usize::from(cell.col + cell.col_span.max(1) - 1).min(edges.len().saturating_sub(1));
++                self.body.push_str(&format!("\\cellx{}", edges.get(last).copied().unwrap_or(0)));
++                owners.push((cell, cell.row == row));
++                col = cell.col + cell.col_span.max(1);
++            }
++            self.body.push('\n');
++            for (cell, starts) in owners {
++                let Some(last) = cell.paragraphs.len().checked_sub(1).filter(|_| starts) else {
++                    self.body.push_str("\\pard\\intbl\\cell\n");
++                    continue;
++                };
++                for (index, para) in cell.paragraphs.iter().enumerate() {
++                    self.paragraph(para, true, if index == last { "\\cell\n" } else { "\\par\n" });
++                }
++            }
++            self.body.push_str("\\row\n");
++        }
++    }
++
++    fn picture(&mut self, picture: &crate::model::image::Picture) {
++        use std::fmt::Write;
++        let Some(bytes) = self.core.clip_picture_bytes(picture.image_attr.bin_data_id) else { return };
++        let kind = match bytes.as_slice() {
++            [0x89, b'P', b'N', b'G', ..] => "\\pngblip",
++            [0xFF, 0xD8, ..] => "\\jpegblip",
++            _ => return,
++        };
++        self.body.push_str(&format!("{{\\pict{kind}\\picwgoal{}\\pichgoal{}\n", picture.common.width / 5, picture.common.height / 5));
++        for line in bytes.chunks(64) {
++            for byte in line {
++                let _ = write!(self.body, "{byte:02x}");
++            }
++            self.body.push('\n');
++        }
++        self.body.push('}');
++    }
++}
++
++/// `text` in RTF's own spelling.
++fn rtf_text(text: &str, out: &mut String) {
++    for character in text.chars() {
++        match character {
++            '\\' | '{' | '}' => {
++                out.push('\\');
++                out.push(character);
++            }
++            '\t' => out.push_str("\\tab "),
++            '\n' => out.push_str("\\line "),
++            ' '..='~' => out.push(character),
++            other => {
++                for unit in other.encode_utf16(&mut [0; 2]) {
++                    out.push_str(&format!("\\u{}?", *unit as i16));
++                }
++            }
++        }
++    }
++}
+diff --git a/src/document_core/commands/clip_piece.rs b/src/document_core/commands/clip_piece.rs
+new file mode 100644
+index 0000000..0ddfdb7
+--- /dev/null
++++ b/src/document_core/commands/clip_piece.rs
+@@ -0,0 +1,1273 @@
++//! [Jueony -zzzzzzc] 클립보드 조각.
++//!
++//! What a copy takes (a body or cell selection, a cell block, objects, a page) is a list of
++//! paragraphs of this document. It leaves as a small HWP/HWPX file together with HTML, RTF and
++//! plain text (`clip_export.rs`), and a piece of any document comes back through
++//! [`DocumentCore::clip_load_document_native`] or [`DocumentCore::clip_load_html_native`] as
++//! paragraphs of this document, ready for [`DocumentCore::clip_insert_native`].
++
++use super::*;
++use crate::model::document::{Document, Section};
++use crate::model::identity::walk::{walk, Node};
++use crate::model::paragraph::{CharShapeRef, ColumnBreakType};
++use crate::model::shape::ShapeObject;
++use crate::model::style::{BorderFill, HeadType};
++use crate::model::table::{Table, TableZone};
++use crate::renderer::pagination::PageItem;
++
++#[path = "clip_export.rs"]
++mod export;
++
++/// A place in the body or, with `path` (control, cell, paragraph) steps, in a table cell. `offset`
++/// counts characters of the paragraph's text.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ClipPoint {
++    pub section: usize,
++    pub para: usize,
++    pub path: Vec<(usize, usize, usize)>,
++    pub offset: usize,
++}
++
++/// One table cell: the paragraph that holds its table, the table's control and the cell's index.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct ClipCell {
++    pub section: usize,
++    pub para: usize,
++    pub path: Vec<(usize, usize, usize)>,
++    pub control: usize,
++    pub cell: usize,
++}
++
++/// One copied piece in every form another program may want.
++#[derive(Clone, Debug, Default)]
++pub struct ClipPieceData {
++    /// A one-section HWP or HWPX file; its first paragraph only holds the section's settings.
++    pub document: Vec<u8>,
++    /// The inside of an HTML page's body.
++    pub html: String,
++    pub rtf: Vec<u8>,
++    pub text: String,
++    /// The stored picture file when the piece is exactly one picture.
++    pub picture: Option<Vec<u8>>,
++}
++
++/// Which shapes 모양 복사 puts on its target.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct ClipShapeParts {
++    pub characters: bool,
++    pub paragraphs: bool,
++    pub character_style: bool,
++    pub paragraph_style: bool,
++    pub cell_properties: bool,
++    pub cell_borders: bool,
++    pub cell_fill: bool,
++}
++
++/// How much of a paragraph a page shows.
++enum PagePart {
++    Whole,
++    Text { from: Option<usize>, to: Option<usize> },
++    Rows { control: usize, from: u16, to: u16, from_cut: bool, to_cut: bool },
++}
++
++fn fail(message: &str) -> HwpError {
++    HwpError::RenderError(message.to_string())
++}
++
++fn structural(control: &Control) -> bool {
++    matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
++}
++
++/// Controls a text deletion leaves in the paragraph it starts in: what belongs to the page or
++/// section, not to the text.
++fn kept_by_text_deletion(control: &Control) -> bool {
++    structural(control)
++        || matches!(
++            control,
++            Control::Header(_) | Control::Footer(_) | Control::PageNumberPos(_) | Control::PageHide(_) | Control::NewNumber(_)
++        )
++}
++
++fn text_length(para: &Paragraph) -> usize {
++    para.text.chars().count()
++}
++
++/// Takes the controls not in `keep` out of `para`; only trailing ones, which own no text gap.
++fn retain_controls(para: &mut Paragraph, keep: &[bool]) {
++    if keep.iter().all(|kept| *kept) {
++        return;
++    }
++    para.invalidate_layout_inputs();
++    let controls = std::mem::take(&mut para.controls);
++    let records = std::mem::take(&mut para.ctrl_data_records);
++    let mut index_map = vec![None; controls.len()];
++    for (index, control) in controls.into_iter().enumerate() {
++        if !keep.get(index).copied().unwrap_or(true) {
++            continue;
++        }
++        index_map[index] = Some(para.controls.len());
++        para.controls.push(control);
++        para.ctrl_data_records.push(records.get(index).cloned().flatten());
++    }
++    para.field_ranges = std::mem::take(&mut para.field_ranges)
++        .into_iter()
++        .filter_map(|mut range| {
++            range.control_idx = index_map.get(range.control_idx).copied().flatten()?;
++            Some(range)
++        })
++        .collect();
++    para.control_mask = recompute_clipboard_control_mask(para);
++    let text_units: u32 = para.text.chars().map(Paragraph::char_stream_len).sum();
++    para.char_count = text_units + (para.controls.len() + para.title_marks.len()) as u32 * 8 + 1;
++    para.has_para_text = !(para.text.is_empty() && para.controls.is_empty() && para.title_marks.is_empty());
++}
++
++/// The part of `source` between two caret sides. With `keep_page_controls` what belongs to the
++/// page (구역 정의, 머리말 …) stays even when the part ends before it.
++fn slice(source: &Paragraph, start: (usize, bool), end: (usize, bool), keep_page_controls: bool) -> Paragraph {
++    let length = text_length(source);
++    let start = (start.0.min(length), start.1);
++    let end = if end.0 < start.0 { start } else { (end.0.min(length), end.1) };
++    let mut part = clip_paragraph_caret_range_for_clipboard(source, start, end);
++    if start != (0, false) || end == (length, true) {
++        return part;
++    }
++    // The front cut leaves 책갈피, 숨은 설명 and other controls from behind the cut in place.
++    let positions = source.control_text_positions();
++    let mut keep = Vec::with_capacity(part.controls.len());
++    for (index, control) in source.controls.iter().enumerate() {
++        let raw = positions.get(index).copied().unwrap_or(length);
++        let at = raw.min(length);
++        let inside = at < end.0 || (at == end.0 && end.1);
++        let moved = if Paragraph::is_split_movable_control(control) {
++            !(raw < end.0 || (end.1 && raw == end.0))
++        } else {
++            source.field_ranges.iter().any(|range| range.control_idx == index && range.start_char_idx >= end.0)
++        };
++        if !moved {
++            keep.push(inside || (keep_page_controls && kept_by_text_deletion(control)));
++        }
++    }
++    if keep.len() == part.controls.len() {
++        retain_controls(&mut part, &keep);
++    }
++    part
++}
++
++/// The cells from `rows.0` to `rows.1` and `cols.0` to `cols.1` (inclusive) as a table of their
++/// own; merged cells reaching out of the block take it along.
++fn sub_table(table: &Table, rows: (u16, u16), cols: (u16, u16)) -> Option<Table> {
++    let (last_row, last_col) = (table.row_count.checked_sub(1)?, table.col_count.checked_sub(1)?);
++    let (mut top, mut bottom) = (rows.0.min(rows.1), rows.0.max(rows.1).min(last_row));
++    let (mut left, mut right) = (cols.0.min(cols.1), cols.0.max(cols.1).min(last_col));
++    if top > bottom || left > right {
++        return None;
++    }
++    loop {
++        let before = (top, bottom, left, right);
++        for cell in &table.cells {
++            let (end_row, end_col) = (cell.row + cell.row_span.max(1) - 1, cell.col + cell.col_span.max(1) - 1);
++            if cell.row <= bottom && end_row >= top && cell.col <= right && end_col >= left {
++                top = top.min(cell.row);
++                bottom = bottom.max(end_row);
++                left = left.min(cell.col);
++                right = right.max(end_col);
++            }
++        }
++        if before == (top, bottom, left, right) {
++            break;
++        }
++    }
++    let mut part = table.clone();
++    if (top, left, bottom, right) == (0, 0, last_row, last_col) {
++        return Some(part);
++    }
++    part.cells.retain(|cell| (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.col));
++    if part.cells.is_empty() {
++        return None;
++    }
++    for cell in &mut part.cells {
++        cell.row -= top;
++        cell.col -= left;
++    }
++    part.row_count = bottom - top + 1;
++    part.col_count = right - left + 1;
++    part.caption = None;
++    part.zones = table
++        .zones
++        .iter()
++        .filter(|zone| zone.start_row <= bottom && zone.end_row >= top && zone.start_col <= right && zone.end_col >= left)
++        .map(|zone| TableZone {
++            start_row: zone.start_row.max(top) - top,
++            end_row: zone.end_row.min(bottom) - top,
++            start_col: zone.start_col.max(left) - left,
++            end_col: zone.end_col.min(right) - left,
++            border_fill_id: zone.border_fill_id,
++        })
++        .collect();
++    part.rebuild_row_sizes();
++    part.rebuild_grid();
++    part.update_ctrl_dimensions();
++    Some(part)
++}
++
++/// A paragraph holding only `controls`, formatted as `host` is at the first of them.
++fn control_paragraph(host: &Paragraph, controls: Vec<(Control, Option<Vec<u8>>)>, char_shape_id: u32) -> Paragraph {
++    let height = controls
++        .iter()
++        .map(|(control, _)| match control {
++            Control::Picture(picture) => picture.common.height as i32,
++            Control::Shape(shape) => shape.common().height as i32,
++            Control::Table(table) => table.common.height as i32,
++            Control::Equation(equation) => equation.common.height as i32,
++            _ => 0,
++        })
++        .max()
++        .unwrap_or(0)
++        .max(400);
++    let mut para = Paragraph {
++        char_shapes: vec![CharShapeRef { start_pos: 0, char_shape_id }],
++        line_segs: vec![LineSeg {
++            line_height: height,
++            text_height: height,
++            baseline_distance: (f64::from(height) * 0.85) as i32,
++            line_spacing: 600,
++            tag: LineSeg::TAG_SINGLE_SEGMENT_LINE,
++            ..Default::default()
++        }],
++        para_shape_id: host.para_shape_id,
++        style_id: host.style_id,
++        has_para_text: true,
++        ..Default::default()
++    };
++    for (control, record) in controls {
++        para.controls.push(control);
++        para.ctrl_data_records.push(record);
++    }
++    para.char_count = para.controls.len() as u32 * 8 + 1;
++    para.control_mask = recompute_clipboard_control_mask(&para);
++    para
++}
++
++/// Puts an explicit page break before `para`, or takes it away.
++fn set_page_break(para: &mut Paragraph, on: bool) {
++    if on {
++        para.column_type = ColumnBreakType::Page;
++        para.raw_break_type = 0x04;
++    } else {
++        para.column_type = ColumnBreakType::None;
++        para.raw_break_type = 0;
++    }
++    para.page_break_synthesized = false;
++    para.invalidate_layout_inputs();
++}
++
++impl DocumentCore {
++    fn clip_body_para(&self, section: usize, para: usize) -> Result<&Paragraph, HwpError> {
++        self.document.sections.get(section).and_then(|body| body.paragraphs.get(para)).ok_or_else(|| fail("문단 범위 초과"))
++    }
++
++    fn clip_point_para(&self, at: &ClipPoint) -> Result<&Paragraph, HwpError> {
++        if at.path.is_empty() {
++            self.clip_body_para(at.section, at.para)
++        } else {
++            self.resolve_paragraph_by_path(at.section, at.para, &at.path)
++        }
++    }
++
++    fn clip_point_para_mut(&mut self, section: usize, para: usize, path: &[(usize, usize, usize)]) -> Result<&mut Paragraph, HwpError> {
++        let found = match path.last() {
++            None => self.document.sections.get_mut(section).and_then(|body| body.paragraphs.get_mut(para)),
++            Some(last) => self.get_cell_paragraphs_mut_by_path(section, para, path)?.get_mut(last.2),
++        };
++        found.ok_or_else(|| fail("문단 범위 초과"))
++    }
++
++    /// The cell index of the table at `control` that covers `row` and `col`.
++    pub fn clip_cell_index_native(
++        &self, section: usize, para: usize, path: &[(usize, usize, usize)], control: usize, row: u16, col: u16,
++    ) -> Option<usize> {
++        match self.resolve_control_para(section, para, path).ok()?.controls.get(control)? {
++            Control::Table(table) => table.cells.iter().position(|cell| {
++                cell.row <= row && row < cell.row + cell.row_span.max(1) && cell.col <= col && col < cell.col + cell.col_span.max(1)
++            }),
++            // A text box is a single cell.
++            Control::Shape(_) => Some(0),
++            _ => None,
++        }
++    }
++
++    /// The text of the paragraph at `at`.
++    pub fn clip_point_text_native(&self, at: &ClipPoint) -> Option<&str> {
++        self.clip_point_para(at).ok().map(|para| para.text.as_str())
++    }
++
++    /// The paragraphs a selection from `start` to `end` takes, with the objects and notes in it.
++    /// The end of a paragraph takes the objects behind its last letter along.
++    pub fn clip_text_paragraphs_native(&self, start: &ClipPoint, end: &ClipPoint) -> Result<Vec<Paragraph>, HwpError> {
++        let side = |para: &Paragraph, offset: usize| (offset, offset >= text_length(para));
++        let mut taken = Vec::new();
++        if start.path.is_empty() != end.path.is_empty() {
++            return Err(fail("본문과 셀에 걸친 선택입니다"));
++        }
++        if start.path.is_empty() {
++            if (start.section, start.para, start.offset) > (end.section, end.para, end.offset) {
++                return Err(fail("선택 순서가 잘못됐습니다"));
++            }
++            for section in start.section..=end.section {
++                let body = self.document.sections.get(section).ok_or_else(|| fail("구역 범위 초과"))?;
++                let first = if section == start.section { start.para } else { 0 };
++                let last = if section == end.section { end.para } else { body.paragraphs.len().saturating_sub(1) };
++                for index in first..=last {
++                    let para = body.paragraphs.get(index).ok_or_else(|| fail("문단 범위 초과"))?;
++                    let from = if (section, index) == (start.section, start.para) { (start.offset, false) } else { (0, false) };
++                    let to = if (section, index) == (end.section, end.para) { side(para, end.offset) } else { (text_length(para), true) };
++                    taken.push(slice(para, from, to, false));
++                }
++            }
++        } else {
++            let (first, last) = (start.path[start.path.len() - 1].2, end.path[end.path.len() - 1].2);
++            let mut path = start.path.clone();
++            for index in first..=last {
++                path.last_mut().ok_or_else(|| fail("경로 오류"))?.2 = index;
++                let para = self.resolve_paragraph_by_path(start.section, start.para, &path)?;
++                let from = if index == first { (start.offset, false) } else { (0, false) };
++                let to = if index == last { side(para, end.offset) } else { (text_length(para), true) };
++                taken.push(slice(para, from, to, false));
++            }
++        }
++        for para in &mut taken {
++            strip_structural_controls_for_text_clipboard(para);
++        }
++        Ok(taken)
++    }
++
++    /// A block of cells as a paragraph holding a table of just those cells. `path` leads to the
++    /// paragraph that holds the table (empty for a table in the body).
++    pub fn clip_cell_paragraphs_native(
++        &self, section: usize, para: usize, path: &[(usize, usize, usize)], control: usize, rows: (u16, u16), cols: (u16, u16),
++    ) -> Result<Vec<Paragraph>, HwpError> {
++        let host = self.resolve_control_para(section, para, path)?;
++        let Some(Control::Table(table)) = host.controls.get(control) else { return Err(fail("표가 아님")) };
++        let part = sub_table(table, rows, cols).ok_or_else(|| fail("셀 범위 초과"))?;
++        let shape = host.char_shape_id_at(host.control_text_positions().get(control).copied().unwrap_or(0)).unwrap_or(0);
++        let record = host.ctrl_data_records.get(control).cloned().flatten();
++        Ok(vec![control_paragraph(host, vec![(Control::Table(Box::new(part)), record)], shape)])
++    }
++
++    /// Chosen objects (section, paragraph, control) as one paragraph that holds them all.
++    pub fn clip_object_paragraphs_native(&self, objects: &[(usize, usize, usize)]) -> Result<Vec<Paragraph>, HwpError> {
++        let mut controls = Vec::new();
++        let mut first = None;
++        for &(section, para, control) in objects {
++            let host = self.clip_body_para(section, para)?;
++            let item = host.controls.get(control).filter(|item| !structural(item)).ok_or_else(|| fail("컨트롤 범위 초과"))?;
++            first.get_or_insert((host, control));
++            controls.push((item.clone(), host.ctrl_data_records.get(control).cloned().flatten()));
++        }
++        let (host, control) = first.ok_or_else(|| fail("고른 개체가 없습니다"))?;
++        let shape = host.char_shape_id_at(host.control_text_positions().get(control).copied().unwrap_or(0)).unwrap_or(0);
++        Ok(vec![control_paragraph(host, controls, shape)])
++    }
++
++    /// The sample 모양 복사 keeps: one letter with the shapes at `at`, and with `cell` the cell
++    /// `at` is in as a table of its own.
++    pub fn clip_shape_sample_native(&self, at: &ClipPoint, cell: bool) -> Result<Vec<Paragraph>, HwpError> {
++        let para = self.clip_point_para(at)?;
++        let mut letter = Paragraph::new_empty_like(para);
++        letter.text = "가".into();
++        letter.char_offsets = vec![0];
++        letter.char_count = 2;
++        letter.has_para_text = true;
++        let shape = para.char_shape_id_at(at.offset.min(text_length(para).saturating_sub(1))).unwrap_or(0);
++        letter.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: shape }];
++        let Some(((control, index, _), outer)) = at.path.split_last().filter(|_| cell) else { return Ok(vec![letter]) };
++        let host = self.resolve_control_para(at.section, at.para, outer)?;
++        let Some(Control::Table(table)) = host.controls.get(*control) else { return Ok(vec![letter]) };
++        let target = table.cells.get(*index).ok_or_else(|| fail("셀 범위 초과"))?;
++        let mut part = sub_table(
++            table, (target.row, target.row + target.row_span.max(1) - 1), (target.col, target.col + target.col_span.max(1) - 1),
++        ).ok_or_else(|| fail("셀 범위 초과"))?;
++        part.zones.clear();
++        let shown = html_cell_border_fill_id(table, target);
++        if let Some(cell) = part.cells.first_mut() {
++            cell.border_fill_id = shown;
++            cell.paragraphs = vec![letter];
++        }
++        Ok(vec![control_paragraph(host, vec![(Control::Table(Box::new(part)), None)], shape)])
++    }
++
++    // ───────────── 조각 파일 ─────────────
++
++    fn clip_picture_bytes(&self, id: u16) -> Option<Vec<u8>> {
++        let index = usize::from(id.checked_sub(1)?);
++        let contents = &self.document.bin_data_content;
++        let content = contents.get(index).or_else(|| contents.iter().find(|content| content.id == id))?;
++        content.data.load_limited(crate::model::bin_data::MAX_BIN_DATA_BYTES)
++    }
++
++    /// `paras` as a file of their own, in the form this document has.
++    fn clip_piece_file(&self, paras: &[Paragraph]) -> Result<Vec<u8>, HwpError> {
++        let source = &self.document;
++        let mut definition = source.sections.first().ok_or_else(|| fail("구역이 없습니다"))?.section_def.clone();
++        definition.master_pages.clear();
++        let mut lead = paras.first().map_or_else(Paragraph::new_empty, Paragraph::new_empty_like);
++        let columns = crate::model::page::ColumnDef { column_count: 1, ..Default::default() };
++        super::super::section_ops::install_definitions(&mut lead, &definition, columns);
++        let mut section = Section { section_def: definition, ..Section::default() };
++        section.paragraphs = std::iter::once(lead).chain(paras.iter().cloned()).collect();
++        for para in &mut section.paragraphs {
++            if para.char_shapes.is_empty() {
++                para.char_shapes.push(CharShapeRef { start_pos: 0, char_shape_id: 0 });
++            }
++        }
++        let mut piece = Document {
++            header: source.header.clone(),
++            doc_info: source.doc_info.clone(),
++            sections: vec![section],
++            bin_data_content: source.bin_data_content.clone(),
++            is_hwp3_variant: source.is_hwp3_variant,
++            is_hwpx_variant: source.is_hwpx_variant,
++            provenance: source.provenance.clone(),
++            ..Document::default()
++        };
++        piece.hwpx_aux_entries = source.hwpx_aux_entries.iter()
++            .filter(|(path, _)| path == crate::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH).cloned().collect();
++        piece.doc_properties.section_count = 1;
++        piece.doc_info.raw_stream = None;
++        piece.doc_info.raw_provenance = None;
++        piece.doc_info.raw_stream_dirty = true;
++        super::super::bin_data_prune::prune_unreferenced_bin_data(&mut piece);
++        let hwp = || -> Result<Vec<u8>, HwpError> {
++            let report = crate::serializer::serialize_document_with_report(&piece).map_err(|error| fail(&error.to_string()))?;
++            if !report.content_loss().is_empty() {
++                return Err(fail("조각의 일부를 담지 못했습니다"));
++            }
++            Ok(report.into_bytes())
++        };
++        let hwpx = || self.hwpx_document_for_export_document(&piece, crate::serializer::serialize_hwpx);
++        if matches!(self.source_format, crate::parser::FileFormat::Hwpx) {
++            hwpx().or_else(|_| hwp())
++        } else {
++            hwp().or_else(|_| hwpx())
++        }
++    }
++
++    /// The paragraphs of the HWP or HWPX file `data`, moved into this document's id space.
++    /// `lead` says the first paragraph only holds the section's settings, as in our own pieces.
++    pub fn clip_load_document_native(&mut self, data: &[u8], lead: bool) -> Result<Vec<Paragraph>, HwpError> {
++        let mut source = DocumentCore::from_bytes(data)?;
++        // HWPX and HWP keep some objects differently in the model: read the piece in the form
++        // this document has.
++        let wants_hwpx = matches!(self.source_format, crate::parser::FileFormat::Hwpx);
++        let is_hwpx = matches!(source.source_format, crate::parser::FileFormat::Hwpx);
++        if wants_hwpx != is_hwpx {
++            let converted = if wants_hwpx { source.export_hwpx_native() } else { source.export_hwp_with_adapter_snapshot() };
++            if let Some(core) = converted.ok().and_then(|bytes| DocumentCore::from_bytes(&bytes).ok()) {
++                source = core;
++            }
++        }
++        let foreign = source.document;
++        let mut paras: Vec<Paragraph> = foreign.sections.iter().flat_map(|section| section.paragraphs.iter().cloned()).collect();
++        if lead && paras.len() > 1 {
++            paras.remove(0);
++        }
++        if paras.is_empty() {
++            return Err(fail("조각에 문단이 없습니다"));
++        }
++        if self.document.doc_info.para_shapes.len() + foreign.doc_info.para_shapes.len() > 65535 {
++            return Err(fail("문단 모양이 너무 많습니다"));
++        }
++        Ok(self.adopt_foreign_paragraphs(&foreign, paras))
++    }
++
++    /// The paragraphs of `html` in this document's id space; what the page does not say follows
++    /// the text at `at`.
++    pub fn clip_load_html_native(&mut self, html: &str, at: &ClipPoint) -> Result<Vec<Paragraph>, HwpError> {
++        let para = self.clip_point_para(at)?;
++        let char_shape_id = para.char_shape_id_at(at.offset.saturating_sub(1)).unwrap_or(0);
++        let (para_shape_id, style_id) = (para.para_shape_id, para.style_id);
++        let info = &self.document.doc_info;
++        let mut char_shape = info.char_shapes.get(char_shape_id as usize).cloned().unwrap_or_default();
++        char_shape.raw_data = None;
++        let mut para_shape = info.para_shapes.get(usize::from(para_shape_id)).cloned().unwrap_or_default();
++        if para_shape.head_type != HeadType::None {
++            let body = info.styles.first().map_or(0, |style| style.para_shape_id);
++            para_shape = info.para_shapes.get(usize::from(body)).cloned().unwrap_or_default();
++            para_shape.head_type = HeadType::None;
++            para_shape.numbering_id = 0;
++        }
++        para_shape.raw_data = None;
++        let mut scratch = DocumentCore::new_empty();
++        scratch.dpi = self.dpi;
++        scratch.source_format = self.source_format;
++        scratch.document.doc_info.font_faces = info.font_faces.clone();
++        scratch.document.doc_info.border_fills = info.border_fills.clone();
++        scratch.document.doc_info.tab_defs = info.tab_defs.clone();
++        scratch.document.doc_info.char_shapes = vec![char_shape];
++        // The table importer takes shape 1 for a table's own paragraph.
++        scratch.document.doc_info.para_shapes = vec![para_shape.clone(), para_shape];
++        scratch.rebuild_resolved_styles();
++        let mut paras = scratch.parse_html_to_paragraphs(html);
++        if paras.is_empty() {
++            return Err(fail("HTML에 넣을 내용이 없습니다"));
++        }
++        let width = self.document.sections.get(at.section).map_or(42520, |section| {
++            let page = &section.section_def.page_def;
++            let paper = if page.landscape { page.height } else { page.width };
++            paper.saturating_sub(page.margin_left + page.margin_right + page.margin_gutter)
++        });
++        let width = if width > 4000 { width } else { 42520 };
++        walk(&mut paras, |node| {
++            match node {
++                Node::Paragraph(para) => {
++                    if para.char_shapes.first().is_none_or(|run| run.start_pos > 0) {
++                        para.char_shapes.insert(0, CharShapeRef { start_pos: 0, char_shape_id: 0 });
++                    }
++                }
++                Node::Control(Control::Table(table)) if table.common.width > width => {
++                    let total = u64::from(table.common.width);
++                    let widths: Vec<u32> = table.get_column_widths().iter()
++                        .map(|column| (u64::from(*column) * u64::from(width) / total).max(200) as u32).collect();
++                    if table.set_column_widths(&widths).is_ok() {
++                        table.update_ctrl_dimensions();
++                    }
++                }
++                Node::Control(Control::Picture(picture)) if picture.common.width > width => {
++                    let height = (u64::from(picture.common.height) * u64::from(width) / u64::from(picture.common.width)).max(1) as u32;
++                    picture.common.width = width;
++                    picture.common.height = height;
++                    picture.shape_attr.original_width = width;
++                    picture.shape_attr.original_height = height;
++                    picture.shape_attr.current_width = width;
++                    picture.shape_attr.current_height = height;
++                    picture.border_x = [0, 0, width as i32, 0];
++                    picture.border_y = [width as i32, height as i32, 0, height as i32];
++                }
++                _ => {}
++            }
++            Ok(())
++        })?;
++        let foreign = scratch.document;
++        let mut paras = self.adopt_foreign_paragraphs(&foreign, paras);
++        walk(&mut paras, |node| {
++            if let Node::Paragraph(para) = node {
++                para.style_id = style_id;
++            }
++            Ok(())
++        })?;
++        Ok(paras)
++    }
++
++    // ───────────── 넣기 ─────────────
++
++    /// Puts `paras` (in this document's id space) at `at`; returns the place right after them.
++    pub fn clip_insert_native(&mut self, paras: Vec<Paragraph>, at: &ClipPoint) -> Result<ClipPoint, HwpError> {
++        let first = paras.first().ok_or_else(|| fail("넣을 문단이 없습니다"))?;
++        let host = self.clip_point_para(at)?;
++        let length = text_length(host);
++        if at.offset > length {
++            return Err(fail("문자 위치 범위 초과"));
++        }
++        let plain = paras.len() == 1 && first.controls.is_empty();
++        // The split counts the objects before it; at the end of a paragraph all of them.
++        let offset = if plain { at.offset } else { text_to_split_logical_offset(host, at.offset, at.offset == length && length > 0) };
++        let blank = length == 0 && host.controls.iter().all(structural);
++        if blank && !plain {
++            let (shape, style, run) = (first.para_shape_id, first.style_id, first.char_shapes.first().cloned());
++            let host = self.clip_point_para_mut(at.section, at.para, &at.path)?;
++            host.para_shape_id = shape;
++            host.style_id = style;
++            if let Some(run) = run {
++                host.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: run.char_shape_id }];
++            }
++            host.invalidate_layout_inputs();
++        }
++        let held = self.clipboard.take();
++        self.clipboard = Some(ClipboardData { paragraphs: paras, plain_text: String::new(), copied_table_text_reflowed: false });
++        let result = if at.path.is_empty() {
++            self.paste_internal_native(at.section, at.para, offset)
++        } else {
++            self.paste_internal_in_cell_by_path_native(at.section, at.para, &at.path, offset)
++        };
++        self.clipboard = held;
++        let reply: serde_json::Value = serde_json::from_str(&result?).map_err(|_| fail("붙인 위치를 읽지 못했습니다"))?;
++        let number = |key: &str| reply[key].as_u64().map(|value| value as usize).ok_or_else(|| fail("붙인 위치를 읽지 못했습니다"));
++        let mut after = at.clone();
++        after.offset = number("charOffset")?;
++        match after.path.last_mut() {
++            None => after.para = number("paraIdx")?,
++            Some(last) => last.2 = number("cellParaIdx")?,
++        }
++        Ok(after)
++    }
++
++    /// 셀 붙이기: puts the cells of the table in `paras` over the cells from `row`, `col` on; with
++    /// `content_only` the cells keep their borders, fill and size. Rows and columns the table
++    /// lacks are added at its end.
++    pub fn clip_overwrite_cells_native(
++        &mut self, paras: &[Paragraph], section: usize, para: usize, path: &[(usize, usize, usize)], control: usize,
++        row: u16, col: u16, content_only: bool,
++    ) -> Result<(), HwpError> {
++        let mut source = paras.iter().find_map(|para| para.controls.iter().find_map(|control| match control {
++            Control::Table(table) => Some(table.as_ref().clone()),
++            _ => None,
++        })).ok_or_else(|| fail("복사한 셀이 없습니다"))?;
++        for cell in &mut source.cells {
++            super::super::clone_identity::reidentify_clipboard(&self.document, &mut cell.paragraphs)?;
++        }
++        let host = self.clip_point_para_mut(section, para, path)?;
++        host.invalidate_layout_inputs();
++        let Some(Control::Table(table)) = host.controls.get_mut(control) else { return Err(fail("표가 아님")) };
++        while table.row_count < row + source.row_count {
++            let last = table.row_count - 1;
++            table.insert_row(last, true).map_err(HwpError::RenderError)?;
++        }
++        while table.col_count < col + source.col_count {
++            let last = table.col_count - 1;
++            table.insert_column(last, true).map_err(HwpError::RenderError)?;
++        }
++        let mut written = Vec::new();
++        for cell in &source.cells {
++            let Some(index) = table.cells.iter().position(|target| (target.row, target.col) == (row + cell.row, col + cell.col)) else { continue };
++            let target = &mut table.cells[index];
++            target.paragraphs = cell.paragraphs.clone();
++            if !content_only {
++                target.border_fill_id = html_cell_border_fill_id(&source, cell);
++                target.padding = cell.effective_padding(&source.padding);
++                target.set_apply_inner_margin(true);
++                target.vertical_align = cell.vertical_align;
++                target.text_direction = cell.text_direction;
++                target.line_wrap = cell.line_wrap;
++                target.height = target.height.max(if target.row_span == 1 { cell.height } else { 0 });
++            }
++            for para in &mut target.paragraphs {
++                para.char_count_msb = true;
++            }
++            written.push((index, target.paragraphs.len()));
++        }
++        table.rebuild_row_sizes();
++        table.rebuild_grid();
++        table.update_ctrl_dimensions();
++        let mut inner = path.to_vec();
++        inner.push((control, 0, 0));
++        for (cell, count) in written {
++            for index in 0..count {
++                if let Some(last) = inner.last_mut() {
++                    *last = (control, cell, index);
++                }
++                self.reflow_cell_paragraph_by_path(section, para, &inner, index);
++            }
++        }
++        self.mark_cell_control_dirty(section, para, path.first().map_or(control, |step| step.0));
++        self.document.sections[section].raw_stream = None;
++        self.document.sections[section].raw_provenance = None;
++        self.clip_forget_pagination_job();
++        self.rebuild_derived_state();
++        Ok(())
++    }
++
++    // ───────────── 지우기 ─────────────
++
++    /// Removes everything between `start` and `end`, objects and notes included.
++    pub fn clip_delete_text_native(&mut self, start: &ClipPoint, end: &ClipPoint) -> Result<(), HwpError> {
++        if start.path.is_empty() != end.path.is_empty() {
++            return Err(fail("본문과 셀에 걸친 선택입니다"));
++        }
++        let join = |first: &Paragraph, last: &Paragraph| {
++            let length = text_length(last);
++            let from = (end.offset, end.offset >= length);
++            let mut head = slice(first, (0, false), (start.offset, false), true);
++            if from != (length, true) {
++                let mut tail = slice(last, from, (length, true), false);
++                strip_structural_controls_for_text_clipboard(&mut tail);
++                head.merge_from(&tail);
++            }
++            if !head.field_ranges.is_empty() {
++                rebuild_char_offsets(&mut head);
++            }
++            head.invalidate_layout_inputs();
++            head
++        };
++        if !start.path.is_empty() {
++            let (first, last) = (start.path[start.path.len() - 1].2, end.path[end.path.len() - 1].2);
++            let paras = self.get_cell_paragraphs_mut_by_path(start.section, start.para, &start.path)?;
++            if first > last || last >= paras.len() {
++                return Err(fail("셀 문단 범위 초과"));
++            }
++            let mut joined = join(&paras[first], &paras[last]);
++            joined.char_count_msb = paras[first].char_count_msb;
++            paras.drain(first + 1..=last);
++            paras[first] = joined;
++            self.reflow_cell_paragraph_by_path(start.section, start.para, &start.path, first);
++            self.mark_cell_control_dirty(start.section, start.para, start.path[0].0);
++            self.document.sections[start.section].raw_stream = None;
++            self.mark_section_dirty(start.section);
++            self.paginate_if_needed();
++            return Ok(());
++        }
++        if (start.section, start.para) > (end.section, end.para) || end.section >= self.document.sections.len() {
++            return Err(fail("선택 범위가 잘못됐습니다"));
++        }
++        if start.section == end.section {
++            let body = &mut self.document.sections[start.section];
++            if end.para >= body.paragraphs.len() {
++                return Err(fail("문단 범위 초과"));
++            }
++            let joined = join(&body.paragraphs[start.para], &body.paragraphs[end.para]);
++            body.paragraphs.drain(start.para + 1..=end.para);
++            body.paragraphs[start.para] = joined;
++            self.clip_settle(start.section, start.para..start.para + 1);
++            return Ok(());
++        }
++        // Across sections: the sections wholly inside go, the last keeps what follows the block.
++        let last_body = &self.document.sections[end.section].paragraphs;
++        let covers_last = end.para + 1 == last_body.len() && last_body.get(end.para).is_some_and(|para| end.offset >= text_length(para));
++        if !covers_last {
++            let front = ClipPoint { section: end.section, para: 0, path: Vec::new(), offset: 0 };
++            self.clip_delete_text_native(&front, end)?;
++        }
++        let last_body = &self.document.sections[start.section].paragraphs;
++        let para = last_body.len().checked_sub(1).ok_or_else(|| fail("문단 범위 초과"))?;
++        let back = ClipPoint { section: start.section, para, path: Vec::new(), offset: text_length(&last_body[para]) };
++        self.document.sections.drain(start.section + 1..if covers_last { end.section + 1 } else { end.section });
++        self.clip_sections_changed();
++        self.clip_delete_text_native(start, &back)
++    }
++
++    /// Takes the chosen objects (section, paragraph, control) out; the text around them stays.
++    pub fn clip_delete_objects_native(&mut self, objects: &[(usize, usize, usize)]) -> Result<(), HwpError> {
++        let mut objects = objects.to_vec();
++        objects.sort_unstable();
++        objects.dedup();
++        for &(section, para, control) in &objects {
++            let host = self.clip_body_para(section, para)?;
++            if host.controls.get(control).is_none_or(structural) {
++                return Err(fail("컨트롤 범위 초과"));
++            }
++        }
++        let mut changed: Vec<(usize, usize)> = objects.iter().map(|object| (object.0, object.1)).collect();
++        changed.dedup();
++        for (section, para, control) in objects.into_iter().rev() {
++            let para = &mut self.document.sections[section].paragraphs[para];
++            para.invalidate_layout_inputs();
++            let positions = para.control_text_positions();
++            let at = positions[control];
++            // An object before a letter owns eight code units of the gap before it.
++            if let Some(&letter) = para.char_offsets.get(at) {
++                let behind = positions[control..].iter().filter(|position| **position == at).count() as u32;
++                let gap = letter.saturating_sub(8 * behind);
++                for offset in para.char_offsets.iter_mut().skip(at) {
++                    *offset = offset.saturating_sub(8);
++                }
++                for run in para.char_shapes.iter_mut().filter(|run| run.start_pos > gap) {
++                    run.start_pos = run.start_pos.saturating_sub(8).max(gap);
++                }
++                for tag in para.range_tags.iter_mut() {
++                    tag.start = if tag.start > gap { tag.start.saturating_sub(8).max(gap) } else { tag.start };
++                    tag.end = if tag.end > gap { tag.end.saturating_sub(8).max(gap) } else { tag.end };
++                }
++                // Two runs left at the same place: the later one is the letter's.
++                let mut runs: Vec<CharShapeRef> = Vec::with_capacity(para.char_shapes.len());
++                for run in para.char_shapes.drain(..) {
++                    if runs.last().is_some_and(|last| last.start_pos == run.start_pos) {
++                        runs.pop();
++                    }
++                    runs.push(run);
++                }
++                para.char_shapes = runs;
++            }
++            para.controls.remove(control);
++            if control < para.ctrl_data_records.len() {
++                para.ctrl_data_records.remove(control);
++            }
++            para.field_ranges.retain(|range| range.control_idx != control);
++            for range in para.field_ranges.iter_mut().filter(|range| range.control_idx > control) {
++                range.control_idx -= 1;
++            }
++            para.char_count = para.char_count.saturating_sub(8).max(1);
++            para.control_mask = recompute_clipboard_control_mask(para);
++            para.has_para_text = !(para.text.is_empty() && para.controls.is_empty() && para.title_marks.is_empty());
++            if para.controls.is_empty() && para.text.is_empty() {
++                // The line was as tall as the object.
++                para.line_segs = Paragraph::new_empty().line_segs;
++            }
++        }
++        for (section, para) in changed {
++            self.clip_settle(section, para..para + 1);
++        }
++        Ok(())
++    }
++
++    fn clip_sections_changed(&mut self) {
++        self.document.doc_properties.section_count = self.document.sections.len() as u16;
++        self.document.doc_properties.raw_data = None;
++        self.document.doc_info.raw_stream_dirty = true;
++        self.clip_forget_pagination_job();
++    }
++
++    fn clip_forget_pagination_job(&mut self) {
++        self.pending_pagination_job = None;
++        self.deferred_pagination_descriptor = None;
++        self.deferred_pagination_revision = self.deferred_pagination_revision.wrapping_add(1);
++        self.para_column_map.clear();
++    }
++
++    /// Lays out the changed paragraphs and joins what follows to them.
++    fn clip_settle(&mut self, section: usize, changed: std::ops::Range<usize>) {
++        self.document.sections[section].raw_stream = None;
++        self.document.sections[section].raw_provenance = None;
++        self.clip_forget_pagination_job();
++        self.rebuild_resolved_styles();
++        let count = self.document.sections[section].paragraphs.len();
++        let changed = changed.start.min(count)..changed.end.min(count);
++        for para in changed.clone() {
++            self.reflow_paragraph(section, para);
++        }
++        let start = changed.start.min(count.saturating_sub(1));
++        let hwp3 = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section].paragraphs, start, Some(changed), None, &self.styles, self.dpi, hwp3,
++        );
++        self.rebuild_derived_state();
++        self.event_log.push(DocumentEvent::ContentPasted { section, para: start });
++    }
++
++    // ───────────── 쪽 ─────────────
++
++    /// What the body of page `page` shows, paragraph by paragraph.
++    fn clip_page_parts(&self, page: u32) -> Result<(usize, Vec<(usize, PagePart)>), HwpError> {
++        let mut index = 0;
++        let mut found = None;
++        'sections: for (section, pages) in self.pagination.iter().enumerate() {
++            for content in &pages.pages {
++                if index == page {
++                    found = Some((section, pages, content));
++                    break 'sections;
++                }
++                index += 1;
++            }
++        }
++        let (section, pages, content) = found.ok_or_else(|| fail("쪽 번호가 범위를 벗어났습니다"))?;
++        let body = &self.document.sections.get(section).ok_or_else(|| fail("구역 범위 초과"))?.paragraphs;
++        let count = body.len();
++        let laid_out = self.section_render_paragraphs(section);
++        let mut parts: std::collections::BTreeMap<usize, PagePart> = Default::default();
++        let mut floats = Vec::new();
++        for item in content.column_contents.iter().flat_map(|column| &column.items) {
++            match item {
++                PageItem::FullParagraph { para_index } if *para_index < count => {
++                    parts.entry(*para_index).or_insert(PagePart::Whole);
++                }
++                PageItem::PartialParagraph { para_index, start_line, end_line } if *para_index < count => {
++                    let Some(para) = laid_out.get(*para_index) else { continue };
++                    let cut = |line: usize| {
++                        let segment = para.line_segs.get(line)?;
++                        Some(para.utf16_pos_to_char_idx(segment.text_start)).filter(|at| *at > 0 && *at < text_length(para))
++                    };
++                    let (from, to) = (cut(*start_line), cut(*end_line));
++                    match parts.get_mut(para_index) {
++                        // Two columns of the page show parts of the same paragraph.
++                        Some(PagePart::Text { to: known, .. }) => *known = to,
++                        Some(_) => {}
++                        None => {
++                            let whole = from.is_none() && to.is_none();
++                            parts.insert(*para_index, if whole { PagePart::Whole } else { PagePart::Text { from, to } });
++                        }
++                    }
++                }
++                PageItem::Table { para_index, .. } if *para_index < count => {
++                    parts.entry(*para_index).or_insert(PagePart::Whole);
++                }
++                PageItem::PartialTable {
++                    para_index, control_index, start_row, end_row, start_cut, end_cut, row_cursor_is_nested, ..
++                } if *para_index < count => {
++                    if *row_cursor_is_nested {
++                        parts.entry(*para_index).or_insert(PagePart::Whole);
++                        continue;
++                    }
++                    let rows = (*start_row as u16, *end_row as u16);
++                    match parts.get_mut(para_index) {
++                        Some(PagePart::Rows { to, to_cut, .. }) => {
++                            *to = rows.1;
++                            *to_cut = !end_cut.is_empty();
++                        }
++                        _ => {
++                            parts.insert(*para_index, PagePart::Rows {
++                                control: *control_index, from: rows.0, to: rows.1,
++                                from_cut: !start_cut.is_empty(), to_cut: !end_cut.is_empty(),
++                            });
++                        }
++                    }
++                }
++                PageItem::Shape { para_index, .. } if *para_index < count => floats.push(*para_index),
++                _ => {}
++            }
++        }
++        for para in floats {
++            let elsewhere = pages.pages.iter().any(|other| {
++                !std::ptr::eq(other, content) && other.column_contents.iter().flat_map(|column| &column.items)
++                    .any(|item| !matches!(item, PageItem::Shape { .. }) && item.para_index() == para)
++            });
++            if !elsewhere {
++                parts.entry(para).or_insert(PagePart::Whole);
++            }
++        }
++        // A table whose every row stands on this page is whole.
++        for (para, part) in &mut parts {
++            let whole = match part {
++                PagePart::Rows { control, from: 0, to, from_cut: false, to_cut: false } => {
++                    matches!(body[*para].controls.get(*control), Some(Control::Table(table)) if *to >= table.row_count)
++                }
++                _ => false,
++            };
++            if whole {
++                *part = PagePart::Whole;
++            }
++        }
++        let (Some(first), Some(last)) = (parts.keys().next().copied(), parts.keys().next_back().copied()) else {
++            return Err(fail("이 쪽에는 본문이 없습니다"));
++        };
++        // Paragraphs the page passes over (숨은 빈 줄) belong to it.
++        for para in first..last {
++            parts.entry(para).or_insert(PagePart::Whole);
++        }
++        Ok((section, parts.into_iter().collect()))
++    }
++
++    /// 쪽 복사하기: the paragraphs of page `page`, with its tables, pictures and notes. Text and
++    /// tables that run over the page's edges are taken as far as the page shows them.
++    pub fn clip_page_paragraphs_native(&self, page: u32) -> Result<Vec<Paragraph>, HwpError> {
++        let (section, parts) = self.clip_page_parts(page)?;
++        let mut taken = Vec::new();
++        for (index, part) in parts {
++            let para = &self.document.sections[section].paragraphs[index];
++            let mut copy = match part {
++                PagePart::Whole => para.clone(),
++                PagePart::Text { from, to } => {
++                    let to = to.map_or((text_length(para), true), |at| (at, false));
++                    slice(para, (from.unwrap_or(0), false), to, false)
++                }
++                PagePart::Rows { control, from, to, .. } => {
++                    let mut copy = para.clone();
++                    if let Some(Control::Table(table)) = para.controls.get(control) {
++                        let last = to.max(from + 1) - 1;
++                        if let Some(rows) = sub_table(table, (from, last), (0, table.col_count.saturating_sub(1))) {
++                            copy.controls[control] = Control::Table(Box::new(rows));
++                        }
++                    }
++                    copy
++                }
++            };
++            strip_structural_controls_for_text_clipboard(&mut copy);
++            set_page_break(&mut copy, false);
++            taken.push(copy);
++        }
++        Ok(taken)
++    }
++
++    /// 쪽 붙이기: `paras` go in as a page of their own after page `page`; returns the first
++    /// pasted paragraph.
++    pub fn clip_insert_page_native(&mut self, mut paras: Vec<Paragraph>, page: u32) -> Result<ClipPoint, HwpError> {
++        if paras.is_empty() {
++            return Err(fail("넣을 쪽이 없습니다"));
++        }
++        let (section, parts) = self.clip_page_parts(page)?;
++        let (last, part) = parts.last().ok_or_else(|| fail("이 쪽에는 본문이 없습니다"))?;
++        let at = last + 1;
++        let split = if let PagePart::Text { to: Some(to), .. } = part { Some(*to) } else { None };
++        super::super::clone_identity::reidentify_clipboard(&self.document, &mut paras)?;
++        let count = paras.len();
++        let body = &mut self.document.sections[section].paragraphs;
++        if let Some(to) = split {
++            let logical = text_to_split_logical_offset(&body[*last], to, false);
++            let rest = body[*last].split_at(logical);
++            body.insert(at, rest);
++        }
++        set_page_break(&mut paras[0], true);
++        if let Some(next) = body.get_mut(at) {
++            set_page_break(next, true);
++        }
++        body.splice(at..at, paras);
++        let changed = if split.is_some() { at - 1..at + count + 1 } else { at..at + count };
++        self.clip_settle(section, changed);
++        Ok(ClipPoint { section, para: at, path: Vec::new(), offset: 0 })
++    }
++
++    /// 쪽 지우기: takes what page `page` shows out of the document, the first, the last and the
++    /// only page too. The page after it keeps starting a page if this one did.
++    pub fn clip_delete_page_native(&mut self, page: u32) -> Result<ClipPoint, HwpError> {
++        let (section, parts) = self.clip_page_parts(page)?;
++        let first = parts[0].0;
++        let body = &self.document.sections[section];
++        let definition = body.section_def.clone();
++        let columns = body.paragraphs.iter().flat_map(|para| &para.controls)
++            .find_map(|control| if let Control::ColumnDef(columns) = control { Some(columns.clone()) } else { None })
++            .unwrap_or_else(|| crate::model::page::ColumnDef { column_count: 1, ..Default::default() });
++        let broke = body.paragraphs[first].column_type == ColumnBreakType::Page && !body.paragraphs[first].page_break_synthesized;
++        let mut removed_first = false;
++        for (index, part) in parts.iter().rev() {
++            let body = &mut self.document.sections[section].paragraphs;
++            match part {
++                PagePart::Whole => {
++                    body.remove(*index);
++                    removed_first |= *index == first;
++                }
++                PagePart::Text { from, to } => {
++                    let length = text_length(&body[*index]);
++                    let mut rest = slice(&body[*index], (0, false), (from.unwrap_or(0), false), true);
++                    if let Some(to) = to {
++                        let mut tail = slice(&body[*index], (*to, false), (length, true), false);
++                        strip_structural_controls_for_text_clipboard(&mut tail);
++                        rest.merge_from(&tail);
++                    }
++                    if !rest.field_ranges.is_empty() {
++                        rebuild_char_offsets(&mut rest);
++                    }
++                    rest.invalidate_layout_inputs();
++                    body[*index] = rest;
++                }
++                PagePart::Rows { control, from, to, from_cut, to_cut } => {
++                    if let Some(Control::Table(table)) = body[*index].controls.get_mut(*control) {
++                        let from = if *from_cut { *from + 1 } else { *from };
++                        let to = if *to_cut { to.saturating_sub(1) } else { *to };
++                        for row in (from..to.min(table.row_count)).rev() {
++                            if table.delete_row(row).is_err() {
++                                break;
++                            }
++                        }
++                        table.rebuild_row_sizes();
++                        table.rebuild_grid();
++                        table.update_ctrl_dimensions();
++                    }
++                    body[*index].invalidate_layout_inputs();
++                }
++            }
++        }
++        let empty = self.document.sections[section].paragraphs.is_empty();
++        if empty && self.document.sections.len() > 1 {
++            self.document.sections.remove(section);
++            self.clip_sections_changed();
++            let section = section.min(self.document.sections.len() - 1);
++            self.clip_settle(section, 0..0);
++            return Ok(ClipPoint { section, para: 0, path: Vec::new(), offset: 0 });
++        }
++        if empty {
++            let mut blank = Paragraph::new_empty();
++            let run = self.document.doc_info.styles.first().map_or((0, 0), |style| (style.para_shape_id, u32::from(style.char_shape_id)));
++            blank.para_shape_id = run.0;
++            blank.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: run.1 }];
++            self.document.sections[section].paragraphs.push(blank);
++        }
++        let body = &mut self.document.sections[section].paragraphs;
++        if first == 0 && removed_first {
++            super::super::section_ops::install_definitions(&mut body[0], &definition, columns);
++        }
++        if let Some(next) = body.get_mut(first).filter(|_| removed_first) {
++            if first == 0 {
++                if next.column_type == ColumnBreakType::Page {
++                    set_page_break(next, false);
++                }
++            } else if broke && next.column_type == ColumnBreakType::None {
++                set_page_break(next, true);
++            }
++        }
++        let para = first.min(body.len() - 1);
++        let partial = parts.iter().filter(|(_, part)| !matches!(part, PagePart::Whole)).count();
++        let end = (para + partial.max(1)).min(body.len());
++        self.clip_settle(section, para..end);
++        Ok(ClipPoint { section, para, path: Vec::new(), offset: 0 })
++    }
++
++    // ───────────── 모양 복사 ─────────────
++
++    /// Puts the shapes of the sample in `piece` ([`Self::clip_shape_sample_native`]) on the text
++    /// ranges `text` and the cells `cells`.
++    pub fn clip_apply_shapes_native(
++        &mut self, piece: &[u8], parts: ClipShapeParts, text: &[(ClipPoint, ClipPoint)], cells: &[ClipCell],
++    ) -> Result<bool, HwpError> {
++        let sample = self.clip_load_document_native(piece, true)?;
++        let sample_cell = sample.iter().find_map(|para| match para.controls.first() {
++            Some(Control::Table(table)) if para.text.is_empty() => Some((table.padding, table.cells.first()?.clone())),
++            _ => None,
++        });
++        let letter = match &sample_cell {
++            Some((_, cell)) => cell.paragraphs.first().cloned(),
++            None => sample.first().cloned(),
++        }.ok_or_else(|| fail("복사한 모양이 없습니다"))?;
++        let mut char_shape = letter.char_shapes.first().map_or(0, |run| run.char_shape_id);
++        let mut para_shape = letter.para_shape_id;
++        if parts.paragraph_style {
++            if let Some(style) = self.document.doc_info.styles.get(usize::from(letter.style_id)) {
++                para_shape = style.para_shape_id;
++                char_shape = u32::from(style.char_shape_id);
++            }
++        }
++        let characters = parts.characters || parts.character_style || parts.paragraph_style;
++        let paragraphs = parts.paragraphs || parts.paragraph_style;
++        let format = |para: &mut Paragraph, from: usize, to: usize| {
++            let (from, to) = if parts.paragraph_style { (0, text_length(para)) } else { (from, to) };
++            if characters && para.text.is_empty() {
++                para.char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: char_shape }];
++            } else if characters && to > from {
++                para.apply_char_shape_range(from, to, char_shape);
++            }
++            if paragraphs {
++                para.para_shape_id = para_shape;
++            }
++            if parts.paragraph_style {
++                para.style_id = letter.style_id;
++            }
++            para.invalidate_layout_inputs();
++        };
++        let mut changed = false;
++        for (start, end) in text.iter().filter(|_| characters || paragraphs) {
++            changed = true;
++            if start.path.is_empty() {
++                for section in start.section..=end.section {
++                    let count = self.document.sections.get(section).ok_or_else(|| fail("구역 범위 초과"))?.paragraphs.len();
++                    let first = if section == start.section { start.para } else { 0 };
++                    let last = if section == end.section { end.para.min(count.saturating_sub(1)) } else { count.saturating_sub(1) };
++                    for index in first..=last {
++                        let para = &mut self.document.sections[section].paragraphs[index];
++                        let from = if (section, index) == (start.section, start.para) { start.offset } else { 0 };
++                        let to = if (section, index) == (end.section, end.para) { end.offset } else { text_length(para) };
++                        format(para, from, to);
++                    }
++                    self.clip_settle(section, first..last + 1);
++                }
++            } else {
++                let (first, last) = (start.path[start.path.len() - 1].2, end.path[end.path.len() - 1].2);
++                let paras = self.get_cell_paragraphs_mut_by_path(start.section, start.para, &start.path)?;
++                let last = last.min(paras.len().saturating_sub(1));
++                for index in first..=last {
++                    let from = if index == first { start.offset } else { 0 };
++                    let to = if index == last { end.offset } else { text_length(&paras[index]) };
++                    format(&mut paras[index], from, to);
++                }
++                for index in first..=last {
++                    self.reflow_cell_paragraph_by_path(start.section, start.para, &start.path, index);
++                }
++                self.mark_cell_control_dirty(start.section, start.para, start.path[0].0);
++                self.document.sections[start.section].raw_stream = None;
++                self.mark_section_dirty(start.section);
++                self.paginate_if_needed();
++            }
++        }
++        let Some((table_padding, source)) = sample_cell else { return Ok(changed) };
++        if !(parts.cell_properties || parts.cell_borders || parts.cell_fill) || cells.is_empty() {
++            return Ok(changed);
++        }
++        let fill_of = |core: &Self, id: u16| {
++            id.checked_sub(1).and_then(|id| core.document.doc_info.border_fills.get(usize::from(id))).cloned().unwrap_or_default()
++        };
++        let source_fill = fill_of(self, source.border_fill_id);
++        for at in cells {
++            // The fill a zone lays over the cell is what the cell shows.
++            let (shown, zoned) = {
++                let host = self.resolve_control_para(at.section, at.para, &at.path)?;
++                let Some(Control::Table(table)) = host.controls.get(at.control) else { return Err(fail("표가 아님")) };
++                let target = table.cells.get(at.cell).ok_or_else(|| fail("셀 범위 초과"))?;
++                let shown = html_cell_border_fill_id(table, target);
++                (shown, shown != target.border_fill_id)
++            };
++            let mut fill = fill_of(self, shown);
++            if parts.cell_borders {
++                fill = BorderFill { fill: fill.fill, ..source_fill.clone() };
++            }
++            if parts.cell_fill {
++                fill.fill = source_fill.fill.clone();
++            }
++            fill.raw_data = None;
++            let fill_id = if parts.cell_borders || parts.cell_fill { Some(self.clip_border_fill_id(fill)) } else { None };
++            let host = self.clip_point_para_mut(at.section, at.para, &at.path)?;
++            host.invalidate_layout_inputs();
++            let Some(Control::Table(table)) = host.controls.get_mut(at.control) else { return Err(fail("표가 아님")) };
++            let own_padding = table.padding;
++            let target = table.cells.get_mut(at.cell).ok_or_else(|| fail("셀 범위 초과"))?;
++            if parts.cell_properties {
++                let differs = (own_padding.left, own_padding.right, own_padding.top, own_padding.bottom)
++                    != (table_padding.left, table_padding.right, table_padding.top, table_padding.bottom);
++                if source.apply_inner_margin || differs {
++                    target.padding = if source.apply_inner_margin { source.padding } else { table_padding };
++                    target.set_apply_inner_margin(true);
++                } else {
++                    target.set_apply_inner_margin(false);
++                }
++                target.vertical_align = source.vertical_align;
++                target.text_direction = source.text_direction;
++                target.line_wrap = source.line_wrap;
++                target.set_cell_protect(source.cell_protect());
++            }
++            if let Some(id) = fill_id {
++                target.border_fill_id = id;
++                let zone = TableZone {
++                    start_col: target.col, start_row: target.row,
++                    end_col: target.col + target.col_span.max(1) - 1, end_row: target.row + target.row_span.max(1) - 1,
++                    border_fill_id: id,
++                };
++                if zoned {
++                    table.zones.push(zone);
++                }
++            }
++            self.document.sections[at.section].raw_stream = None;
++            self.mark_cell_control_dirty(at.section, at.para, at.path.first().map_or(at.control, |step| step.0));
++        }
++        self.document.doc_info.raw_stream_dirty = true;
++        self.rebuild_derived_state();
++        Ok(true)
++    }
++
++    /// Gives the body text from `start` to `end` the character changes `characters`, and every
++    /// paragraph it touches the paragraph changes `paragraphs`. Text in tables keeps its shape.
++    pub fn clip_format_native(
++        &mut self, start: &ClipPoint, end: &ClipPoint, characters: Option<&crate::model::style::CharShapeMods>,
++        paragraphs: Option<&crate::model::style::ParaShapeMods>,
++    ) -> Result<(), HwpError> {
++        if !start.path.is_empty() || !end.path.is_empty() || end.section >= self.document.sections.len() {
++            return Err(fail("본문 선택이 아닙니다"));
++        }
++        for section in start.section..=end.section {
++            let count = self.document.sections[section].paragraphs.len();
++            let first = if section == start.section { start.para } else { 0 };
++            let last = if section == end.section { end.para.min(count.saturating_sub(1)) } else { count.saturating_sub(1) };
++            for index in first..=last {
++                let para = self.clip_body_para(section, index)?;
++                let length = text_length(para);
++                let from = if (section, index) == (start.section, start.para) { start.offset } else { 0 };
++                let to = if (section, index) == (end.section, end.para) { end.offset.min(length) } else { length };
++                let whole = from == 0 && to == length;
++                let runs = if from < to { self.get_char_style_ranges(para, from, to) } else { Vec::new() };
++                let (para_shape, own_run) = (para.para_shape_id, para.char_shapes.first().map(|run| run.char_shape_id));
++                if let Some(changes) = characters {
++                    for (from, to, shape) in runs {
++                        let shape = self.document.find_or_create_char_shape(shape, changes);
++                        self.document.sections[section].paragraphs[index].apply_char_shape_range(from, to, shape);
++                    }
++                    if let Some(shape) = own_run.filter(|_| length == 0 && whole) {
++                        let shape = self.document.find_or_create_char_shape(shape, changes);
++                        self.document.sections[section].paragraphs[index].char_shapes = vec![CharShapeRef { start_pos: 0, char_shape_id: shape }];
++                    }
++                }
++                if let Some(changes) = paragraphs {
++                    let shape = self.document.find_or_create_para_shape(para_shape, changes);
++                    self.document.sections[section].paragraphs[index].para_shape_id = shape;
++                }
++                self.document.sections[section].paragraphs[index].invalidate_layout_inputs();
++            }
++            self.clip_settle(section, first..last + 1);
++        }
++        self.document.doc_info.raw_stream_dirty = true;
++        Ok(())
++    }
++
++    fn clip_border_fill_id(&mut self, fill: BorderFill) -> u16 {
++        let fills = &mut self.document.doc_info.border_fills;
++        let same = fills.iter().position(|held| BorderFill { raw_data: None, ..held.clone() } == fill);
++        let index = same.unwrap_or_else(|| {
++            fills.push(fill);
++            fills.len() - 1
++        });
++        (index + 1) as u16
++    }
++}
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index 46c967e..a7e3fff 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -12,6 +12,10 @@ use crate::model::control::Control;
+ use crate::model::event::DocumentEvent;
+ use crate::model::paragraph::{FieldRange, LineSeg, Paragraph};
+ 
++#[path = "clip_piece.rs"]
++mod clip_piece;
++pub use clip_piece::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts};
++
+ /// [Task #1161] 떠 있는 개체 반복 붙여넣기 cascade 1 회당 위치 오프셋(HWPUNIT).
+ /// 약 2mm (1mm = 7200/25.4 ≈ 283.46 HWPUNIT). 한컴 정합은 작업지시자 시각 대조로 미세조정.
+ const PASTE_CASCADE_STEP_HU: u32 = 567;
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index fb2adba..6aa1961 100644
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -15,7 +15,7 @@ use crate::model::paragraph::{CharShapeRef, Paragraph};
+ use crate::model::shape::ShapeObject;
+ use crate::model::style::HeadType;
+ use crate::renderer::composer::restamp_indentation;
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ 
+ impl crate::document_core::DocumentCore {
+     /// 외부 문서의 본문 문단을 현재 문서 `section_idx`/`para_idx`/`char_offset` 에 삽입한다.
+@@ -76,7 +76,7 @@ impl crate::document_core::DocumentCore {
+         // 테두리(그림 채우기)·그림/OLE 이 모두 같은 풀을 건드리는데, `self.document` 의
+         // 다른 필드를 동시에 빌리면 대여 검사가 막는다.
+         let mut pool = BinPool::take(&mut self.document);
+-        let id_map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool);
++        let id_map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool, &ForeignUse::default());
+ 
+         // **대상이 빈 문서면 원본의 용지·여백을 가져온다.**
+         //
+@@ -406,6 +406,8 @@ struct BinPool {
+     map: HashMap<u16, u16>,
+     next_storage_id: u16,
+     imported: bool,
++    /// [Jueony -zzzzzzc] Reuse a picture the document already holds with the same bytes.
++    reuse: bool,
+ }
+ 
+ impl BinPool {
+@@ -427,6 +429,7 @@ impl BinPool {
+             map: HashMap::new(),
+             next_storage_id,
+             imported: false,
++            reuse: false,
+         }
+     }
+ 
+@@ -453,6 +456,17 @@ impl BinPool {
+             self.map.insert(old, 0);
+             return 0;
+         };
++        if self.reuse && self.content.len() <= 64 {
++            let limit = crate::model::bin_data::MAX_BIN_DATA_BYTES;
++            let bytes = src.data.load_limited(limit);
++            let same = self.content.iter().position(|held| {
++                bytes.is_some() && held.extension == src.extension && held.data.load_limited(limit) == bytes
++            });
++            if let Some(id) = same.and_then(|index| u16::try_from(index + 1).ok()) {
++                self.map.insert(old, id);
++                return id;
++            }
++        }
+         let new_id = u16::try_from(self.content.len().max(self.list.len()) + 1).unwrap_or(0);
+         if new_id == 0 {
+             self.map.insert(old, 0);
+@@ -513,6 +527,7 @@ fn merge_foreign_doc_info(
+     current: &mut Document,
+     foreign: &Document,
+     pool: &mut BinPool,
++    used: &ForeignUse,
+ ) -> ForeignIdMap {
+     let mut map = ForeignIdMap::default();
+ 
+@@ -525,7 +540,11 @@ fn merge_foreign_doc_info(
+         let dst = &mut current.doc_info.font_faces[slot];
+         let mut index = build_table_index(dst);
+         let mut slot_map = Vec::with_capacity(foreign_slot.len());
+-        for font in foreign_slot {
++        for (id, font) in foreign_slot.iter().enumerate() {
++            if !used.keeps(used.fonts.contains(&(slot, id as u16))) {
++                slot_map.push(0);
++                continue;
++            }
+             let mut candidate = font.clone();
+             candidate.raw_data = None;
+             if let Some(bin) = candidate.resolved_bin_data_id {
+@@ -541,7 +560,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.border_fills;
+         let mut index = build_table_index(dst);
+-        for border_fill in &foreign.doc_info.border_fills {
++        for (id, border_fill) in foreign.doc_info.border_fills.iter().enumerate() {
++            if !used.keeps(used.border_fills.contains(&(id as u16))) {
++                map.border_fills.push(0);
++                continue;
++            }
+             let mut candidate = border_fill.clone();
+             candidate.raw_data = None;
+             if let Some(image) = &mut candidate.fill.image {
+@@ -556,7 +579,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.tab_defs;
+         let mut index = build_table_index(dst);
+-        for tab_def in &foreign.doc_info.tab_defs {
++        for (id, tab_def) in foreign.doc_info.tab_defs.iter().enumerate() {
++            if !used.keeps(used.tab_defs.contains(&(id as u16))) {
++                map.tab_defs.push(0);
++                continue;
++            }
+             let mut candidate = tab_def.clone();
+             candidate.raw_data = None;
+             let idx = find_or_push(dst, &mut index, candidate);
+@@ -568,7 +595,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.char_shapes;
+         let mut index = build_table_index(dst);
+-        for char_shape in &foreign.doc_info.char_shapes {
++        for (id, char_shape) in foreign.doc_info.char_shapes.iter().enumerate() {
++            if !used.keeps(used.char_shapes.contains(&(id as u32))) {
++                map.char_shapes.push(0);
++                continue;
++            }
+             let mut candidate = char_shape.clone();
+             candidate.raw_data = None;
+             for (slot, font_id) in candidate.font_ids.iter_mut().enumerate() {
+@@ -584,7 +615,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.numberings;
+         let mut index = build_table_index(dst);
+-        for numbering in &foreign.doc_info.numberings {
++        for (id, numbering) in foreign.doc_info.numberings.iter().enumerate() {
++            if !used.keeps(used.numberings.contains(&(id as u16))) {
++                map.numberings.push(0);
++                continue;
++            }
+             let mut candidate = numbering.clone();
+             candidate.raw_data = None;
+             for head in candidate.heads.iter_mut() {
+@@ -599,7 +634,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.bullets;
+         let mut index = build_table_index(dst);
+-        for bullet in &foreign.doc_info.bullets {
++        for (id, bullet) in foreign.doc_info.bullets.iter().enumerate() {
++            if !used.keeps(used.bullets.contains(&(id as u16))) {
++                map.bullets.push(0);
++                continue;
++            }
+             let mut candidate = bullet.clone();
+             candidate.raw_data = None;
+             candidate.char_shape_id = map.char_shape(candidate.char_shape_id);
+@@ -613,7 +652,11 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.para_shapes;
+         let mut index = build_table_index(dst);
+-        for para_shape in &foreign.doc_info.para_shapes {
++        for (id, para_shape) in foreign.doc_info.para_shapes.iter().enumerate() {
++            if !used.keeps(used.para_shapes.contains(&(id as u16))) {
++                map.para_shapes.push(0);
++                continue;
++            }
+             let mut candidate = para_shape.clone();
+             candidate.raw_data = None;
+             candidate.tab_def_id = map.tab_def(candidate.tab_def_id);
+@@ -629,7 +672,15 @@ fn merge_foreign_doc_info(
+     {
+         let dst = &mut current.doc_info.styles;
+         let mut index = build_table_index(dst);
+-        for style in &foreign.doc_info.styles {
++        for (id, style) in foreign.doc_info.styles.iter().enumerate() {
++            if let Some(&same) = used.same_styles.get(&(id as u8)) {
++                map.styles.push(same);
++                continue;
++            }
++            if !used.keeps(used.styles.contains(&(id as u8))) {
++                map.styles.push(0);
++                continue;
++            }
+             let mut candidate = style.clone();
+             candidate.raw_data = None;
+             candidate.para_shape_id = map.para_shape(candidate.para_shape_id);
+@@ -644,6 +695,9 @@ fn merge_foreign_doc_info(
+     // `next_style_id` 는 스타일 표 자기 자신을 가리켜 앞의 한 번으로는 풀 수 없다
+     // (뒤 번호를 가리키는 앞 스타일이 있다). 전부 심은 뒤 새로 생긴 것만 되짚는다.
+     for (foreign_idx, &new_idx) in map.styles.iter().enumerate() {
++        if !used.keeps(used.styles.contains(&(foreign_idx as u8))) {
++            continue;
++        }
+         if (new_idx as usize) < styles_before {
+             continue; // 재사용한 기존 스타일은 이미 현재 문서 번호를 쓴다.
+         }
+@@ -661,6 +715,9 @@ fn merge_foreign_doc_info(
+     // ⑨ 메모 모양 — 모델에 목록이 없고 개수와 원본 XML 블록만 보존한다.
+     // 개수는 큰 쪽을 쓰고, 현재 문서에 블록이 없을 때만 외부 블록을 받아 둔다
+     // (두 블록을 합치려면 XML 을 파싱해야 하는데 그건 이 경로의 범위 밖이다).
++    if used.only {
++        return map;
++    }
+     current.doc_info.memo_shape_count = current
+         .doc_info
+         .memo_shape_count
+@@ -796,6 +853,133 @@ impl RemapCtx<'_> {
+     }
+ }
+ 
++// ──────────── [Jueony -zzzzzzc] 클립보드 조각: 쓰는 서식만 옮긴다 ────────────
++
++/// The foreign ids a clipboard piece uses. The default keeps every id, as a whole file does.
++#[derive(Default)]
++struct ForeignUse {
++    only: bool,
++    fonts: HashSet<(usize, u16)>,
++    char_shapes: HashSet<u32>,
++    para_shapes: HashSet<u16>,
++    border_fills: HashSet<u16>,
++    tab_defs: HashSet<u16>,
++    numberings: HashSet<u16>,
++    bullets: HashSet<u16>,
++    styles: HashSet<u8>,
++    /// Styles this document has under the same name: Hangul keeps its own.
++    same_styles: HashMap<u8, u8>,
++}
++
++impl ForeignUse {
++    fn keeps(&self, used: bool) -> bool {
++        !self.only || used
++    }
++
++    fn of(paras: &mut [Paragraph], foreign: &Document, current: &Document) -> Self {
++        use crate::model::identity::walk::{walk, Node};
++        let mut used = Self { only: true, ..Self::default() };
++        let mut styles: HashSet<u8> = HashSet::new();
++        let _ = walk(paras, |node| {
++            match node {
++                Node::Paragraph(para) => {
++                    used.para_shapes.insert(para.para_shape_id);
++                    styles.insert(para.style_id);
++                    used.char_shapes.extend(para.char_shapes.iter().map(|run| run.char_shape_id));
++                }
++                Node::Control(Control::Table(table)) => {
++                    let fills = std::iter::once(table.border_fill_id)
++                        .chain(table.zones.iter().map(|zone| zone.border_fill_id))
++                        .chain(table.cells.iter().map(|cell| cell.border_fill_id));
++                    used.border_fills.extend(fills.filter_map(|id| id.checked_sub(1)));
++                }
++                Node::Control(Control::CharOverlap(overlap)) => used.char_shapes.extend(overlap.char_shape_ids.iter().copied()),
++                Node::Control(Control::Ruby(ruby)) => {
++                    styles.extend(u8::try_from(ruby.style_id_ref).ok());
++                }
++                Node::Control(Control::Field(field)) => {
++                    used.char_shapes.extend(field.guide_residue.iter().map(|residue| residue.char_shape_id));
++                }
++                _ => {}
++            }
++            Ok(())
++        });
++        for id in styles {
++            let Some(style) = foreign.doc_info.styles.get(usize::from(id)) else { continue };
++            let same = current.doc_info.styles.iter().position(|held| {
++                held.style_type == style.style_type && held.local_name == style.local_name
++            });
++            if let Some(same) = same.and_then(|index| u8::try_from(index).ok()) {
++                used.same_styles.insert(id, same);
++                continue;
++            }
++            used.styles.insert(id);
++            used.para_shapes.insert(style.para_shape_id);
++            used.char_shapes.insert(u32::from(style.char_shape_id));
++        }
++        for id in &used.para_shapes {
++            let Some(shape) = foreign.doc_info.para_shapes.get(usize::from(*id)) else { continue };
++            used.tab_defs.insert(shape.tab_def_id);
++            used.border_fills.extend(shape.border_fill_id.checked_sub(1));
++            if let Some(head) = shape.numbering_id.checked_sub(1) {
++                if shape.head_type == HeadType::Bullet {
++                    used.bullets.insert(head);
++                } else {
++                    used.numberings.insert(head);
++                }
++            }
++        }
++        for id in &used.numberings {
++            if let Some(numbering) = foreign.doc_info.numberings.get(usize::from(*id)) {
++                used.char_shapes.extend(numbering.heads.iter().map(|head| head.char_shape_id));
++            }
++        }
++        for id in &used.bullets {
++            if let Some(bullet) = foreign.doc_info.bullets.get(usize::from(*id)) {
++                used.char_shapes.insert(bullet.char_shape_id);
++            }
++        }
++        for id in &used.char_shapes {
++            if let Some(shape) = foreign.doc_info.char_shapes.get(*id as usize) {
++                used.fonts.extend(shape.font_ids.iter().copied().enumerate());
++                used.border_fills.extend(shape.border_fill_id.checked_sub(1));
++            }
++        }
++        used
++    }
++}
++
++impl crate::document_core::DocumentCore {
++    /// Moves `paras` of `foreign` into this document's id space, bringing only the shapes, fonts
++    /// and pictures they use. Section and column definitions are left out.
++    pub(super) fn adopt_foreign_paragraphs(&mut self, foreign: &Document, mut paras: Vec<Paragraph>) -> Vec<Paragraph> {
++        for para in &mut paras {
++            strip_section_scoped_controls(para);
++        }
++        let used = ForeignUse::of(&mut paras, foreign, &self.document);
++        let mut pool = BinPool::take(&mut self.document);
++        pool.reuse = true;
++        let id_map = merge_foreign_doc_info(&mut self.document, foreign, &mut pool, &used);
++        {
++            let mut ctx = RemapCtx {
++                map: &id_map,
++                foreign,
++                pool: &mut pool,
++                next_field_id: next_free_field_id(&self.document),
++            };
++            ctx.paragraphs(&mut paras);
++        }
++        let imported_bin = pool.imported();
++        pool.restore(&mut self.document);
++        self.document.doc_info.raw_stream_dirty = true;
++        if imported_bin {
++            self.bump_bin_data_epoch();
++        }
++        self.rebuild_resolved_styles();
++        paras
++    }
++}
++
+ /// 현재 문서에서 아직 쓰지 않은 누름틀 필드 id.
+ fn next_free_field_id(doc: &Document) -> u32 {
+     let mut max_id = 0u32;
+diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
+index 954c404..2366d66 100644
+--- a/src/document_core/commands/html_import/inline_content.rs
++++ b/src/document_core/commands/html_import/inline_content.rs
+@@ -282,6 +282,15 @@ impl DocumentCore {
+             || css_lower.contains("line-through");
+         cs.strikethrough = has_strikethrough;
+ 
++        // [Jueony -zzzzzzc] 위·아래 첨자와 글자 배경.
++        if let Some(place) = parse_css_value(&css_lower, "vertical-align") {
++            cs.superscript = place == "super";
++            cs.subscript = place == "sub";
++        }
++        if let Some(shade) = parse_css_value(&css_lower, "background-color").and_then(|value| css_color_to_hwp_bgr(&value)) {
++            cs.shade_color = if shade == 0x00FF_FFFF { 0xFFFF_FFFF } else { shade };
++        }
++
+         // 동일한 CharShape 검색
+         for (i, existing) in self.document.doc_info.char_shapes.iter().enumerate() {
+             if *existing == cs {
+@@ -414,6 +423,11 @@ impl DocumentCore {
+             }
+         }
+ 
++        // [Jueony -zzzzzzc] 목록 항목: "bullet:수준:문자" 또는 "number:목록:수준:꼬리:시작".
++        if let Some(list) = parse_css_value(css, "-jueony-list") {
++            self.apply_css_list(&list, &mut ps);
++        }
++
+         // 동일한 ParaShape 검색
+         for (i, existing) in self.document.doc_info.para_shapes.iter().enumerate() {
+             if *existing == ps {
+@@ -428,6 +442,54 @@ impl DocumentCore {
+         new_id
+     }
+ 
++    /// [Jueony -zzzzzzc] The 글머리표 or 문단 번호 an HTML list item asks for.
++    fn apply_css_list(&mut self, list: &str, ps: &mut crate::model::style::ParaShape) {
++        use crate::model::style::{Bullet, HeadType, Numbering, NumberingHead};
++        let parts: Vec<&str> = list.split(':').collect();
++        let number = |index: usize| parts.get(index).and_then(|part| part.trim().parse::<usize>().ok());
++        let info = &mut self.document.doc_info;
++        match parts.first().copied() {
++            Some("bullet") => {
++                let character = parts.get(2).and_then(|part| part.chars().next()).unwrap_or('●');
++                let known = info.bullets.iter().position(|bullet| bullet.bullet_char == character && bullet.image_bullet == 0);
++                let index = known.unwrap_or_else(|| {
++                    info.bullets.push(Bullet::basic(character));
++                    info.bullet_count = info.bullets.len() as u32;
++                    info.bullets.len() - 1
++                });
++                ps.head_type = HeadType::Bullet;
++                ps.numbering_id = index as u16 + 1;
++                ps.para_level = number(1).unwrap_or(0).min(6) as u8;
++            }
++            Some("number") => {
++                let (list, level) = (number(1).unwrap_or(0).min(200), number(2).unwrap_or(0).min(6));
++                let tail = parts.get(3).copied().unwrap_or(".");
++                while info.numberings.len() <= list {
++                    info.numberings.push(Numbering {
++                        heads: [NumberingHead { attr: 8, width_adjust: 0, text_distance: 50, char_shape_id: u32::MAX, number_format: 0 }; 7],
++                        level_formats: std::array::from_fn(|at| format!("^{}.", at + 1)),
++                        start_number: 1,
++                        level_start_numbers: [1; 7],
++                        ..Default::default()
++                    });
++                }
++                let numbering = &mut info.numberings[list];
++                numbering.level_formats[level] = format!("^{}{tail}", level + 1);
++                numbering.heads[level].number_format = number(5).unwrap_or(0) as u8;
++                let start = number(4).unwrap_or(1).clamp(1, 65535) as u32;
++                numbering.level_start_numbers[level] = start;
++                if level == 0 {
++                    numbering.start_number = start as u16;
++                }
++                ps.head_type = HeadType::Number;
++                ps.numbering_id = list as u16 + 1;
++                ps.para_level = level as u8;
++            }
++            _ => {}
++        }
++        self.document.doc_info.raw_stream_dirty = true;
++    }
++
+     /// 폰트 이름으로 font_faces에서 ID를 찾는다.
+     pub(crate) fn find_font_id(&self, name: &str) -> Option<u16> {
+         let name_lower = name.to_lowercase();
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 4ef04c1..30a2d82 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -1,6 +1,7 @@
+ // [#6840] 발췌 산출물에서 참조 없는 BinData 를 버린다 — 쪽을 잘라도 파일이 줄지 않던 문제.
+ pub(crate) mod bin_data_prune;
+ mod clipboard;
++pub use clipboard::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts};
+ mod clone_identity;
+ // [#5769] 삭제의 참 역연산 — 조각 저장소. DeleteFragment 타입이 DocumentCore
+ // 필드로 쓰이므로 pub(crate).
+diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
+index 77eb73b..71afd87 100644
+--- a/src/document_core/helpers.rs
++++ b/src/document_core/helpers.rs
+@@ -1178,8 +1178,7 @@ pub(crate) fn css_color_to_hwp_bgr(css: &str) -> Option<u32> {
+ 
+ /// HTML 엔티티를 디코딩한다.
+ pub(crate) fn decode_html_entities(s: &str) -> String {
+-    s.replace("&amp;", "&")
+-        .replace("&lt;", "<")
++    s.replace("&lt;", "<")
+         .replace("&gt;", ">")
+         .replace("&quot;", "\"")
+         .replace("&#39;", "'")
+@@ -1187,6 +1186,9 @@ pub(crate) fn decode_html_entities(s: &str) -> String {
+         .replace("&nbsp;", " ")
+         .replace("&#160;", " ")
+         .replace("&#xA0;", " ")
++        .replace("&#9;", "\t")
++        // Last, so that text spelling an entity (&amp;lt;) stays as it is spelled.
++        .replace("&amp;", "&")
+ }
+ 
+ /// HTML 태그를 제거하고 텍스트만 추출한다.
+diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
+index 75d2f7f..3a24d8d 100644
+--- a/src/document_core/html_table_import.rs
++++ b/src/document_core/html_table_import.rs
+@@ -12,7 +12,7 @@ impl DocumentCore {
+         use crate::model::table::{Cell, Table, TablePageBreak};
+ 
+         // --- 1. HTML 파싱: 행/셀 구조 추출 ---
+-        let table_lower = table_html.to_lowercase();
++        let table_lower = table_html.to_ascii_lowercase();
+ 
+         struct ParsedCell {
+             col_span: u16,
+@@ -36,7 +36,7 @@ impl DocumentCore {
+             let tr_abs = pos + tr_start;
+             let tr_end = find_closing_tag(table_html, tr_abs, "tr");
+             let tr_inner = &table_html[tr_abs..tr_end.min(table_html.len())];
+-            let tr_inner_lower = tr_inner.to_lowercase();
++            let tr_inner_lower = tr_inner.to_ascii_lowercase();
+ 
+             let mut row_cells: Vec<ParsedCell> = Vec::new();
+ 
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 509154a..52c84a3 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -50,7 +50,7 @@ pub use commands::paragraph_block::{
+     TemplateFillTarget, TemplateOperation, TemplateOperationResult, TemplateScope,
+     TEMPLATE_REQUEST_MAX_BYTES,
+ };
+-pub use commands::{TableColumnWidths, TableCreationOptions};
++pub use commands::{ClipCell, ClipPieceData, ClipPoint, ClipShapeParts, TableColumnWidths, TableCreationOptions};
+ pub mod converters;
+ pub(crate) mod html_table_import;
+ /// 한글 클립보드 문서모델(hwpjson) → HWPX 변환

@@ -26,14 +26,22 @@ pub(crate) mod cell_find;
 pub(crate) mod nested_cell_find;
 #[path = "recipe_extension_edits.rs"]
 mod recipe_extension_edits;
+#[path = "section_tool_edits.rs"]
+mod section_tool_edits;
 // N040: one undoable form fill across the body, cells and header/footer paragraphs.
 #[path = "form_fill_edits.rs"]
 pub(crate) mod form_fill_edits;
+#[path = "story_screen_edits.rs"]
+mod story_screen_edits;
 // N012: undoable character style definition edits.
 #[path = "character_style_definition.rs"]
 mod character_style_definition;
 #[path = "gallery_before_save.rs"]
 mod gallery_before_save;
+#[path = "cell_looks_edits.rs"]
+mod cell_looks_edits;
+#[path = "security_edits.rs"]
+mod security_edits;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;
@@ -70,6 +78,12 @@ impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
     pub(crate) fn seal_content(&mut self) {
         self.content_read_only = true;
+    }
+
+    /// Undoes `seal_content` once the document's 쓰기 암호 was given.
+    #[cfg(windows)]
+    pub(crate) fn unseal_content(&mut self) {
+        self.content_read_only = false;
     }
 
     #[cfg(windows)]
@@ -745,6 +759,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn text_direction(
+        &self, document: &EngineDocument<E>, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.engine.text_direction(&document.document, target)
+    }
+
+    /// 글자 방향 in one undo step; also the start of the section made for it, if one was.
+    pub(crate) fn set_text_direction(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, target: &crate::TextDirectionTarget,
+        direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_text_direction(document, target, direction, vertical_headers).map(|(changed, caret)| (caret, changed))
+        })
+    }
+
     /// 구역 설정의 '선택된 문자열'을 한 번의 되돌리기 단계로 쓴다. 캐럿은 새 구역의 처음이다.
     pub(crate) fn set_selected_text_section_settings(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,
@@ -1052,6 +1085,21 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn clip_read(
+        &self, document: &EngineDocument<E>, read: crate::clip_model::ClipRead<'_>,
+    ) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        self.engine.clip_read(&document.document, read)
+    }
+
+    pub(crate) fn clip_edit(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: crate::clip_model::ClipEdit<'_>,
+    ) -> Result<(DocumentVersion, Option<crate::clip_model::ClipSpot>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.clip_edit(document, edit))
+    }
+
     pub(crate) fn insert_ole_object(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, storage: &[u8], width: u32, height: u32, icon: bool,
         link: bool,
@@ -1133,6 +1181,33 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_ole_object_frame(document, owner, frame)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn object_look(&self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress) -> Result<crate::ObjectLook, DocumentError> {
+        self.engine.object_look(&document.document, owner)
+    }
+
+    pub(crate) fn object_fill_picture(&self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress) -> Option<Vec<u8>> {
+        self.engine.object_fill_picture(&document.document, owner)
+    }
+
+    pub(crate) fn linked_text_boxes(
+        &self, document: &EngineDocument<E>, owner: crate::BodyObjectAddress,
+    ) -> (Option<crate::BodyObjectAddress>, Option<crate::BodyObjectAddress>) {
+        self.engine.linked_text_boxes(&document.document, owner)
+    }
+
+    /// One change to body objects, recorded as one edit when it changed anything.
+    pub(crate) fn change_objects(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, change: &crate::ObjectChange,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.change_objects(document, change)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1886,6 +1961,78 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn text_look(
+        &self, document: &EngineDocument<E>, target: &crate::text_format::FormatTarget,
+    ) -> Result<crate::text_format::TextLook, DocumentError> {
+        self.engine.text_look(&document.document, target)
+    }
+
+    pub(crate) fn format_places(
+        &self, document: &EngineDocument<E>, target: &crate::text_format::FormatTarget,
+    ) -> Result<Vec<(crate::ConversionPlace, std::ops::Range<usize>)>, DocumentError> {
+        self.engine.format_places(&document.document, target)
+    }
+
+    pub(crate) fn highlighted_runs(&self, document: &EngineDocument<E>) -> Vec<(crate::DocumentSourceLocation, std::ops::Range<usize>)> {
+        self.engine.highlighted_runs(&document.document)
+    }
+
+    pub(crate) fn tab_paragraphs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, places: &[crate::ConversionPlace], add: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.tab_paragraphs(document, places, add)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn apply_style_set(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, entries: &[crate::text_format::StyleSetEntry],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.apply_style_set(document, entries)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn numbering_spec(&self, document: &EngineDocument<E>, id: u16) -> Option<crate::text_format::NumberingSpec> {
+        self.engine.numbering_spec(&document.document, id)
+    }
+
+    pub(crate) fn picture_bullets(&self, document: &EngineDocument<E>) -> Vec<(u16, Vec<u8>)> {
+        self.engine.picture_bullets(&document.document)
+    }
+
+    pub(crate) fn format_text(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, request: &crate::text_format::FormatRequest,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.format_text(document, request)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn insert_in_story(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::ConversionPlace, byte: usize,
+        object: &crate::text_format::StoryObject,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            Ok((engine.insert_in_story(document, place, byte, object)?, true))
+        })
+    }
+
     pub(crate) fn delete_body_objects(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, objects: &[BodyObjectAddress],
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1921,6 +2068,19 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_optional_change(document, |engine, document| {
             let children = engine.ungroup_body_object(document, object)?;
             Ok((children, true))
+        })
+    }
+
+    /// One pointer or key edit of body objects as one undo step; the objects to choose after it.
+    pub(crate) fn edit_object_geometry(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let chosen = engine.edit_object_geometry(document, edit)?;
+            Ok((chosen, true))
         })
     }
 
@@ -2003,6 +2163,24 @@ impl<E: DocumentEngine> Editing<E> {
             let changed = engine.set_document_summary(document, values)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
+    }
+
+    /// 사용자 지정 properties as one history entry; the version stays when nothing changed.
+    pub(crate) fn set_custom_properties(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, properties: &[(String, String)],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_custom_properties(document, properties)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next save; not an edit.
+    pub(crate) fn set_hwp_compression(&self, document: &mut EngineDocument<E>, compressed: bool) -> Result<bool, DocumentError> {
+        self.engine.set_hwp_compression(&mut document.document, compressed)
     }
 
     /// 문서 요약 of a document just made, before anything else happens to it. It is not an edit:
@@ -2587,6 +2765,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    /// 수식 anywhere text goes, as one history entry; its control index.
+    pub(crate) fn insert_equation_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_change(document, |engine, document| engine.insert_equation_in(document, place, byte, script))
+    }
+
+    /// The equation at `path` changed or, with `None`, taken away, as one history entry.
+    pub(crate) fn set_equation_script(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_equation_script(document, path, script).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         format: crate::DocumentFormat, script: &str,
@@ -2898,6 +3094,29 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_change(document, |engine, document| engine.delete_body_bookmark(document, address))
             .map(|(version, ())| version)
+    }
+
+    pub(crate) fn annotations(&self, document: &EngineDocument<E>) -> crate::annotations::Annotations {
+        self.engine.annotations(&document.document)
+    }
+
+    pub(crate) fn page_annotations(&self, document: &EngineDocument<E>, page: u32) -> crate::annotations::PageAnnotations {
+        self.engine.page_annotations(&document.document, page)
+    }
+
+    pub(crate) fn form_font(
+        &self, document: &EngineDocument<E>, place: &crate::annotations::ControlPlace,
+    ) -> Option<crate::annotations::FormFont> {
+        self.engine.form_font(&document.document, place)
+    }
+
+    pub(crate) fn edit_annotation(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::annotations::AnnotationEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.edit_annotation(document, edit)).map(|(version, ())| version)
     }
 
     pub(crate) fn body_memos(&self, document: &EngineDocument<E>) -> Result<Vec<BodyMemo>, DocumentError> {
@@ -3639,6 +3858,38 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_optional_change(document, |engine, document| {
             engine.flip_table(document, table, flip).map(|changed| ((), changed))
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn table_grid(&self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath) -> Result<crate::table_ops::TableGrid, DocumentError> {
+        self.engine.table_grid(&document.document, path)
+    }
+
+    pub(crate) fn table_sort_rows(
+        &self, document: &EngineDocument<E>, path: &crate::view_preferences::CellTablePath, first: (u16, u16), last: (u16, u16),
+    ) -> Result<Vec<Vec<String>>, DocumentError> {
+        self.engine.table_sort_rows(&document.document, path, first, last)
+    }
+
+    pub(crate) fn apply_table_op(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, op: &crate::table_ops::TableOp,
+    ) -> Result<(DocumentVersion, crate::table_ops::TableOpOutcome), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.apply_table_op(document, path, op).map(|outcome| (outcome, outcome.changed))
+        })
+    }
+
+    pub(crate) fn insert_drawn_table(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: Paragraph, offset: (i32, i32), size: (u32, u32),
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.insert_drawn_table(document, at, offset, size).map(|table| (table, true))
+        })
     }
 
     pub(crate) fn move_table_to_edge(

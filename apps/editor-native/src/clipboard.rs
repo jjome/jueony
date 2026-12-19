@@ -24,6 +24,23 @@ thread_local! {
 
 #[path = "clipboard_html.rs"]
 mod html;
+#[path = "clipboard_markup.rs"]
+mod markup;
+#[path = "clipboard_rtf.rs"]
+mod rtf;
+#[path = "clipboard_piece.rs"]
+mod piece;
+pub(crate) use piece::{Offer, as_png, holds_anything, offers, publish, read_offer};
+use piece::bitmap_file;
+
+/// Plain text and a picture as the plain HTML a paste puts in anywhere.
+pub(crate) fn text_markup(text: &str) -> String {
+    markup::from_text(text)
+}
+
+pub(crate) fn picture_markup(picture: &[u8], width: u32, height: u32) -> String {
+    markup::from_picture(picture, width, height)
+}
 #[cfg(test)]
 pub(crate) use html::envelope as synthetic_html;
 
@@ -62,6 +79,38 @@ pub enum PasteInput {
     Rectangle(PlainRectangleFragment),
     Equation(String),
     Png(Vec<u8>),
+    /// Jueony's own piece; `cells` when a block of cells was copied.
+    Piece { document: Vec<u8>, cells: bool },
+    /// Another program's HWP or HWPX file.
+    Document(Vec<u8>),
+    /// HTML or RTF read into plain HTML.
+    Markup(String),
+    /// A picture file other than PNG.
+    Picture(Vec<u8>),
+}
+
+impl PasteInput {
+    /// Whether it is a block of cells, which asks how it goes into other cells.
+    pub(crate) fn is_cells(&self) -> bool {
+        match self {
+            Self::Piece { cells, .. } => *cells,
+            Self::Markup(html) => html.starts_with("<table>") && html.ends_with("</table>"),
+            _ => false,
+        }
+    }
+}
+
+thread_local! {
+    /// 복사 제한: the document in view is a 배포용 문서 whose content may not be copied.
+    static COPY_BLOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn set_copy_blocked(blocked: bool) {
+    COPY_BLOCKED.set(blocked);
+}
+
+fn check_copy_allowed() -> Result<(), ClipboardError> {
+    if COPY_BLOCKED.get() { Err(ClipboardError::UnsupportedTarget) } else { Ok(()) }
 }
 
 pub trait TextClipboard {
@@ -96,6 +145,18 @@ pub trait TextClipboard {
 
     fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
         self.read().map(PasteInput::Text)
+    }
+
+    /// The n-th form to try, best first; None when there are no more.
+    fn read_next_paste(&mut self, attempt: usize) -> Option<Result<PasteInput, ClipboardError>> {
+        (attempt == 0).then(|| self.read_paste())
+    }
+
+    /// Puts a copied piece on the clipboard in every form.
+    fn write_piece(
+        &mut self, _piece: &jueony_editor_native::clip_model::ClipPiece, _cells: bool, _drawing: Option<&[u8]>,
+    ) -> Result<(), ClipboardError> {
+        Err(ClipboardError::UnsupportedFormat)
     }
 }
 
@@ -152,6 +213,32 @@ impl WindowsClipboard {
 }
 
 impl TextClipboard for WindowsClipboard {
+    fn read_next_paste(&mut self, attempt: usize) -> Option<Result<PasteInput, ClipboardError>> {
+        #[cfg(test)]
+        if attempt > 0 || synthetic_transfer() {
+            return (attempt == 0).then(|| self.read_paste());
+        }
+        let as_text = crate::phrases::html_paste_as_text();
+        let mut offers = offers(self.0);
+        offers.retain(|offer| *offer != Offer::Object && !(as_text && matches!(offer, Offer::Html | Offer::Rtf)));
+        match offers.get(attempt) {
+            Some(offer) => Some(read_offer(self.0, *offer)),
+            // Jueony's older private forms, and the message for a clipboard with nothing known.
+            None if attempt == offers.len() => Some(self.read_paste()),
+            None => None,
+        }
+    }
+
+    fn write_piece(
+        &mut self, piece: &jueony_editor_native::clip_model::ClipPiece, cells: bool, drawing: Option<&[u8]>,
+    ) -> Result<(), ClipboardError> {
+        #[cfg(test)]
+        if synthetic_transfer() {
+            return Err(ClipboardError::UnsupportedFormat);
+        }
+        publish(self.0, piece, cells, drawing)
+    }
+
     fn write_equation(&mut self, script: &str) -> Result<(), ClipboardError> {
         if !equation_script_is_supported(script) { return self.write(script); }
         let mut packet = Vec::with_capacity(5 + script.len());
@@ -471,6 +558,25 @@ pub fn read_paragraph(input: Option<String>) -> Result<Option<String>, Clipboard
     Ok(text)
 }
 
+/// Whether a test set one of the stand-ins for the clipboard.
+#[cfg(test)]
+fn synthetic_transfer() -> bool {
+    fn set<T>(cell: &'static std::thread::LocalKey<std::cell::Cell<Option<T>>>) -> bool {
+        cell.with(|cell| {
+            let held = cell.take();
+            let set = held.is_some();
+            cell.set(held);
+            set
+        })
+    }
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    if set(&SYNTHETIC_EQUATION_TRANSFER) || set(&SYNTHETIC_PNG_TRANSFER) {
+        return true;
+    }
+    set(&SYNTHETIC_TEXT_CUT) || set(&SYNTHETIC_PNG_WRITE) || set(&SYNTHETIC_TABLE_WRITE) || set(&SYNTHETIC_TABLE_PASTE)
+        || set(&SYNTHETIC_RECTANGLE_WRITE) || set(&SYNTHETIC_RECTANGLE_PASTE) || set(&SYNTHETIC_HTML)
+}
+
 #[cfg(test)]
 thread_local! {
     pub(crate) static SYNTHETIC_TEXT_CUT: std::cell::Cell<Option<Result<(), ClipboardError>>> = const { std::cell::Cell::new(None) };
@@ -522,6 +628,7 @@ struct OwnedMemory(HGLOBAL);
 
 impl OwnedMemory {
     fn from_bytes(bytes: &[u8]) -> Result<Self, ClipboardError> {
+        check_copy_allowed()?;
         let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }
             .map_err(|_| ClipboardError::TransferFailed)?);
         {
@@ -532,6 +639,7 @@ impl OwnedMemory {
     }
 
     fn from_text(text: &str) -> Result<Self, ClipboardError> {
+        check_copy_allowed()?;
         let units = encode(text)?;
         let size = units.len().checked_mul(size_of::<u16>()).ok_or(ClipboardError::InvalidText)?;
         let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, size) }.map_err(|_| ClipboardError::TransferFailed)?);

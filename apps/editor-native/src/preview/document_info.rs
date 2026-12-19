@@ -43,8 +43,70 @@ impl Preview {
     /// Called just before the document is encoded; not an edit. Tests stamp with their own user.
     pub(crate) fn stamp_summary_for_save(&mut self) {
         if let Some((user, now)) = save_stamp() {
+            // 저장할 때 개인 정보 지우기: the file names the program, not the person.
+            let user = if crate::phrases::preference(crate::phrases::REMOVE_PERSONAL) { "Jueony".to_owned() } else { user };
             self.stamp_summary_with(&user, now);
         }
+    }
+
+    /// 저장할 때 개인 정보 지우기: empties 지은이 before a save, as one undo step.
+    pub(crate) fn remove_personal_information(&mut self) -> Result<bool, DocumentError> {
+        let Some((mut values, true)) = self.document_summary() else { return Ok(false) };
+        if self.content_read_only() || values[2].is_empty() {
+            return Ok(false);
+        }
+        values[2].clear();
+        self.set_document_summary(&values)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for a changed document's next save; an unchanged one keeps its bytes.
+    pub(crate) fn prepare_compression(&mut self, compressed: bool) {
+        if !self.content_read_only() && self.has_unsaved_changes() {
+            let _ = self.editor.set_hwp_compression(self.version, compressed);
+        }
+    }
+
+    /// 사용자 지정: the document's own name and value pairs.
+    pub(crate) fn custom_properties(&self) -> Vec<(String, String)> {
+        self.editor.custom_properties(self.version).unwrap_or_default()
+    }
+
+    /// Replaces the 사용자 지정 pairs as one undo step; true when they changed.
+    pub(crate) fn set_custom_properties(&mut self, properties: &[(String, String)]) -> Result<bool, DocumentError> {
+        self.refresh_fields_keeping_caret(|editor, version| editor.set_custom_properties(version, properties))
+    }
+
+    /// 글꼴 정보's rows: every font the document names, its state on this computer, and what stands in.
+    pub(crate) fn font_rows(&self) -> Vec<String> {
+        let fonts = self.editor.document_fonts(self.version).unwrap_or_default();
+        let missing = crate::font_check::missing_fonts(fonts.iter().map(|font| font.name.clone()));
+        fonts.into_iter().map(|font| {
+            let state = if font.embedded { "문서에 포함" } else if missing.contains(&font.name) { "없음" } else { "설치됨" };
+            let used = if font.used { "사용" } else { "등록만 됨" };
+            let substitute = font.substitute.map_or_else(String::new, |name| format!(" (대체 글꼴: {name})"));
+            format!("{}{substitute}\t{used} · {state}", font.name)
+        }).collect()
+    }
+
+    /// 그림 정보's rows: every picture's name, format, pixel and shown size, and file size.
+    pub(crate) fn picture_rows(&self) -> Vec<String> {
+        self.editor.document_picture_files(self.version).unwrap_or_default().into_iter().map(|picture| {
+            let mut kind = if picture.format.is_empty() { "형식 모름".to_owned() } else { picture.format };
+            if picture.pixels.0 > 0 {
+                kind.push_str(&format!(" {}×{}", picture.pixels.0, picture.pixels.1));
+            }
+            let mut facts = vec![if picture.linked {
+                "연결됨".to_owned()
+            } else {
+                let size = crate::document_info::file_size(picture.bytes);
+                size.split(" (").next().unwrap_or_default().to_owned()
+            }];
+            if picture.shown.0 > 0 {
+                let mm = |units: u32| f64::from(units) * 25.4 / 7200.0;
+                facts.push(format!("{:.1}×{:.1}mm", mm(picture.shown.0), mm(picture.shown.1)));
+            }
+            format!("{}\t{kind}\t{}", picture.name, facts.join(" · "))
+        }).collect()
     }
 
     /// Stamps `user` and `now` (FILETIME ticks, UTC) for a save; true when the summary changed.

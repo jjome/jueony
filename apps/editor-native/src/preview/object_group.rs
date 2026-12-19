@@ -5,7 +5,7 @@ use super::Preview;
 use super::object_box::{page_box_objects, union};
 use jueony_editor_native::{BodyObjectAddress, DocumentError, EditReceipt, PageRect, TextPosition};
 
-fn contains(bounds: PageRect, x: f64, y: f64) -> bool {
+pub(super) fn contains(bounds: PageRect, x: f64, y: f64) -> bool {
     x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
 }
 
@@ -27,7 +27,7 @@ impl Preview {
     }
 
     /// The one object chosen by a click: a picture, text box or rectangle.
-    fn clicked_object(&self) -> Option<BodyObjectAddress> {
+    pub(super) fn clicked_object(&self) -> Option<BodyObjectAddress> {
         let page = self.page()?;
         let focus = |chosen: Option<(jueony_editor_native::DocumentVersion, u32, BodyObjectAddress)>| {
             chosen.filter(|(version, index, _)| *version == self.version && *index == page.index).map(|(_, _, owner)| owner)
@@ -45,7 +45,7 @@ impl Preview {
     }
 
     /// Chooses `owners` on the shown page as 개체 선택's box; how many were found.
-    fn choose_objects(&mut self, owners: &[BodyObjectAddress]) -> usize {
+    pub(super) fn choose_objects(&mut self, owners: &[BodyObjectAddress]) -> usize {
         let Some(index) = self.page().map(|page| page.index) else { return 0 };
         let objects = self.box_page_objects();
         let chosen: Vec<(BodyObjectAddress, PageRect)> = owners.iter()
@@ -64,7 +64,7 @@ impl Preview {
     }
 
     /// The object a click at the point lands on: the smallest one that holds it.
-    fn object_at(&self, x: f64, y: f64) -> Option<BodyObjectAddress> {
+    pub(super) fn object_at(&self, x: f64, y: f64) -> Option<BodyObjectAddress> {
         self.box_page_objects().into_iter().rev().filter(|(_, bounds)| contains(*bounds, x, y))
             .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
             .map(|(owner, _)| owner)

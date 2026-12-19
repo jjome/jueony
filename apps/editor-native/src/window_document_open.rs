@@ -20,14 +20,14 @@ impl WindowState {
             self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
             return;
         }
+        // Other programs' documents and Hangul 97's open as a new one.
+        if self.open_office_document(hwnd, &path) {
+            return;
+        }
         if path.extension().is_some_and(|extension| {
             ["txt", "htm", "html"].iter().any(|wanted| extension.eq_ignore_ascii_case(wanted))
         }) {
             return self.open_text_document(hwnd, &path);
-        }
-        // A Word document picked under 모든 오피스 문서 goes through the reviewed DOCX copy.
-        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx")) {
-            return self.import_docx_copy_from(hwnd, Some(path));
         }
         use jueony_editor_native::PreparedFileOpen;
         let chosen = path.clone();
@@ -55,28 +55,8 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 문서 암호 변경/해제. Jueony never keeps a protected file open for editing, so
-    /// the file is picked here and its password dialog offers the change and the plain copy.
-    pub(super) fn change_or_remove_document_password(&self, hwnd: HWND) {
-        if !self.begin_file_prompt(hwnd) {
-            return;
-        }
-        match file_dialog::open_document(hwnd) {
-            Ok(Some(path)) => {
-                let prepared = self.preview.borrow().prepare_file_open(path);
-                match prepared {
-                    Ok(jueony_editor_native::PreparedFileOpen::Protected(selected)) => self.show_protected_file_metadata(hwnd, selected),
-                    Ok(jueony_editor_native::PreparedFileOpen::Plain(_)) =>
-                        self.set_notice(hwnd, "고른 문서에는 암호가 없습니다. 암호는 보안 › 문서 암호 설정으로 겁니다."),
-                    Err(error) => show_file_error(hwnd, file_error_message(error)),
-                }
-            }
-            Ok(None) => {}
-            Err(error) => show_file_error(hwnd, &error.to_string()),
-        }
-        self.end_file_prompt(hwnd);
-    }
-
+    /// Asks for the password of a protected file and opens it for editing; the dialog also offers
+    /// a text preview, a password change and copies without opening the document.
     pub(super) fn show_protected_file_metadata(&self, hwnd: HWND, selected: jueony_editor_native::ProtectedFileOpen) {
         use crate::model_dialog::ProtectedOpenAction;
         let input = match crate::model_dialog::collect_open_password(hwnd) {
@@ -107,25 +87,7 @@ impl WindowState {
             }
             return;
         }
-        let session = selected.authenticate(input.password.as_slice());
-        drop(input);
-        let session = match session {
-            Ok(session) => session,
-            Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) =>
-                return show_file_error(hwnd, "암호를 확인할 수 없거나 보호 문서가 손상되었습니다."),
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let pages = match session.page_count() {
-            Ok(pages) => pages,
-            Err(error) => return show_file_error(hwnd, file_error_message(error)),
-        };
-        let format = match session.format() {
-            jueony_editor_native::DocumentFormat::Hwp => "HWP",
-            jueony_editor_native::DocumentFormat::Hwpx => "HWPX",
-        };
-        let message: Vec<_> = format!("형식 {format}\n페이지 {pages}쪽\n\n읽기 전용 정보입니다. 본문은 열리지 않았습니다.")
-            .encode_utf16().chain([0]).collect();
-        unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("보호 문서 정보"), MB_OK | MB_ICONINFORMATION) };
+        self.open_protected_file(hwnd, selected, input.password);
     }
 
     /// 파일 › 문서 연결: which document this one goes on into when printed.
@@ -232,8 +194,20 @@ impl WindowState {
     }
 
     pub(super) fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        if self.open_office_document(hwnd, &path) {
+            return;
+        }
         self.paint_picture_pair_before_view_persist(hwnd);
-        let result = self.document_file_session().open(path, self.document_viewport(hwnd));
+        let result = self.document_file_session().open(path.clone(), self.document_viewport(hwnd));
+        if result == Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) {
+            let prepared = self.preview.borrow().prepare_file_open(path);
+            if let Ok(jueony_editor_native::PreparedFileOpen::Protected(selected)) = prepared {
+                let nested = self.file_prompt.replace(true);
+                self.show_protected_file_metadata(hwnd, selected);
+                self.file_prompt.set(nested);
+                return;
+            }
+        }
         self.finish_open_document(hwnd, result);
     }
 
@@ -244,6 +218,7 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
+                self.after_protected_open(hwnd);
                 if crate::phrases::preference(crate::phrases::FONT_WARNING) {
                     // 주의 글꼴 알림: fonts the text uses that this computer lacks.
                     let missing = crate::font_check::missing_fonts(self.preview.borrow().used_font_names());

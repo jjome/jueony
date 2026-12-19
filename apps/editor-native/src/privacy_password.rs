@@ -32,6 +32,8 @@ pub(crate) enum Mode {
     Set,
     /// 개인 정보 보호 해제: the password once.
     Release,
+    /// The password of the details already protected, before protecting more with it.
+    Confirm,
     /// 개인 정보 보호 암호 변경: the current password, then the new one twice.
     Change,
 }
@@ -58,6 +60,15 @@ static RELEASE_CONTROLS: [Control; 5] = [
     c(STATUS, Kind::Status, [16, 60, 440, 40], "개인 정보를 보호할 때 설정한 암호를 입력하세요."),
 ];
 
+static CONFIRM_LAYOUT: Layout = Layout { width: 470, height: 120, controls: &CONFIRM_CONTROLS, decor: &[] };
+static CONFIRM_CONTROLS: [Control; 5] = [
+    c(ACCEPT, Kind::DefaultButton, [372, 14, 86, 26], "확인(&D)"),
+    c(CANCEL, Kind::Button, [372, 46, 86, 26], "취소"),
+    c(0, Kind::LabelRight, [16, 20, 100, 20], "보호 암호"),
+    field(FIRST, [124, 18, 232, 22], ""),
+    c(STATUS, Kind::Status, [16, 60, 440, 40], "이 문서의 개인 정보를 보호할 때 설정한 암호를 입력하세요."),
+];
+
 static CHANGE_LAYOUT: Layout = Layout { width: 470, height: 196, controls: &CHANGE_CONTROLS, decor: &[] };
 static CHANGE_CONTROLS: [Control; 9] = [
     c(ACCEPT, Kind::DefaultButton, [372, 14, 86, 26], "변경(&D)"),
@@ -81,6 +92,7 @@ impl Mode {
         match self {
             Mode::Set => &SET_LAYOUT,
             Mode::Release => &RELEASE_LAYOUT,
+            Mode::Confirm => &CONFIRM_LAYOUT,
             Mode::Change => &CHANGE_LAYOUT,
         }
     }
@@ -89,6 +101,7 @@ impl Mode {
         match self {
             Mode::Set => "개인 정보 보호 암호 설정",
             Mode::Release => "개인 정보 보호 해제",
+            Mode::Confirm => "개인 정보 보호 암호 확인",
             Mode::Change => "개인 정보 보호 암호 변경",
         }
     }
@@ -96,7 +109,7 @@ impl Mode {
     fn fields(self) -> &'static [u16] {
         match self {
             Mode::Set => &[FIRST, SECOND],
-            Mode::Release => &[FIRST],
+            Mode::Release | Mode::Confirm => &[FIRST],
             Mode::Change => &[FIRST, SECOND, THIRD],
         }
     }
@@ -105,7 +118,7 @@ impl Mode {
     fn problem(self, values: &[String]) -> Option<&'static str> {
         match self {
             Mode::Set => crate::privacy::password_problem(&values[0], &values[1]),
-            Mode::Release => values[0].is_empty().then_some("개인 정보를 보호할 때 설정한 암호를 입력하세요."),
+            Mode::Release | Mode::Confirm => values[0].is_empty().then_some("개인 정보를 보호할 때 설정한 암호를 입력하세요."),
             Mode::Change if values[0].is_empty() => Some("현재 암호를 입력하세요."),
             Mode::Change => crate::privacy::password_problem(&values[1], &values[2]),
         }

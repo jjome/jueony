@@ -36,6 +36,18 @@ const SUMMARY_TAB: std::ops::RangeInclusive<u16> = 3130..=3159;
 const STATISTIC_LABEL: u16 = 3161;
 const STATISTIC_VALUE: u16 = 3171;
 const STATISTICS_TAB: std::ops::RangeInclusive<u16> = 3160..=3189;
+/// 글꼴 정보 and 그림 정보: a list each. 사용자 지정: the list, its two fields and buttons.
+const FONT_LIST: u16 = 3191;
+const FONT_TAB: std::ops::RangeInclusive<u16> = 3190..=3199;
+const PICTURE_LIST: u16 = 3201;
+const PICTURE_TAB: std::ops::RangeInclusive<u16> = 3200..=3209;
+const CUSTOM_LIST: u16 = 3211;
+const CUSTOM_NAME: u16 = 3213;
+const CUSTOM_VALUE: u16 = 3215;
+const CUSTOM_PUT: u16 = 3216;
+const CUSTOM_REMOVE: u16 = 3217;
+const CUSTOM_TAB: std::ops::RangeInclusive<u16> = 3210..=3219;
+const TABS: [std::ops::RangeInclusive<u16>; 6] = [GENERAL_TAB, SUMMARY_TAB, STATISTICS_TAB, FONT_TAB, PICTURE_TAB, CUSTOM_TAB];
 /// Which tab Hangul opens on.
 const FIRST_TAB: usize = 1;
 
@@ -65,10 +77,10 @@ static LAYOUT: Layout = Layout {
     width: 618,
     height: 489,
     controls: &CONTROLS,
-    decor: &[Decor::Tabs { x: 26, y: 11, labels: &["일반", "문서 요약", "문서 통계"] }, Decor::Frame([15, 40, 499, 433])],
+    decor: &[Decor::Tabs { x: 26, y: 11, labels: &["일반", "문서 요약", "문서 통계", "글꼴 정보", "그림 정보", "사용자 지정"] }, Decor::Frame([15, 40, 499, 433])],
 };
 
-static CONTROLS: [Control; 48] = [
+static CONTROLS: [Control; 62] = [
     c(OK, Kind::DefaultButton, [526, 11, 80, 28], "확인(&D)"),
     c(CANCEL, Kind::Button, [526, 45, 80, 28], "취소"),
     general_label(0, GENERAL_LABELS[0]), general_value(0),
@@ -103,6 +115,20 @@ static CONTROLS: [Control; 48] = [
     statistic_label(4, STATISTIC_LABELS[4]), statistic_value(4),
     statistic_label(5, STATISTIC_LABELS[5]), statistic_value(5),
     statistic_label(6, STATISTIC_LABELS[6]), statistic_value(6),
+    c(3190, Kind::Section, [32, 60, 465, 16], "문서에 쓴 글꼴"),
+    c(FONT_LIST, Kind::List, [32, 84, 465, 340], ""),
+    c(3192, Kind::Label, [32, 432, 465, 22], ""),
+    c(3200, Kind::Section, [32, 60, 465, 16], "문서에 든 그림"),
+    c(PICTURE_LIST, Kind::List, [32, 84, 465, 340], ""),
+    c(3202, Kind::Label, [32, 432, 465, 22], ""),
+    c(3210, Kind::Section, [32, 60, 465, 16], "사용자 지정 속성"),
+    c(CUSTOM_LIST, Kind::List, [32, 84, 465, 270], ""),
+    c(3212, Kind::Label, [32, 366, 33, 24], "이름"),
+    field(CUSTOM_NAME, [75, 369, 160, 18], ""),
+    c(3214, Kind::Label, [250, 366, 22, 24], "값"),
+    field(CUSTOM_VALUE, [280, 369, 213, 18], ""),
+    c(CUSTOM_PUT, Kind::Button, [318, 402, 86, 24], "추가/고치기"),
+    c(CUSTOM_REMOVE, Kind::Button, [411, 402, 86, 24], "지우기"),
 ];
 
 /// What the dialog shows.
@@ -114,21 +140,33 @@ pub(crate) struct DocumentInfo {
     /// False when the summary cannot be changed; the fields are then read-only.
     pub(crate) editable: bool,
     pub(crate) statistics: DocumentStatistics,
+    /// 글꼴 정보's and 그림 정보's rows, each a name, a tab and what it says.
+    pub(crate) fonts: Vec<String>,
+    pub(crate) pictures: Vec<String>,
+    /// 사용자 지정's name and value pairs.
+    pub(crate) custom: Vec<(String, String)>,
     /// What 지은이 puts in the 지은이 field.
     pub(crate) author: String,
     /// What 오늘 날짜 puts in the 날짜 field (`summary_date_text`).
     pub(crate) today: String,
 }
 
+/// What 확인 closed an editable 문서 정보 with.
+pub(crate) struct InfoChoice {
+    pub(crate) summary: [String; 6],
+    pub(crate) custom: Vec<(String, String)>,
+}
+
 struct State {
     info: DocumentInfo,
     tab: std::cell::Cell<usize>,
-    chosen: RefCell<Option<[String; 6]>>,
+    custom: RefCell<Vec<(String, String)>>,
+    chosen: RefCell<Option<InfoChoice>>,
 }
 
-/// Shows 문서 정보; returns the summary strings when 확인 closes an editable summary.
-pub(crate) fn show(owner: HWND, info: DocumentInfo) -> Option<[String; 6]> {
-    let state = State { info, tab: std::cell::Cell::new(FIRST_TAB), chosen: RefCell::new(None) };
+/// Shows 문서 정보; returns the summary strings and 사용자 지정 when 확인 closes an editable one.
+pub(crate) fn show(owner: HWND, info: DocumentInfo) -> Option<InfoChoice> {
+    let state = State { custom: RefCell::new(info.custom.clone()), info, tab: std::cell::Cell::new(FIRST_TAB), chosen: RefCell::new(None) };
     let template = hd::template("문서 정보", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -215,7 +253,7 @@ fn text(window: HWND, id: u16) -> String {
 }
 
 fn show_tab(window: HWND, tab: usize) {
-    for (index, ids) in [GENERAL_TAB, SUMMARY_TAB, STATISTICS_TAB].into_iter().enumerate() {
+    for (index, ids) in TABS.into_iter().enumerate() {
         for id in ids {
             if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
                 let _ = unsafe { ShowWindow(control, if index == tab { SW_SHOW } else { SW_HIDE }) };
@@ -225,7 +263,45 @@ fn show_tab(window: HWND, tab: usize) {
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(window), None, true) };
 }
 
+fn fill_custom(window: HWND, state: &State) {
+    let rows: Vec<String> = state.custom.borrow().iter()
+        .map(|(name, value)| format!("{name}\t{}", value.replace(['\r', '\n', '\t'], " "))).collect();
+    crate::form_dialog::fill_list(window, CUSTOM_LIST, &rows);
+}
+
+/// Adds the typed pair, or gives the pair of that name the typed value.
+fn put_custom(window: HWND, state: &State) {
+    let name = text(window, CUSTOM_NAME).trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let value = text(window, CUSTOM_VALUE);
+    let mut custom = state.custom.borrow_mut();
+    match custom.iter_mut().find(|(kept, _)| *kept == name) {
+        Some((_, kept)) => *kept = value,
+        None => custom.push((name, value)),
+    }
+    drop(custom);
+    fill_custom(window, state);
+}
+
 fn fill(window: HWND, state: &State) {
+    let info = &state.info;
+    crate::form_dialog::fill_list(window, FONT_LIST, &info.fonts);
+    let missing = info.fonts.iter().filter(|row| row.contains("\t사용") && row.ends_with("없음")).count();
+    set_text(window, 3192, &if missing == 0 {
+        format!("글꼴 {}개", info.fonts.len())
+    } else {
+        format!("글꼴 {}개 · 쓰고 있지만 이 컴퓨터에 없는 글꼴 {missing}개", info.fonts.len())
+    });
+    crate::form_dialog::fill_list(window, PICTURE_LIST, &info.pictures);
+    set_text(window, 3202, &format!("그림 {}개", info.pictures.len()));
+    fill_custom(window, state);
+    if !info.editable {
+        for id in [CUSTOM_NAME, CUSTOM_VALUE, CUSTOM_PUT, CUSTOM_REMOVE] {
+            crate::form_dialog::enable(window, id, false);
+        }
+    }
     for (row, value) in state.info.general.iter().enumerate().take(GENERAL_LABELS.len()) {
         set_text(window, GENERAL_VALUE + row as u16, value);
     }
@@ -284,10 +360,27 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             (AUTHOR, 0) => set_text(window, SUMMARY_FIELDS[2], &state.info.author),
             (TODAY, 0) => set_text(window, SUMMARY_FIELDS[5], &state.info.today),
+            (CUSTOM_PUT, 0) => put_custom(window, state),
+            (CUSTOM_REMOVE, 0) => {
+                let row = crate::form_dialog::selected_row(window, CUSTOM_LIST).filter(|row| *row < state.custom.borrow().len());
+                if let Some(row) = row {
+                    state.custom.borrow_mut().remove(row);
+                    fill_custom(window, state);
+                }
+            }
+            (CUSTOM_LIST, 1) => {
+                let pair = crate::form_dialog::selected_row(window, CUSTOM_LIST).and_then(|row| state.custom.borrow().get(row).cloned());
+                if let Some((name, value)) = pair {
+                    set_text(window, CUSTOM_NAME, &name);
+                    set_text(window, CUSTOM_VALUE, &value);
+                }
+            }
             (OK, 0) => {
                 if state.info.editable {
                     let typed = SUMMARY_FIELDS.map(|id| text(window, id));
-                    *state.chosen.borrow_mut() = Some(kept_or_typed(&state.info.summary, typed));
+                    *state.chosen.borrow_mut() = Some(InfoChoice {
+                        summary: kept_or_typed(&state.info.summary, typed), custom: state.custom.borrow().clone(),
+                    });
                 }
                 let _ = unsafe { EndDialog(window, OK as isize) };
             }
@@ -304,7 +397,7 @@ mod tests {
 
     #[test]
     fn every_control_belongs_to_one_tab_or_the_buttons() {
-        let tabs = [GENERAL_TAB, SUMMARY_TAB, STATISTICS_TAB];
+        let tabs = TABS;
         for control in CONTROLS.iter() {
             let pages = tabs.iter().filter(|tab| tab.contains(&control.id)).count();
             assert!(pages == 1 || matches!(control.id, OK | CANCEL), "{} sits on {pages} tabs", control.id);

@@ -56,10 +56,14 @@ impl WindowState {
         let Ok((section_view, object_view)) = self.preview.try_borrow().map(|preview| {
             (preview.has_read_only_body_span(), preview.has_read_only_direct_objects())
         }) else { return true };
-        if object_view && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
+        // What acts on the selection itself also acts on one over sections or objects.
+        let on_selection = matches!(command, MenuCommand::Copy | MenuCommand::Cut | MenuCommand::DeleteSelection)
+            || (section_view && matches!(command, MenuCommand::Paste | MenuCommand::PasteChoice | MenuCommand::CaptureBodyFormat
+                | MenuCommand::CharacterShapeDialog | MenuCommand::ParagraphShapeDialog | MenuCommand::Bold | MenuCommand::Italic | MenuCommand::Underline));
+        if object_view && !on_selection && command != MenuCommand::ModelShowRequestFailure && !independent_section_selection_menu(command) {
             return true;
         }
-        if section_view && !matches!(command,
+        if section_view && !on_selection && !matches!(command,
             MenuCommand::Copy | MenuCommand::SelectAllBody | MenuCommand::ManageCommonSnippets
                 | MenuCommand::ExportCommonSnippets | MenuCommand::ImportCommonSnippets | MenuCommand::ModelShowRequestFailure)
         {
@@ -68,19 +72,58 @@ impl WindowState {
             }
             self.release_read_only_section_selection(hwnd);
         }
+        // 복사 제한 of a 배포용 문서 covers every command that takes its content out.
+        let copy_allowed = self.preview.try_borrow().is_ok_and(|preview| preview.copy_allowed());
+        crate::clipboard::set_copy_blocked(!copy_allowed);
+        if !copy_allowed && format!("{command:?}").starts_with("Model") {
+            self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
+            return true;
+        }
         match command {
+            // 도형 그리기, 연결선, 다각형 편집, 격자와 안내선.
+            MenuCommand::ShapeRectangle | MenuCommand::ShapeEllipse | MenuCommand::ShapeLine | MenuCommand::ShapeArc
+            | MenuCommand::ShapePolygon | MenuCommand::ShapeCurve | MenuCommand::ShapeVerticalTextBox | MenuCommand::ShapeFreeLine
+            | MenuCommand::ShapeRoundRectangle | MenuCommand::ShapePalette | MenuCommand::DrawContinuously
+            | MenuCommand::ConnectorStraight | MenuCommand::ConnectorStraightArrow | MenuCommand::ConnectorStraightBoth
+            | MenuCommand::ConnectorBent | MenuCommand::ConnectorBentArrow | MenuCommand::ConnectorBentBoth
+            | MenuCommand::ConnectorCurved | MenuCommand::ConnectorCurvedArrow | MenuCommand::ConnectorCurvedBoth
+            | MenuCommand::ConnectorToStraight | MenuCommand::ConnectorToBent | MenuCommand::ConnectorToCurved
+            | MenuCommand::ConnectorNoArrow | MenuCommand::ConnectorOneArrow | MenuCommand::ConnectorTwoArrows
+            | MenuCommand::EditPolygonPoints | MenuCommand::TogglePolygonClosed | MenuCommand::NextObject | MenuCommand::PreviousObject
+            | MenuCommand::GridSettings | MenuCommand::ToggleDrawingGuides | MenuCommand::ToggleObjectGuides
+            | MenuCommand::ObjectGuideSettings | MenuCommand::InsertPictureByDrag => {
+                self.object_tool_command(hwnd, command);
+            }
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),
             MenuCommand::DocumentInfo => self.open_document_info(hwnd),
             MenuCommand::DocumentMadang => self.open_document_madang(hwnd),
+            MenuCommand::StartAssistant => self.open_start_assistant(hwnd),
+            MenuCommand::PrintWatermark => self.open_print_watermark(hwnd),
+            MenuCommand::SavePagesAsPictures => self.save_pages_as_pictures(hwnd),
+            MenuCommand::SaveSettings => self.open_save_settings(hwnd),
+            MenuCommand::HelpPages => self.open_help(hwnd),
+            MenuCommand::AboutJueony => self.open_about(hwnd),
             MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
             MenuCommand::NewTab => self.run_file_command(hwnd, FileCommand::NewTab),
             MenuCommand::OpenInNewTab => self.run_file_command(hwnd, FileCommand::OpenInNewTab),
             MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::SaveBlock => self.save_selected_block(hwnd),
+            MenuCommand::SaveHangul97 => self.save_hwp97_copy(hwnd),
+            MenuCommand::SavePhoneCopy => self.save_phone_copy(hwnd),
+            MenuCommand::ConvertPdf => self.convert_pdf(hwnd),
+            MenuCommand::ConvertPictures => self.convert_pictures(hwnd),
             MenuCommand::SavePasswordCopy => self.run_file_command(hwnd, FileCommand::SavePasswordCopy),
-            MenuCommand::ProtectOriginal => self.protect_original(hwnd),
+            MenuCommand::ProtectOriginal => self.set_document_password(hwnd),
+            MenuCommand::ChangeDocumentPassword => self.change_document_password(hwnd),
+            MenuCommand::UnlockWriting => self.ask_write_password(hwnd),
+            MenuCommand::SaveDistribution => self.save_distribution_document(hwnd),
+            MenuCommand::EditDistribution => self.edit_distribution_document(hwnd),
+            MenuCommand::ChangeDistributionPassword => self.change_distribution_password(hwnd),
+            MenuCommand::DocumentSecurityLevel => self.change_security_level(hwnd, false),
+            MenuCommand::MacroSecurityLevel => self.change_security_level(hwnd, true),
             MenuCommand::ExportReviewBundle => self.run_file_command(hwnd, FileCommand::ExportReviewBundle),
             MenuCommand::OpenReviewBundle => self.run_file_command(hwnd, FileCommand::OpenReviewBundle),
             MenuCommand::OpenReviewBundleAttachment => self.run_file_command(hwnd, FileCommand::OpenReviewBundleAttachment),
@@ -126,6 +169,9 @@ impl WindowState {
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::CopyPage => self.copy_page(hwnd),
+            MenuCommand::PastePage => self.paste_page(hwnd),
+            MenuCommand::DeletePage => self.delete_page(hwnd),
             MenuCommand::RemoveBodyPage => self.run_file_command(hwnd, FileCommand::RemoveBodyPage),
             MenuCommand::HideBodyPage => self.run_file_command(hwnd, FileCommand::HideBodyPage),
             MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
@@ -146,8 +192,38 @@ impl WindowState {
             MenuCommand::EditStoredTableFormula => self.run_stored_table_formula_edit(hwnd),
             MenuCommand::TableFormula => self.run_table_formula(hwnd),
             MenuCommand::SaveHwpSumCopy => self.run_hwp_sum_copy(hwnd),
+            MenuCommand::CellBorderAll | MenuCommand::CellBorderOutside | MenuCommand::CellBorderInside | MenuCommand::CellBorderInsideHorizontal
+            | MenuCommand::CellBorderInsideVertical | MenuCommand::CellBorderTop | MenuCommand::CellBorderBottom | MenuCommand::CellBorderLeft
+            | MenuCommand::CellBorderRight | MenuCommand::CellDiagonalDown | MenuCommand::CellDiagonalUp | MenuCommand::CellBorderNone
+            | MenuCommand::CellLineKind | MenuCommand::CellLineWidth | MenuCommand::CellLineColour | MenuCommand::CellLookEach
+            | MenuCommand::CellLookAsOne | MenuCommand::CellFillDialog | MenuCommand::CellFillColour | MenuCommand::CellFillNone
+            | MenuCommand::CellShadeMore | MenuCommand::CellShadeLess | MenuCommand::CellAlignTopLeft | MenuCommand::CellAlignTopCentre
+            | MenuCommand::CellAlignTopRight | MenuCommand::CellAlignMiddleLeft | MenuCommand::CellAlignMiddleCentre | MenuCommand::CellAlignMiddleRight
+            | MenuCommand::CellAlignBottomLeft | MenuCommand::CellAlignBottomCentre | MenuCommand::CellAlignBottomRight | MenuCommand::CellVerticalTop
+            | MenuCommand::CellVerticalMiddle | MenuCommand::CellVerticalBottom | MenuCommand::CellMarginNone | MenuCommand::CellMarginNarrow
+            | MenuCommand::CellMarginNormal | MenuCommand::CellMarginWide | MenuCommand::CellMarginDialog | MenuCommand::TableInnerMarginDialog
+            | MenuCommand::TableMarginNone | MenuCommand::TableMarginNarrow | MenuCommand::TableMarginNormal | MenuCommand::TableMarginWide
+            | MenuCommand::TableMarginDialog | MenuCommand::CaptionTop | MenuCommand::CaptionBottom | MenuCommand::CaptionLeftTop
+            | MenuCommand::CaptionLeftMiddle | MenuCommand::CaptionLeftBottom | MenuCommand::CaptionRightTop | MenuCommand::CaptionRightMiddle
+            | MenuCommand::CaptionRightBottom | MenuCommand::CaptionNone | MenuCommand::CaptionNumber => self.run_cell_command(hwnd, command),
             MenuCommand::TableProperties => self.open_table_properties(hwnd, 0),
             MenuCommand::TableFlip => self.open_table_flip(hwnd),
+            MenuCommand::InsertTableStrips => self.open_insert_table_strips(hwnd),
+            MenuCommand::DeleteTableStrips => self.open_delete_table_strips(hwnd),
+            MenuCommand::DeleteTableCells => self.delete_table_cells(hwnd),
+            MenuCommand::SplitTableCells => self.open_split_table_cells(hwnd),
+            MenuCommand::TableBlockSum => self.put_block_calculation(hwnd, "SUM"),
+            MenuCommand::TableBlockAverage => self.put_block_calculation(hwnd, "AVG"),
+            MenuCommand::TableBlockProduct => self.put_block_calculation(hwnd, "PRODUCT"),
+            MenuCommand::DrawTable => self.toggle_table_tool(hwnd, window_table_ops::TableTool::Draw),
+            MenuCommand::EraseTable => self.toggle_table_tool(hwnd, window_table_ops::TableTool::Erase),
+            MenuCommand::AutoFillTable => self.auto_fill_table(hwnd),
+            MenuCommand::AutoFillContents => self.open_auto_fill_contents(hwnd),
+            MenuCommand::TextBlockSum | MenuCommand::TextBlockAverage => self.show_text_block_sum(hwnd),
+            MenuCommand::TallerTableRows => self.step_table_size(hwnd, (0, 1), jueony_editor_native::table_ops::TableResize::Table),
+            MenuCommand::ShorterTableRows => self.step_table_size(hwnd, (0, -1), jueony_editor_native::table_ops::TableResize::Table),
+            MenuCommand::WiderTableColumns => self.step_table_size(hwnd, (1, 0), jueony_editor_native::table_ops::TableResize::Table),
+            MenuCommand::NarrowerTableColumns => self.step_table_size(hwnd, (-1, 0), jueony_editor_native::table_ops::TableResize::Table),
             MenuCommand::InsertDocument => self.insert_document_file(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
@@ -162,8 +238,8 @@ impl WindowState {
             MenuCommand::EqualTableRows => self.run_equal_table_sizes(hwnd, true),
             MenuCommand::InsertThousandsSeparators => self.run_thousands_separators(hwnd, true),
             MenuCommand::RemoveThousandsSeparators => self.run_thousands_separators(hwnd, false),
-            MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
-            MenuCommand::TableOuterMargin => self.run_table_outer_margin(hwnd),
+            MenuCommand::TableCellPadding => self.run_cell_command(hwnd, MenuCommand::CellMarginDialog),
+            MenuCommand::TableOuterMargin => self.run_cell_command(hwnd, MenuCommand::TableMarginDialog),
             MenuCommand::TableGallery => self.run_table_gallery(hwnd),
             MenuCommand::SortParagraphs => self.sort_body_paragraphs(hwnd),
             MenuCommand::BodyBookmarks => self.open_body_bookmarks(hwnd),
@@ -171,7 +247,7 @@ impl WindowState {
             MenuCommand::DocumentLink => self.open_document_link(hwnd),
             MenuCommand::CompatibleDocument => self.open_compatible_document(hwnd),
             MenuCommand::GoTo => self.go_to_place(hwnd),
-            MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
+            MenuCommand::TableDefaultPadding => self.run_cell_command(hwnd, MenuCommand::TableInnerMarginDialog),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableCopies => self.run_table_fill(hwnd, TableFillKind::Copies),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
@@ -212,6 +288,15 @@ impl WindowState {
             MenuCommand::ViewCellFootnote => self.view_cell_footnote(hwnd),
             MenuCommand::NextCellFootnote => self.view_next_cell_footnote(hwnd),
             MenuCommand::ViewTextBoxFootnote => self.view_text_box_footnote(hwnd),
+            MenuCommand::PreviousNote => self.step_note(hwnd, None, false),
+            MenuCommand::NextNote => self.step_note(hwnd, None, true),
+            MenuCommand::DeleteNote => self.delete_note_here(hwnd),
+            MenuCommand::ConvertNote => self.convert_note_here(hwnd),
+            MenuCommand::ConvertFootnotes => self.convert_all_notes(hwnd, true, false),
+            MenuCommand::ConvertEndnotes => self.convert_all_notes(hwnd, false, true),
+            MenuCommand::ExchangeNotes => self.convert_all_notes(hwnd, true, true),
+            MenuCommand::SaveNotes => self.save_notes(hwnd),
+            MenuCommand::RestoreNoteNumber => self.restore_note_number_here(hwnd),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
             MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
@@ -225,7 +310,11 @@ impl WindowState {
                 FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Adjacent { forward: command == MenuCommand::NextBodyBookmark })),
             MenuCommand::BackBodyBookmark | MenuCommand::ForwardBodyBookmark => self.run_file_command(hwnd,
                 FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::History { forward: command == MenuCommand::ForwardBodyBookmark })),
-            MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
+            MenuCommand::EditBodyMemo => self.edit_body_memo(hwnd),
+            MenuCommand::ToggleMemos => self.toggle_memo_view(hwnd, "메모"),
+            MenuCommand::ToggleMemoGuides => self.toggle_memo_view(hwnd, "메모 안내선"),
+            MenuCommand::ToggleMemoPane => self.toggle_memo_view(hwnd, "메모 내용"),
+            MenuCommand::MemoShapeDialog => self.memo_shape_dialog(hwnd),
             MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
             MenuCommand::FindBodyMemo => self.run_file_command(hwnd, FileCommand::FindBodyMemo),
             MenuCommand::PreviousBodyMemo => self.run_file_command(hwnd, FileCommand::MoveBodyMemo { forward: false }),
@@ -297,7 +386,7 @@ impl WindowState {
             MenuCommand::ParagraphShapeDialog => self.open_paragraph_shape(hwnd),
             MenuCommand::InsertInputField => self.insert_body_input_field(hwnd),
             MenuCommand::FieldInput => self.open_field_input(hwnd),
-            MenuCommand::InsertBodyMemo => self.insert_body_memo(hwnd),
+            MenuCommand::InsertBodyMemo => self.add_memo_box(hwnd),
             MenuCommand::TranslateEnglish => self.translate_selection(hwnd, "영어"),
             MenuCommand::TranslateKorean => self.translate_selection(hwnd, "한국어"),
             MenuCommand::TranslateJapanese => self.translate_selection(hwnd, "일본어"),
@@ -314,6 +403,12 @@ impl WindowState {
             MenuCommand::InsertFormComboBox => self.insert_body_form_object(hwnd, 2),
             MenuCommand::InsertFormRadioButton => self.insert_body_form_object(hwnd, 3),
             MenuCommand::InsertFormEdit => self.insert_body_form_object(hwnd, 4),
+            MenuCommand::InsertFormListBox => self.insert_body_form_object(hwnd, 5),
+            MenuCommand::InsertFormScrollBar => self.insert_body_form_object(hwnd, 6),
+            MenuCommand::FormDesignMode => self.toggle_form_design(hwnd),
+            MenuCommand::FormProperties => self.form_properties(hwnd),
+            MenuCommand::FormCharacterShape => self.form_character_shape(hwnd),
+            MenuCommand::FormRadioGroup => self.group_radios(hwnd),
             MenuCommand::InsertHyperlink => self.insert_body_hyperlink(hwnd),
             MenuCommand::HyperlinkBack | MenuCommand::HyperlinkForward => {
                 self.jump_hyperlink_history(hwnd, command == MenuCommand::HyperlinkBack);
@@ -329,6 +424,10 @@ impl WindowState {
             }
             MenuCommand::DeleteHiddenComment => self.delete_hidden_comment_from_screen(hwnd),
             MenuCommand::InsertHiddenComment => self.insert_hidden_comment(hwnd),
+            command @ (MenuCommand::MasterPageEdit | MenuCommand::MasterPageKinds | MenuCommand::MasterKindBoth | MenuCommand::MasterKindOdd | MenuCommand::MasterKindEven | MenuCommand::MasterKindLast | MenuCommand::MasterKindPage
+            | MenuCommand::MasterPreviousSection | MenuCommand::MasterNextSection | MenuCommand::MasterPrevious | MenuCommand::MasterNext | MenuCommand::MasterDelete | MenuCommand::MasterDeleteSection | MenuCommand::MasterDeleteAll
+            | MenuCommand::MasterToFront | MenuCommand::MasterHideFirst | MenuCommand::MasterImport | MenuCommand::MasterLinkPrevious | MenuCommand::MasterOverlap | MenuCommand::MasterNewSection | MenuCommand::MasterShowMargins
+            | MenuCommand::StoryScreenClose | MenuCommand::HeaderFooterPrevious | MenuCommand::HeaderFooterNext | MenuCommand::HeaderFooterDelete | MenuCommand::InsertPageNumberField | MenuCommand::InsertPageCountField) => self.run_story_command(hwnd, command),
             MenuCommand::ConvertCase => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Case),
             MenuCommand::ConvertWidth => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Width),
             MenuCommand::ConvertKana => self.convert_body_characters(hwnd, crate::character_conversion_dialog::Dialog::Kana),
@@ -345,6 +444,27 @@ impl WindowState {
                     });
                 }
             }
+            MenuCommand::ObjectProperties | MenuCommand::ObjectLineProperties | MenuCommand::ObjectFillProperties | MenuCommand::ObjectShadowProperties
+            | MenuCommand::ObjectTextBoxProperties | MenuCommand::PictureEffectProperties | MenuCommand::ObjectLineColour | MenuCommand::ObjectLineWidth
+            | MenuCommand::ObjectLineKind | MenuCommand::ObjectArrowKind | MenuCommand::ObjectFillColour | MenuCommand::ObjectNoFill
+            | MenuCommand::ObjectShadeLighter | MenuCommand::ObjectShadeDarker | MenuCommand::ObjectPattern | MenuCommand::ObjectGradation
+            | MenuCommand::ObjectShadowKind | MenuCommand::ObjectShadowLeft | MenuCommand::ObjectShadowRight | MenuCommand::ObjectShadowUp
+            | MenuCommand::ObjectShadowDown | MenuCommand::ObjectShadowColour | MenuCommand::TextBoxMargins | MenuCommand::TextBoxAlignTop
+            | MenuCommand::TextBoxAlignMiddle | MenuCommand::TextBoxAlignBottom | MenuCommand::ObjectSizeProtect | MenuCommand::ObjectDescription
+            | MenuCommand::ObjectRotateLeft | MenuCommand::ObjectRotateRight | MenuCommand::ObjectRotateAngle | MenuCommand::ObjectFlipHorizontal
+            | MenuCommand::ObjectFlipVertical | MenuCommand::ObjectSkewLeft | MenuCommand::ObjectSkewRight | MenuCommand::ObjectSkewUp
+            | MenuCommand::ObjectSkewDown | MenuCommand::ObjectTurnReset | MenuCommand::ObjectTreatAsChar | MenuCommand::ObjectWrapSquare
+            | MenuCommand::ObjectWrapTopBottom | MenuCommand::ObjectWrapFront | MenuCommand::ObjectWrapBehind | MenuCommand::ObjectForward
+            | MenuCommand::ObjectToFront | MenuCommand::ObjectBackward | MenuCommand::ObjectToBack | MenuCommand::ObjectSameWidth
+            | MenuCommand::ObjectSameHeight | MenuCommand::ObjectSameSize | MenuCommand::ObjectAlignTop | MenuCommand::ObjectAlignMiddle
+            | MenuCommand::ObjectAlignBottom | MenuCommand::ObjectAlignLeft | MenuCommand::ObjectAlignCenter | MenuCommand::ObjectAlignRight
+            | MenuCommand::ObjectSpreadAcross | MenuCommand::ObjectSpreadDown | MenuCommand::CopyObjectLook | MenuCommand::PasteObjectLook
+            | MenuCommand::SetNewObjectLook | MenuCommand::ResetNewObjectLook | MenuCommand::ShapeAddText | MenuCommand::RemoveTextBox
+            | MenuCommand::LinkTextBoxes | MenuCommand::UnlinkTextBoxes | MenuCommand::PreviousTextBox | MenuCommand::NextTextBox
+            | MenuCommand::PictureCrop | MenuCommand::PictureOriginal | MenuCommand::PictureBrightness | MenuCommand::PictureContrast
+            | MenuCommand::PictureGrayscale | MenuCommand::PictureBlackWhite | MenuCommand::PictureWatermark | MenuCommand::PictureTransparency
+            | MenuCommand::PictureShadow | MenuCommand::PictureReflection | MenuCommand::PictureGlow | MenuCommand::PictureSoftEdge
+            | MenuCommand::PictureMargins | MenuCommand::PictureStyle => self.run_object_command(hwnd, command),
             MenuCommand::ProtectObject => self.protect_body_object(hwnd),
             MenuCommand::ReleaseProtectedObjects => self.release_body_objects(hwnd),
             MenuCommand::ConvertHanja => self.convert_body_hanja(hwnd),
@@ -359,6 +479,8 @@ impl WindowState {
             MenuCommand::DefineKeyMacro => self.define_key_macro(hwnd),
             MenuCommand::RunKeyMacro => self.run_key_macro(hwnd),
             MenuCommand::StopKeyMacro => self.stop_key_macro(hwnd),
+            MenuCommand::PauseKeyMacro => self.pause_key_macro(hwnd),
+            MenuCommand::DocumentMacros => self.open_document_macros(hwnd),
             MenuCommand::RomanizeSelection => self.romanize_body_selection(hwnd),
             MenuCommand::InputHelperPhrases => self.open_body_phrases(hwnd),
             MenuCommand::ExpandPhrase => self.expand_body_phrase(hwnd),
@@ -372,6 +494,7 @@ impl WindowState {
             MenuCommand::IndexMake => self.make_index(hwnd),
             MenuCommand::IndexMark => self.mark_index_word(hwnd),
             MenuCommand::PrivacyProtect => self.open_privacy_protect(hwnd),
+            MenuCommand::PrivacyProtectSelection => self.protect_selected_text(hwnd),
             MenuCommand::PrivacyRelease => self.release_privacy(hwnd),
             MenuCommand::PrivacyPasswordChange => self.change_privacy_password(hwnd),
             MenuCommand::WordDictionary => self.open_word_dictionary(hwnd),
@@ -387,12 +510,8 @@ impl WindowState {
             MenuCommand::ChangeKeyboardLayout => self.change_keyboard_layout(hwnd),
             MenuCommand::LabelDocument => self.make_label_document(hwnd),
             MenuCommand::LabelAddPage => self.add_label_page(hwnd),
-            MenuCommand::ShapeRectangle => self.insert_body_shape(hwnd, 1),
             // Hangul draws a 글상자 with the mouse (Ctrl+N,B).
             MenuCommand::ShapeTextBox => self.begin_text_box_draw_mode(hwnd),
-            MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
-            MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
-            MenuCommand::ShapeArc => self.insert_body_shape(hwnd, 4),
             MenuCommand::ProofMarkClipping => self.insert_proof_mark(hwnd, 0),
             MenuCommand::ProofMarkChange => self.insert_proof_mark(hwnd, 1),
             MenuCommand::ProofMarkErase => self.insert_proof_mark(hwnd, 2),
@@ -412,11 +531,14 @@ impl WindowState {
             MenuCommand::SplitVertical => self.set_edit_split(hwnd, 2),
             MenuCommand::SplitBoth => self.set_edit_split(hwnd, 3),
             MenuCommand::ManuscriptDocument => self.make_manuscript_document(hwnd),
+            MenuCommand::PageMarginsBasic | MenuCommand::PageMarginsNarrow | MenuCommand::PageMarginsNormal | MenuCommand::PageMarginsWide
+            | MenuCommand::PageMarginsCustom | MenuCommand::SectionThreeColumns | MenuCommand::SectionLeftColumns
+            | MenuCommand::SectionRightColumns | MenuCommand::LineNumbersShow | MenuCommand::LineNumbersSkipParagraph
+            | MenuCommand::MoveToLeftColumn | MenuCommand::MoveToRightColumn | MenuCommand::InsertCurrentPageNumber
+            | MenuCommand::InsertPageCount | MenuCommand::InsertPageNumberOfCount | MenuCommand::InsertPageNumberDialog =>
+                self.run_section_tool(hwnd, command),
             MenuCommand::PagePortrait => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Portrait),
             MenuCommand::PageLandscape => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Landscape),
-            MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
-            MenuCommand::ShapeCurve => self.insert_body_shape(hwnd, 6),
-            MenuCommand::ShapeVerticalTextBox => self.insert_body_shape(hwnd, 7),
             MenuCommand::RefreshContents => self.refresh_body_contents(hwnd),
             MenuCommand::MarkContentsTitle => self.mark_body_contents(hwnd, false),
             MenuCommand::HideContents => self.mark_body_contents(hwnd, true),
@@ -463,6 +585,10 @@ impl WindowState {
             MenuCommand::NumberBulletDialog => self.open_number_bullet_dialog(hwnd, crate::bullet_dialog::Tab::Numbering),
             MenuCommand::HeaderFooterDialog => self.run_file_command(hwnd, FileCommand::HeaderFooterDialog),
             MenuCommand::SectionSettings => self.open_section_settings(hwnd),
+            MenuCommand::TextDirectionHorizontal => self.set_text_direction_here(hwnd, jueony_editor_native::TextDirection::Horizontal),
+            MenuCommand::TextDirectionRotatedLatin => self.set_text_direction_here(hwnd, jueony_editor_native::TextDirection::RotatedLatin),
+            MenuCommand::TextDirectionUprightLatin => self.set_text_direction_here(hwnd, jueony_editor_native::TextDirection::UprightLatin),
+            MenuCommand::TextDirectionSettings => self.open_text_direction(hwnd),
             MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::CloneBasicNumbering => self.clone_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
@@ -708,6 +834,19 @@ impl WindowState {
             | MenuCommand::PreviousCaretPosition | MenuCommand::NextCaretPosition | MenuCommand::ToggleBasicToolbar
             | MenuCommand::ToggleFormatToolbar | MenuCommand::CustomizeToolbars
             | MenuCommand::InsertMultiColumnBreak | MenuCommand::MultiColumnBreakDialog => self.run_hangul_menu_command(hwnd, command),
+            MenuCommand::HighlightText | MenuCommand::RemoveHighlight | MenuCommand::HighlightColour | MenuCommand::PreviousHighlight
+            | MenuCommand::NextHighlight | MenuCommand::NarrowerSpacing | MenuCommand::WiderSpacing | MenuCommand::NarrowerRatio
+            | MenuCommand::WiderRatio | MenuCommand::CharacterBorder | MenuCommand::Strikethrough | MenuCommand::TextColourBlack
+            | MenuCommand::TextColourRed | MenuCommand::TextColourBlue | MenuCommand::TextColourPurple | MenuCommand::TextColourGreen
+            | MenuCommand::TextColourYellow | MenuCommand::TextColourCyan | MenuCommand::TextColourWhite | MenuCommand::SingleLineInput
+            | MenuCommand::KeepWithNextParagraph | MenuCommand::ProtectParagraph | MenuCommand::ToggleNumbering | MenuCommand::ToggleBullet
+            | MenuCommand::TogglePictureBullet | MenuCommand::BulletDialog | MenuCommand::PictureBulletDialog | MenuCommand::InsertLineTabs
+            | MenuCommand::RemoveLineTabs | MenuCommand::StyleMadang | MenuCommand::InsertTableGrid | MenuCommand::ApplyStyle11
+            | MenuCommand::ApplyStyle12 | MenuCommand::ApplyStyle13 | MenuCommand::ApplyStyle14 | MenuCommand::ApplyStyle15
+            | MenuCommand::ApplyStyle16 | MenuCommand::ApplyStyle17 | MenuCommand::ApplyStyle18 | MenuCommand::ApplyStyle19
+            | MenuCommand::ApplyStyle20 => {
+                self.run_text_format_command(hwnd, command);
+            }
             MenuCommand::ShowProductLicense => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Product),
             MenuCommand::ShowThirdPartyNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::ThirdParty),
             MenuCommand::ShowEngineNotices => self.show_license_notice(hwnd, crate::license_notices::NoticeView::Engine),
@@ -739,7 +878,8 @@ impl WindowState {
         crate::document_menu::refresh_font_submenu(menu, fonts);
         MenuCommand::Paste.set_available(menu, preview.as_deref().is_some_and(|preview| {
             self.active_document_allows_cell_edit()
-                && WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                && (WindowsClipboard::paste_format().is_some_and(|format| preview.can_paste_format(format))
+                    || (!cfg!(test) && crate::clipboard::holds_anything() && preview.can_paste_piece()))
         }));
         let (last_caption, first_caption) = preview.as_deref().map_or((false, false), |preview| {
             if !self.active_document_allows_cell_edit() {
@@ -747,7 +887,8 @@ impl WindowState {
             }
             (preview.selected_caption_for_edit().is_ok(), preview.first_table_caption_for_edit().is_ok())
         });
-        MenuCommand::EditObjectCaption.set_available(menu, last_caption);
+        let numbered = preview.as_deref().is_some_and(|preview| matches!(preview.caption_state(), Some(Some(_))));
+        MenuCommand::EditObjectCaption.set_available(menu, last_caption || (numbered && self.active_document_allows_cell_edit()));
         MenuCommand::EditFirstTableCaption.set_available(menu, first_caption);
         let visible_endnote = preview.as_deref().is_some_and(|preview| {
             matches!(preview.body_note_for_edit(BodyNoteKind::Endnote), Ok(Some(_)))

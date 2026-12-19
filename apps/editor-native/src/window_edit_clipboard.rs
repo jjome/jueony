@@ -16,9 +16,10 @@ impl WindowState {
     }
 
     pub(super) fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
-        if command != ClipboardCommand::Cut && self.cell_view_active()
-            && !(command == ClipboardCommand::Copy && self.preview.borrow().selected_whole_table_for_copy().is_some())
-        {
+        // With nothing selected in a cell of an inner table there is nothing to copy.
+        if command != ClipboardCommand::Paste && self.preview.try_borrow().is_ok_and(|preview| {
+            preview.cell_view_active() && preview.clip_source().is_none()
+        }) {
             return;
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -31,6 +32,9 @@ impl WindowState {
             }
         }
         if command == ClipboardCommand::Paste && self.paste_copied_object(hwnd) {
+            return;
+        }
+        if command == ClipboardCommand::Paste && !self.paste_may_go_on(hwnd) {
             return;
         }
         let sequence = crate::clipboard_history::sequence();

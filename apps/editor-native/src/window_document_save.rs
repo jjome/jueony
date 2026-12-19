@@ -41,9 +41,17 @@ impl WindowState {
         }
         let first_save = self.preview.borrow().file_path().is_none();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
-        if matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
+        // The summary of a protected file can be read without its password, so no body text goes there.
+        let protected = self.preview.borrow().protection().open_password;
+        if !protected && matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
         }
+        if crate::phrases::preference(crate::phrases::REMOVE_PERSONAL)
+            && matches!(self.preview.borrow_mut().remove_personal_information(), Ok(true))
+        {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        }
+        self.preview.borrow_mut().prepare_compression(crate::phrases::preference(crate::phrases::COMPRESS));
         // 미리 보기 이미지 저장: page 1's thumbnail goes into the file this save writes.
         if crate::phrases::preference(crate::phrases::PREVIEW_IMAGE) && !self.preview.borrow_mut().store_preview_image() {
             self.set_notice(hwnd, "미리 보기 이미지를 만들지 못해 이전 미리 보기로 저장합니다.");
@@ -81,6 +89,11 @@ impl WindowState {
                 }
             }
             Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                // Other programs' formats: a copy; the document keeps its own file.
+                Ok(Some(path)) if file_dialog::office_formats::chosen_format(&path).is_some() => {
+                    let Some(format) = file_dialog::office_formats::chosen_format(&path) else { return false };
+                    return self.save_office_copy(hwnd, &path, format);
+                }
                 // 텍스트 문서 (*.txt): the body text; the document keeps its own file.
                 Ok(Some(path)) if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) => {
                     let written = self.preview.borrow().save_text_copy(&path, crate::phrases::text_save_code());
@@ -160,7 +173,13 @@ impl WindowState {
                 }
                 if first_save && crate::phrases::preference(crate::phrases::NEW_SAVE_PASSWORD) {
                     // 새 문서를 저장할 때 문서 암호 설정: the first save goes on to 문서 암호 설정.
-                    self.protect_original(hwnd);
+                    // After this save's own prompt ends.
+                    let _ = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
+                            WPARAM(MenuCommand::ProtectOriginal as usize), LPARAM(0),
+                        )
+                    };
                 }
                 true
             }

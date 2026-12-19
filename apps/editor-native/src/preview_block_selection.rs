@@ -306,17 +306,17 @@ impl Preview {
     }
 
     pub(crate) fn can_select_all_body(&self) -> bool {
-        self.select_all_body_edges().is_some()
+        self.select_all_body_edges().is_some() || self.cell_focus.is_some() || self.whole_body().is_some()
     }
 
     pub(crate) fn select_all_body(&mut self) -> bool {
-        let Some((start, end)) = self.select_all_body_edges() else { return false; };
+        let Some((start, end)) = self.select_all_body_edges() else { return self.select_everything(); };
         if start.paragraph.section != end.paragraph.section {
             self.select_read_only_body_span(end, start);
             return self.current_read_only_body_span().is_some_and(|span| span.anchor == start && span.caret == end);
         }
         if self.set_body_selection(end, start, true).is_none() {
-            return false;
+            return self.select_everything();
         }
         self.block_selection = None;
         true
@@ -368,7 +368,7 @@ impl Preview {
         }
     }
 
-    fn select_read_only_body_span(&mut self, caret: TextPosition, anchor: TextPosition) {
+    pub(super) fn select_read_only_body_span(&mut self, caret: TextPosition, anchor: TextPosition) {
         if self.current_read_only_body_span().is_some_and(|span| span.caret == caret && span.anchor == anchor) {
             return;
         }

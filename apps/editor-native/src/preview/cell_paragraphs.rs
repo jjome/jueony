@@ -25,7 +25,7 @@ fn same_cell(left: CellParagraph, right: CellParagraph) -> bool {
 }
 
 impl Preview {
-    fn cell_span_anchor(&self) -> Option<CellTextPosition> {
+    pub(super) fn cell_span_anchor(&self) -> Option<CellTextPosition> {
         let span = self.cell_span?;
         let focus = self.cell_focus?;
         (span.version == self.version && focus.caret == span.caret && focus.anchor.is_none()).then_some(span.anchor)
@@ -140,19 +140,20 @@ impl Preview {
         // Half-line steps cross wider line and paragraph spacing too.
         for step in 1..=8 {
             let offset = height * (0.5 + f64::from(step) * 0.5);
-            let y = if down { rect.y + offset } else { rect.y + height - offset };
-            if y <= bounds.y || y >= bounds.y + bounds.height {
+            let (x, y) = rect.point(rect.along(), if down { rect.line() + offset } else { rect.line() + height - offset });
+            if if rect.turned { x <= bounds.x || x >= bounds.x + bounds.width } else { y <= bounds.y || y >= bounds.y + bounds.height } {
                 break;
             }
-            let found = self.cell_hit(rect.x, y).filter(|next| {
+            let found = self.cell_hit(x, y).filter(|next| {
                 same_cell(next.paragraph, from.paragraph)
-                    && self.editor.cell_caret_rect(self.version, *next).is_ok_and(|line| (line.y - rect.y).abs() > height / 2.0)
+                    && self.editor.cell_caret_rect(self.version, *next).is_ok_and(|line| (line.line() - rect.line()).abs() > height / 2.0)
             });
             if let Some(found) = found {
                 // A probe in the gap between paragraphs finds the right line but not the right
                 // column; ask again through the middle of that line, as the body move does.
                 let line = self.editor.cell_caret_rect(self.version, found).ok()?;
-                let settled = self.cell_hit(rect.x, line.y + line.height / 2.0)
+                let (x, y) = rect.point(rect.along(), line.line() + line.height / 2.0);
+                let settled = self.cell_hit(x, y)
                     .filter(|settled| settled.paragraph == found.paragraph);
                 return Some(settled.unwrap_or(found));
             }
@@ -170,7 +171,7 @@ impl Preview {
         }
         let caret = self.cell_focus?.caret;
         let rect = self.editor.cell_caret_rect(self.version, caret).ok()?;
-        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned })
     }
 
     /// PageUp/PageDown in a cell: Hangul's `MovePageUp`·`MovePageDown` take the caret out of the
@@ -209,7 +210,7 @@ impl Preview {
         }
         self.set_cell_span(target, anchor)?;
         let rect = self.editor.cell_caret_rect(self.version, target).ok()?;
-        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned })
     }
 
     /// Home/End (and with Shift) in a cell: the start or end of the caret's line.
@@ -223,8 +224,10 @@ impl Preview {
             let bounds = page.table_cells.iter().chain(&page.merged_cells).find(|region| {
                 region.table == caret.paragraph.table && region.row == caret.paragraph.row && region.column == caret.paragraph.column
             })?.bounds;
-            let x = if end { bounds.x + bounds.width - 0.5 } else { bounds.x + 0.5 };
-            self.cell_hit(x, rect.y + rect.height / 2.0).filter(|hit| hit.paragraph == caret.paragraph)
+            let (start, length) = if rect.turned { (bounds.y, bounds.height) } else { (bounds.x, bounds.width) };
+            let along = if end { start + length - 0.5 } else { start + 0.5 };
+            let (x, y) = rect.point(along, rect.line() + rect.height / 2.0);
+            self.cell_hit(x, y).filter(|hit| hit.paragraph == caret.paragraph)
         })().or_else(|| {
             let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
             Some(CellTextPosition { byte: if end { text.len() } else { 0 }, ..caret })
@@ -258,7 +261,7 @@ impl Preview {
             self.set_cell_selection(target, target.byte)?;
         }
         let rect = self.editor.cell_caret_rect(self.version, target).ok()?;
-        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+        Some(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height, turned: rect.turned })
     }
 
     /// Deletes a block across the cell's paragraphs; false when there is none.

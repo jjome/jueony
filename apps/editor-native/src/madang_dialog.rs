@@ -28,6 +28,11 @@ const FOUND_LIST: u16 = 3323;
 const PREVIEW: u16 = 3340;
 const OPEN_FILE: u16 = 3341;
 const MANAGE: u16 = 3342;
+const FOLDER: u16 = 3343;
+/// The tab that searches; the others show one list, filled for each.
+const FIND_INDEX: usize = 3;
+/// Where 내 서식's folder is kept.
+pub(crate) const FOLDER_KEY: &str = "madang.folder";
 const PACKAGE_TAB: std::ops::RangeInclusive<u16> = 3300..=3319;
 const FIND_TAB: std::ops::RangeInclusive<u16> = 3320..=3339;
 /// LBN_SELCHANGE and LBN_DBLCLK.
@@ -40,13 +45,13 @@ static LAYOUT: Layout = Layout {
     height: 449,
     controls: &CONTROLS,
     decor: &[
-        Decor::Tabs { x: 26, y: 11, labels: &["문서마당 꾸러미", "서식 파일 찾기"] },
+        Decor::Tabs { x: 26, y: 11, labels: &["문서마당 꾸러미", "최근", "내 서식", "서식 파일 찾기"] },
         Decor::Frame([15, 40, 654, 354]),
         Decor::Frame([452, 87, 200, 290]),
     ],
 };
 
-static CONTROLS: [Control; 13] = [
+static CONTROLS: [Control; 14] = [
     c(OPEN, Kind::DefaultButton, [681, 11, 103, 28], "열기(&D)"),
     c(CANCEL, Kind::Button, [681, 45, 103, 28], "취소"),
     c(3300, Kind::Label, [40, 54, 150, 22], "서식 파일"),
@@ -60,6 +65,7 @@ static CONTROLS: [Control; 13] = [
     c(PREVIEW, Kind::Status, [460, 95, 184, 274], ""),
     c(OPEN_FILE, Kind::Button, [15, 403, 210, 26], "등록되지 않은 서식 파일 불러오기..."),
     c(MANAGE, Kind::Button, [233, 403, 130, 26], "업무 양식 관리..."),
+    c(FOLDER, Kind::Button, [371, 403, 130, 26], "내 서식 폴더..."),
 ];
 
 /// Where a listed template comes from.
@@ -71,6 +77,12 @@ pub(crate) enum MadangSource {
     PracticeLetter,
     /// The active 업무's template at this index.
     Business(usize),
+    /// Jueony's own template at this index of `own_templates::OWN_TEMPLATES`.
+    Own(usize),
+    /// 최근: a recent document, used as a template.
+    Recent(usize),
+    /// 내 서식: a file of the user's own folder.
+    Folder(usize),
 }
 
 /// One row of the list.
@@ -91,6 +103,8 @@ pub(crate) enum MadangChoice {
     OpenFile,
     /// 업무 양식 관리: the 기관 양식 catalog.
     Manage,
+    /// 내 서식 폴더: choose another folder, then show 문서마당 again.
+    Folder,
 }
 
 /// The list: Jueony's two basic templates, then the active 업무's, each `(name, detail)`.
@@ -116,6 +130,44 @@ pub(crate) fn madang_rows(workspace: Option<&str>, business: &[(String, String)]
     rows
 }
 
+/// 내 서식's folder (empty when none is chosen) and the documents in it, by name.
+pub(crate) fn folder_templates() -> (String, Vec<std::path::PathBuf>) {
+    let folder = crate::own_settings::text(FOLDER_KEY);
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(folder.trim()).into_iter().flatten().flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && crate::file_dialog::document_format(path).is_some()
+            && !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('~')))
+        .take(500).collect();
+    files.sort();
+    (folder, files)
+}
+
+/// The rows after `madang_rows`: Jueony's own templates, the recent documents and the files of
+/// the user's `folder`.
+pub(crate) fn more_rows(recent: &[std::path::PathBuf], folder: &str, mine: &[std::path::PathBuf]) -> Vec<MadangRow> {
+    let name = |path: &std::path::PathBuf| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let own = crate::own_templates::OWN_TEMPLATES.iter().enumerate().map(|(index, template)| MadangRow {
+        name: template.name.to_owned(), package: "Jueony 서식".to_owned(), detail: template.detail.to_owned(), source: MadangSource::Own(index),
+    });
+    let recent = recent.iter().enumerate().map(|(index, path)| MadangRow {
+        name: name(path), package: "최근 문서".to_owned(),
+        detail: format!("이 문서의 내용으로 새 문서를 엽니다.\r\n\r\n{}", path.display()), source: MadangSource::Recent(index),
+    });
+    let mine = mine.iter().enumerate().map(|(index, path)| MadangRow {
+        name: name(path), package: "내 서식".to_owned(), detail: format!("내 서식 폴더: {folder}\r\n\r\n{}", path.display()), source: MadangSource::Folder(index),
+    });
+    own.chain(recent).chain(mine).collect()
+}
+
+/// The tab whose list shows a row.
+fn tab_of(row: &MadangRow) -> usize {
+    match row.source {
+        MadangSource::Blank | MadangSource::PracticeLetter | MadangSource::Business(_) | MadangSource::Own(_) => 0,
+        MadangSource::Recent(_) => 1,
+        MadangSource::Folder(_) => 2,
+    }
+}
+
 /// 서식 파일 찾기: the rows whose name, package or detail holds every word of `query`, ignoring case.
 pub(crate) fn find_rows(rows: &[MadangRow], query: &str) -> Vec<usize> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -138,6 +190,8 @@ struct State {
     /// Shown under 미리 보기 when no 업무 is chosen.
     note: Option<String>,
     tab: Cell<usize>,
+    /// Row indices the first three tabs' list shows now.
+    listed: RefCell<Vec<usize>>,
     /// Row indices 서식 파일 찾기 lists.
     found: RefCell<Vec<usize>>,
     chosen: Cell<Option<MadangChoice>>,
@@ -145,7 +199,7 @@ struct State {
 
 /// Shows 문서마당 over `rows`; `note` explains a missing 업무.
 pub(crate) fn show(owner: HWND, rows: Vec<MadangRow>, note: Option<String>) -> Option<MadangChoice> {
-    let state = State { rows, note, tab: Cell::new(0), found: RefCell::new(Vec::new()), chosen: Cell::new(None) };
+    let state = State { rows, note, tab: Cell::new(0), listed: RefCell::new(Vec::new()), found: RefCell::new(Vec::new()), chosen: Cell::new(None) };
     let template = hd::template("문서마당", &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
     unsafe {
@@ -182,9 +236,10 @@ fn fill_list(window: HWND, id: u16, rows: &[MadangRow], indices: &[usize]) {
 
 /// The row the visible list has selected.
 fn selected(window: HWND, state: &State) -> Option<usize> {
-    let id = if state.tab.get() == 0 { PACKAGE_LIST } else { FOUND_LIST };
+    let searching = state.tab.get() == FIND_INDEX;
+    let id = if searching { FOUND_LIST } else { PACKAGE_LIST };
     let index = usize::try_from(unsafe { SendMessageW(item(window, id)?, LB_GETCURSEL, None, None) }.0).ok()?;
-    if state.tab.get() == 0 { Some(index).filter(|index| *index < state.rows.len()) } else { state.found.borrow().get(index).copied() }
+    if searching { state.found.borrow().get(index).copied() } else { state.listed.borrow().get(index).copied() }
 }
 
 fn show_selected(window: HWND, state: &State) {
@@ -192,6 +247,13 @@ fn show_selected(window: HWND, state: &State) {
     let mut detail = row.map(|row| row.detail.clone()).unwrap_or_default();
     if let Some(note) = state.note.as_deref().filter(|_| state.tab.get() == 0) {
         detail = if detail.is_empty() { note.to_owned() } else { format!("{detail}\r\n\r\n{note}") };
+    }
+    if row.is_none() {
+        match state.tab.get() {
+            1 => detail = "최근에 연 문서가 없습니다.".to_owned(),
+            2 => detail = "서식으로 쓸 HWP·HWPX 파일이 없습니다. 아래의 내 서식 폴더... 단추로 폴더를 고르세요.".to_owned(),
+            _ => {}
+        }
     }
     set_text(window, PREVIEW, &detail);
     if let Some(button) = item(window, OPEN) {
@@ -204,9 +266,14 @@ fn show_tab(window: HWND, state: &State, tab: usize) {
     for (index, ids) in [PACKAGE_TAB, FIND_TAB].into_iter().enumerate() {
         for id in ids {
             if let Some(control) = item(window, id) {
-                let _ = unsafe { ShowWindow(control, if index == tab { SW_SHOW } else { SW_HIDE }) };
+                let _ = unsafe { ShowWindow(control, if index == usize::from(tab == FIND_INDEX) { SW_SHOW } else { SW_HIDE }) };
             }
         }
+    }
+    if tab != FIND_INDEX {
+        let listed: Vec<usize> = (0..state.rows.len()).filter(|index| tab_of(&state.rows[*index]) == tab).collect();
+        fill_list(window, PACKAGE_LIST, &state.rows, &listed);
+        *state.listed.borrow_mut() = listed;
     }
     hd::set_active_tab(window, tab);
     show_selected(window, state);
@@ -232,8 +299,6 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         let Some(state) = (unsafe { (parameter.0 as *const State).as_ref() }) else { return 0 };
         let owner = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(window) }.ok();
         hd::place(window, owner, &LAYOUT);
-        let all: Vec<usize> = (0..state.rows.len()).collect();
-        fill_list(window, PACKAGE_LIST, &state.rows, &all);
         show_tab(window, state, 0);
         // `place` queues focus for the first field, which sits on the hidden 서식 파일 찾기 page;
         // this later WM_NEXTDLGCTL gives it to the list instead.
@@ -265,7 +330,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (OPEN, 0) | (PACKAGE_LIST | FOUND_LIST, DOUBLE) => {
                 // Enter in the 찾을 서식 파일 box searches, as Hangul's does.
                 let focus = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
-                if word.0 as u16 == OPEN && state.tab.get() == 1 && item(window, QUERY) == Some(focus) {
+                if word.0 as u16 == OPEN && state.tab.get() == FIND_INDEX && item(window, QUERY) == Some(focus) {
                     search(window, state);
                 } else if let Some(row) = selected(window, state).and_then(|index| state.rows.get(index)) {
                     finish(window, state, MadangChoice::Open(row.source));
@@ -275,6 +340,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (PACKAGE_LIST | FOUND_LIST, CHANGED) => show_selected(window, state),
             (OPEN_FILE, 0) => finish(window, state, MadangChoice::OpenFile),
             (MANAGE, 0) => finish(window, state, MadangChoice::Manage),
+            (FOLDER, 0) => finish(window, state, MadangChoice::Folder),
             _ => return 0,
         },
         _ => return 0,

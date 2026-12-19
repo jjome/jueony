@@ -1,5 +1,7 @@
 mod outline_scheme;
 mod memos;
+mod annotations;
+mod annotation_edits;
 mod fields;
 mod form_objects;
 mod hyperlinks;
@@ -10,6 +12,8 @@ mod compatible_document;
 #[cfg(test)]
 mod text_wrap;
 mod new_number;
+mod page_number_field;
+pub use page_number_field::PageNumberText;
 pub(crate) mod control_codes;
 mod character_conversion;
 pub use character_conversion::convert_characters;
@@ -35,11 +39,14 @@ pub use header_footer::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFo
 pub(crate) mod header_footer_view;
 pub(crate) mod story_evidence;
 mod master_page;
+mod story_screens;
+mod page_number_beside;
 mod page_background;
 mod page_background_png;
 pub(super) mod page_border_policy;
 pub(super) mod section_settings;
 mod section_selection;
+mod text_direction;
 mod numbering_preview;
 mod page_break;
 mod column_break;
@@ -51,6 +58,14 @@ mod parallel_columns;
 #[cfg(test)]
 mod parallel_objects;
 mod plain_character_shape;
+mod text_format;
+pub use text_format::{CharacterChange, CharacterLook, FormatTarget, ParagraphChange, ParagraphHead, ParagraphLook};
+mod style_set;
+pub use style_set::StyleSetEntry;
+mod list_definition;
+pub use list_definition::{NewList, NumberingSpec, NUMBER_FORMAT_COUNT};
+mod story_object;
+pub use story_object::StoryObject;
 mod notes;
 mod cell_endnote_view;
 pub(super) mod line_numbers;
@@ -58,6 +73,7 @@ pub(super) mod presentation;
 
 mod page_setup;
 mod section_tabs;
+mod section_content;
 mod section_merge;
 mod section_remove;
 pub(super) mod page_hide;
@@ -84,15 +100,34 @@ mod body_format_copy;
 mod cell_format_copy;
 mod ole_frame;
 pub use ole_frame::OleFrame;
+mod object_look;
+pub use object_look::{
+    ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow, ObjectTextBox,
+    PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
+mod object_turns;
+mod object_arrange;
+pub use object_arrange::ObjectAlignment;
 mod table_caption_create;
 mod table_placement_edit;
 mod table_flip;
+mod table_ops;
+mod table_shape;
 mod document_insert;
+pub(super) mod clip_piece;
+mod cell_properties;
+pub use cell_properties::{CellDiagonal, CellFill, CellLook, CellSettings, CellsAt, CellsEdit, CellsState, GalleryPart, TableGallery, TableMargins};
+mod object_caption;
+pub use object_caption::{CaptionEdit, CaptionPlace};
+pub use document_insert::DocumentInsertOptions;
+mod document_copies;
+pub use document_copies::{CopyPart, document_copy};
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;
 pub use page_border_fill::{PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture};
 pub use table_flip::TableFlip;
+pub use table_ops::{CellStart, TableGrid, TableGridCell, TableOp, TableOpOutcome, TableResize};
 pub use table_placement_edit::{TablePlacementState, TablePosition};
 mod body_form_table;
 pub use body_form_table::{FlatTableForm, FormSourceParagraph};
@@ -111,6 +146,7 @@ mod cell_fill;
 mod table_picture_fill;
 mod page_border_fill;
 mod mail_merge;
+pub mod document_security;
 mod table_formula_at;
 pub(crate) mod cell_formula;
 mod table_in_cell;
@@ -119,8 +155,12 @@ mod new_table_cell_shapes_tests;
 #[cfg(test)]
 mod text_to_table_tests;
 mod ole_object;
+mod page_objects;
+mod equation_edit;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
+mod document_details;
+pub use document_details::{DocumentFont, DocumentPictureFile};
 mod document_summary;
 pub use document_summary::DocumentSummary;
 pub use mail_merge::{MailMergeField, ADDRESS_BOOK_FIELDS as MAIL_MERGE_ADDRESS_FIELDS, address_book_command as mail_merge_address_command};
@@ -161,7 +201,9 @@ pub(crate) fn paragraph_holds_notes(paragraph: &Paragraph) -> bool {
 }
 pub(crate) mod cross_reference;
 mod note_shape;
+pub(super) mod object_geometry;
 mod object_group;
+mod shape_outlines;
 
 use ::rhwp::model::{
     control::Control,
@@ -392,7 +434,7 @@ impl EngineDocument {
     ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
         let resolved = resolve_typing_cell_paragraph(core, target)?;
-        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0 {
+        if resolved.cell.cell_protect() || resolved.cell.field_name.is_some() {
             return Err(EditDocumentError::UnsupportedContent);
         }
         if cell_fields::is_field_paragraph(resolved.paragraph) {
@@ -508,6 +550,9 @@ impl EngineDocument {
     }
 
     pub(super) fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
+        if let Some(done) = self.apply_beside_page_numbers(&edit) {
+            return done;
+        }
         match edit {
             DocumentEdit::ReplaceText { range, replacement } => {
                 self.replace_text(range, replacement)
@@ -832,7 +877,13 @@ impl EngineDocument {
                 return Ok(edit);
             }
         }
-        let original = typable_paragraph(&self.core, target, &range.bytes)?.text.as_str();
+        let owner = typable_paragraph(&self.core, target, &range.bytes)?;
+        // 쪽 번호 in the text: the ones the edit covers go, and text after one keeps clear of it.
+        let numbers = page_number_field::holds_numbers(owner).then(|| {
+            let place = |byte: usize| owner.text.get(..byte).map_or(0, |prefix| prefix.chars().count());
+            page_number_field::numbers_in(owner, place(range.bytes.start), place(range.bytes.end))
+        });
+        let original = owner.text.as_str();
         // Body typing also takes the core's line-break character (Shift+Enter, 강제 줄 나누기),
         // both as new text and in the text it replaces; other paths keep refusing it.
         let (before, selected) = if replacement.contains('\n') || original.get(range.bytes.clone()).is_some_and(|text| text.contains('\n')) {
@@ -871,6 +922,11 @@ impl EngineDocument {
                 if after_table && !body_paragraph(core, target).is_some_and(table_first_paragraph) {
                     return Err(EditDocumentError::EditFailed);
                 }
+                if let Some(gone) = &numbers {
+                    if page_number_field::settle(core, target, gone, start, Some(start)) {
+                        core.relayout_section_body_native(target.section);
+                    }
+                }
                 require_body_text(core, target, &expected)
             };
             if let Some(snapshot) = snapshot {
@@ -897,7 +953,7 @@ impl EngineDocument {
         let target = range.paragraph;
         let Some(paragraph) = body_paragraph(&self.core, target) else { return Ok(None) };
         let only_fields = paragraph.controls.iter().all(|control| {
-            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_))
         });
         let Some(at) = paragraph.text.get(..range.bytes.start).map(|prefix| prefix.chars().count()) else { return Ok(None) };
         let fields: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).collect();
@@ -1019,14 +1075,16 @@ impl EngineDocument {
             other => other?,
         };
         let inline_marks = |paragraph: &Paragraph| {
-            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))).count()
+            paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))).count()
         };
+        let numbered = page_number_field::holds_numbers(original);
         let original_marks = (inline_marks(original), original.field_ranges.len());
         let (prefix, suffix) = original
             .text
             .split_at_checked(at.byte)
             .ok_or(EditDocumentError::InvalidRange)?;
         let offset = prefix.chars().count();
+        let offset = if numbered { section_content::split_offset(original, offset) } else { offset };
         let prefix = prefix.to_owned();
         let suffix = suffix.to_owned();
         let original_count = self.core.document().sections[first.section].paragraphs.len();
@@ -1045,6 +1103,12 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             core.split_paragraph_native(first.section, first.paragraph, offset, next_meta)
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            if numbered {
+                let first_changed = page_number_field::settle(core, first, &[], 0, None);
+                if page_number_field::settle(core, next, &[], 0, None) || first_changed {
+                    core.relayout_section_body_native(first.section);
+                }
+            }
             if let Some((_, _, character)) = next_style {
                 core.set_char_shape_id_native(next.section, next.paragraph, 0, 0, u32::from(character))
                     .map_err(|_| EditDocumentError::EditFailed)?;
@@ -1088,7 +1152,9 @@ impl EngineDocument {
             ..first
         };
         let following = marked_paragraph(&self.core, next)?;
-        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)))
+        let numbered = page_number_field::holds_numbers(previous) || page_number_field::holds_numbers(following);
+        let joint = previous.text.chars().count();
+        if !following.controls.iter().all(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_)))
             || following.column_type != ColumnBreakType::None
             || following.raw_break_type != 0
             || following.numbering_restart.is_some()
@@ -1110,6 +1176,9 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             core.merge_paragraph_native(first.section, next.paragraph)
                 .map_err(|_| EditDocumentError::EditFailed)?;
+            if numbered && page_number_field::settle(core, first, &[], 0, Some(joint)) {
+                core.relayout_section_body_native(first.section);
+            }
             let paragraphs = &core.document().sections[first.section].paragraphs;
             if paragraphs.len() != original_count - 1 || paragraphs[first.paragraph].text != expected
                 || inline_mark_count(&paragraphs[first.paragraph]) != marks
@@ -1134,10 +1203,15 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)?
             .chars()
             .count();
-        self.atomic_edit(|core| {
-            core.insert_comment_at_cursor_v1(target.section, target.paragraph, start, text, author)
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            Ok(())
+        let refused = |text: &str| text.is_empty() || text.chars().any(char::is_control);
+        if refused(text) || refused(author) || text.encode_utf16().count() > 4000 {
+            return Err(EditDocumentError::EditFailed);
+        }
+        let _ = start;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64 / 100);
+        self.edit_annotation(&crate::AnnotationEdit::InsertMemo {
+            paragraph: crate::CommentParagraph::Body(target), bytes: at.byte..at.byte, word: false, text: text.to_owned(), author: author.to_owned(),
+            created: now + 116_444_736_000_000_000,
         })?;
         Ok(AppliedEdit {
             changed: true,
@@ -1391,13 +1465,16 @@ impl EngineDocument {
             simple_shapes: Vec::new(),
             simple_shape_owners: Vec::new(),
             rules: Vec::new(), paragraph_patterns: Vec::new(),
+            drawings: crate::PageDrawings::default(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
         trim_tab_leaders(&mut page.text);
         if include_content {
+            shape_outlines::draw_remaining(&self.core, &tree.root, &mut page);
             // Cell text boxes may lie under table cells, where the hit clip above stops.
             cell_text_box::collect_cell_text_boxes(&self.core, &tree.root, size, 0, &mut page.cell_text_boxes);
+            page_objects::collect(&self.core, &tree.root, &mut page);
         }
         Ok(page)
     }
@@ -1409,6 +1486,7 @@ impl EngineDocument {
             || !(notes::supports_body_caret(paragraph)
                 || fields::supports_body_caret(paragraph)
                 || form_objects::supports_body_caret(paragraph)
+                || page_number_field::supports_body_caret(paragraph)
                 || table_first_paragraph(paragraph))
         {
             return Err(CaretRectError::UnsupportedContent);
@@ -1605,9 +1683,7 @@ impl EngineDocument {
     }
 
     fn check_encode_format(&self, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
-        if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| {
-            section.section_def.line_numbers != Default::default()
-        }) {
+        if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| section.section_def.vertical_header) {
             return Err(EncodeDocumentError::ContentLoss);
         }
         if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
@@ -1964,6 +2040,11 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     let x: f64 = scalar_json_field(fields.next()?, "\"x\"")?;
     let y: f64 = scalar_json_field(fields.next()?, "\"y\"")?;
     let height: f64 = scalar_json_field(fields.next()?, "\"height\"")?;
+    // A caret of vertical text says so after the four.
+    let turned = match fields.next() {
+        Some(field) => scalar_json_field::<bool>(field, "\"turned\"")?,
+        None => false,
+    };
     if fields.next().is_some()
         || !x.is_finite()
         || !y.is_finite()
@@ -1972,7 +2053,7 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     {
         return None;
     }
-    Some(CaretRect { page_index, x, y, height })
+    Some(CaretRect { page_index, x, y, height, turned })
 }
 
 fn scalar_json_field<T: std::str::FromStr>(field: &str, expected_name: &str) -> Option<T> {
@@ -2241,7 +2322,9 @@ fn only_rubies(paragraph: &Paragraph) -> bool {
 fn only_inline_marks(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
         && paragraph.controls.iter().all(|control| matches!(control,
-            Control::Ruby(_) | Control::CharOverlap(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)))
+            Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_) | Control::HiddenComment(_) | Control::Footnote(_) | Control::Endnote(_)
+                // Objects put in a cell: the core keeps each at its place as text changes beside it.
+                | Control::Picture(_) | Control::Shape(_) | Control::Equation(_) | Control::Form(_)))
 }
 
 /// A cell paragraph with text around one calculation field, as Hangul's 쉬운 계산식 leaves a cell
@@ -2414,8 +2497,8 @@ fn typable_paragraph<'a>(
     }
     let only_fields = paragraph.controls.iter().all(|control| {
         // A 숨은 설명 takes no room on the line: text is typed beside it as beside a 글자 겹치기.
-        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_)
-            | Control::HiddenComment(_))
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_)
+            | Control::HiddenComment(_) | Control::AutoNumber(_))
     });
     let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
     let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
@@ -2423,7 +2506,9 @@ fn typable_paragraph<'a>(
     };
     // Keep one character of distance from each field so the core never has to decide
     // whether new text belongs inside or outside it.
-    let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx);
+    let clear = paragraph.field_ranges.iter().all(|field| end < field.start_char_idx || start > field.end_char_idx
+        // The text a memo is over is typed in as any other, inside it.
+        || (start > field.start_char_idx && end < field.end_char_idx && paragraph.controls.get(field.control_idx).is_some_and(memos::is_memo_control)));
     (only_fields && clear && form_objects::edit_keeps_forms(paragraph, start, end) && !has_unmapped_paragraph_metadata(paragraph)).then_some(paragraph)
         .ok_or(EditDocumentError::UnsupportedContent)
 }
@@ -2443,7 +2528,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
         Err(EditDocumentError::UnsupportedContent) => {
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
             let marked = paragraph.controls.iter().all(|control| {
-                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))
+                matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))
             }) && !has_unmapped_paragraph_metadata(paragraph) && !paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t');
             marked.then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
         }
@@ -2452,7 +2537,7 @@ fn marked_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Parag
 }
 
 fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
-    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_))).count(), paragraph.field_ranges.len())
+    (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))).count(), paragraph.field_ranges.len())
 }
 
 /// The paragraph a table sits in: one table before all of its text and no other content
@@ -2573,7 +2658,7 @@ fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat 
 fn clickable_annotated_paragraph(paragraph: &Paragraph) -> bool {
     let no_notes = !paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
     !has_unmapped_paragraph_metadata(paragraph)
-        && (fields::supports_body_caret(paragraph) || form_objects::supports_body_caret(paragraph) || (no_notes && notes::supports_body_caret(paragraph)))
+        && (fields::supports_body_caret(paragraph) || form_objects::supports_body_caret(paragraph) || (no_notes && page_number_field::supports_body_caret(paragraph)) || (no_notes && notes::supports_body_caret(paragraph)))
 }
 
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
@@ -2718,9 +2803,8 @@ fn collect_preview(
     let mut story = None;
     let mut rotated_story = None;
     match &node.node_type {
-        // Vertical text comes one upright character per run, placed in its own box, so it is
-        // drawn like any other run; rotated characters are left out.
-        RenderNodeType::TextRun(run) if include_content && run.rotation == 0.0 => {
+        // Vertical text comes one character per run, each in its place in the column.
+        RenderNodeType::TextRun(run) if include_content && (run.rotation == 0.0 || run.is_vertical) => {
             let text = run.display_or_text();
             if let Some(overlap) = run.char_overlap.as_ref().filter(|_| !run.text.is_empty() && page.simple_shapes.len() < 4096) {
                 // 글자 겹치기: its shape under the letters, each letter where Hangul draws it.
@@ -3020,6 +3104,9 @@ fn collect_preview(
     let (first_run, first_mark) = (page.text.len(), page.note_marks.len());
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
+    }
+    if include_content && page.text.len() > first_run && page_objects::paints_text(node) {
+        page.drawings.own_text.push((first_run, page.text.len()));
     }
     if let Some(drop) = line_drop {
         for run in page.text[first_run..].iter_mut().chain(&mut page.note_marks[first_mark..]) {

@@ -60,7 +60,7 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let sd = &section.section_def;
-        if sd.text_direction != 0 || sd.hide_empty_line || sd.hide_header || sd.hide_footer
+        if sd.hide_empty_line || sd.hide_header || sd.hide_footer
             || sd.hide_master_page || sd.hide_border || sd.hide_fill || sd.first_page_border || sd.first_page_fill
             || sd.page_num != 0 || sd.page_num_type != 0 || sd.line_numbers != Default::default()
             || !sd.master_pages.is_empty() || !sd.extra_child_records.is_empty()
@@ -578,7 +578,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[at.paragraph.section];
         let settings = self.section_page_setup(at.paragraph.section).map_err(|_| PictureError::InvalidSize)?;
-        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0
+        if !super::page_setup::valid_geometry(settings)
             || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
                 matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
             })
@@ -710,7 +710,7 @@ pub(super) fn preview_picture(
     };
     if *budget == 0 || !full_image || image.fill_mode.is_some() || image.transform.has_transform()
         || !matches!(image.effect, ImageEffect::RealPic) || image.opacity != 1.0
-        || image.brightness != 0 || image.contrast != 0 || image.header_footer_ref.is_some()
+        || image.brightness != 0 || image.contrast != 0 || image.effects.is_some() || image.header_footer_ref.is_some()
         || image.cell_context.is_some() || image.cell_index.is_some() || image.external_path.is_some()
     {
         return None;

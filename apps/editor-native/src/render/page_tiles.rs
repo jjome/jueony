@@ -18,7 +18,7 @@ pub(crate) struct TilePage {
     pub(crate) paragraph_marks: Vec<[f32; 3]>,
     pub(crate) quick_marks: Vec<([f32; 3], char)>,
     pub(crate) field_guides: Vec<([f32; 3], String)>,
-    pub(crate) memos: Vec<([f32; 3], String)>,
+    pub(crate) memos: crate::memo_boxes::AnnotationMarks,
     pub(crate) form_marks: Vec<([f32; 4], u8, String, bool)>,
     pub(crate) control_marks: Vec<([f32; 3], String)>,
     pub(crate) change_marks: crate::preview::ChangeMarks,
@@ -105,7 +105,7 @@ impl Surface {
             std::mem::swap(&mut self.pictures, &mut pictures);
             std::mem::swap(&mut self.page_background, &mut background);
             result = self.paint(
-                formats, status_format, &frame, tile.top, tile.left, tile.width, None, (index, passes),
+                formats, status_format, &frame, &mut story_backdrop::StoryBackdropPaint::default(), tile.top, tile.left, tile.width, None, (index, passes),
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
                 None,
             ).map(drop);

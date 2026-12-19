@@ -22,19 +22,36 @@ pub use rhwp::presentation::{
     EFFECT_NAMES as PRESENTATION_EFFECT_NAMES, IMAGE_MODE_NAMES as PRESENTATION_IMAGE_MODES, PRESENTATION_SHOW_TIME,
 };
 
+mod annotation_types;
+pub use annotation_types::*;
+
 mod rhwp;
+mod story_screens;
+pub use story_screens::{EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
+pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind as GeometryKind};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
-pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
+pub use rhwp::{CaptionEdit, CaptionPlace, CellDiagonal, CellFill, CellLook, CellSettings, CellsAt, CellsEdit, CellsState, GalleryPart, TableGallery, TableMargins};
+pub use rhwp::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
+pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, CellStart, TableGrid, TableGridCell, TableOp, TableOpOutcome, TableResize, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
+pub use rhwp::{DocumentInsertOptions, PageNumberText};
+pub use rhwp::{DocumentFont, DocumentPictureFile};
 pub use rhwp::DocumentSummary;
+pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
+pub use rhwp::{CopyPart, document_copy};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
 pub use rhwp::convert_characters;
+pub use rhwp::{CharacterChange, CharacterLook, FormatTarget, NewList, NumberingSpec, ParagraphChange, ParagraphHead, ParagraphLook, StoryObject, StyleSetEntry, NUMBER_FORMAT_COUNT};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
+pub use rhwp::clip_piece::{ClipContent, ClipPiece, ClipPlace, ClipSource, ClipSpot, ClipTable, ShapeCopyParts, SpanFormat};
 pub use rhwp::page_paper_paste::BodyPagePaperPaste;
 
 pub use rhwp::table_projection::{
@@ -50,6 +67,29 @@ use std::ops::Range;
 pub struct NestedCellAddress {
     pub anchor: BodyParagraph,
     pub path: Vec<CellPathStep>,
+}
+
+/// 글자 방향.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextDirection {
+    /// 가로쓰기.
+    Horizontal,
+    /// 세로쓰기, 영문 눕힘.
+    RotatedLatin,
+    /// 세로쓰기, 영문 세움.
+    UprightLatin,
+}
+
+/// 글자 방향 설정's 적용 범위.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SectionDirectionScope {
+    /// The sections from the first to the last, both included.
+    Sections(usize, usize),
+    Document,
+    /// 새 구역으로: split at the position, and the part after it.
+    NewSection(TextPosition),
+    /// 선택된 문자열: the block as a section of its own.
+    SelectedText(TextPosition, TextPosition),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -995,6 +1035,9 @@ pub enum CommentParagraph {
     Body(BodyParagraph),
     Story(StoryParagraph),
     NestedCell(NestedCellAddress),
+    /// No paragraph but a whole 바탕쪽 or 머리말/꼬리말, edited on a screen as a 숨은 설명 is: it is its
+    /// own only "comment", control 0.
+    Whole(EditedStory),
 }
 
 /// A table directly inside a paragraph of an unmerged body-table cell.
@@ -1663,6 +1706,16 @@ pub struct CaretRect {
     pub x: f64,
     pub y: f64,
     pub height: f64,
+    /// A caret of vertical text: a level bar from (`x`, `y`) `height` long, lines following one
+    /// another from right to left.
+    pub turned: bool,
+}
+
+impl CaretRect {
+    /// The right and bottom ends of the bar.
+    pub(crate) fn end(self) -> (f64, f64) {
+        if self.turned { (self.x + self.height, self.y) } else { (self.x, self.y + self.height) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1715,6 +1768,87 @@ pub struct Page {
     /// 문단 무늬: the box, the pattern (1 가로줄, 2 세로줄, 3 역대각선, 4 대각선, 5 십자, 6 격자) and
     /// its colour, drawn over the box's background.
     pub paragraph_patterns: Vec<(Rect, u8, [u8; 3])>,
+    /// The page's objects, and what its drawing objects paint.
+    pub drawings: PageDrawings,
+}
+
+pub use ::rhwp::renderer::object_ink::{InkCommand, InkPaint, InkSegment, InkStroke};
+
+/// One step down from a paragraph: the control, its cell (0 for a text box or note) and the
+/// paragraph in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectStep {
+    pub control: usize,
+    pub cell: usize,
+    pub paragraph: usize,
+}
+
+/// Where an object is: a body paragraph, the steps down through cells, text boxes and notes,
+/// and the object's control in the paragraph reached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPath {
+    pub section: usize,
+    pub paragraph: usize,
+    pub steps: Vec<ObjectStep>,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageObjectKind {
+    Table,
+    Picture,
+    Equation,
+    Chart,
+    Ole,
+    Group,
+    TextArt,
+    TextBox,
+    Rectangle,
+    /// 타원, 직선, 호, 다각형, 곡선 or 연결선.
+    Shape,
+    Form,
+}
+
+/// An object on a page, wherever it is, with the box it takes there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageObject {
+    pub path: ObjectPath,
+    pub kind: PageObjectKind,
+    pub bounds: Rect,
+}
+
+/// A drawing object as painted, in page DIPs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageDrawing {
+    /// Its control when it is directly in the body.
+    pub owner: Option<BodyObjectAddress>,
+    /// 0 behind the text, 1 with it, 2 in front of it.
+    pub plane: u8,
+    pub clip: Option<Rect>,
+    pub bounds: Rect,
+    /// A picture, which 보기 > 그림 can hide.
+    pub picture: bool,
+    /// Painted from `Page::pictures` at this place in the order; `ink` is empty.
+    pub native: bool,
+    pub ink: std::sync::Arc<Vec<InkCommand>>,
+}
+
+/// Pages compare equal whatever this holds: it only says again, for painting and choosing, what
+/// the page's document already has.
+impl PartialEq for PageDrawings {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PageDrawings {
+    /// In painting order.
+    pub items: Vec<PageDrawing>,
+    /// Every object of the page, an object in another after it.
+    pub objects: Vec<PageObject>,
+    /// Ranges of `Page::text` the drawings paint themselves (text in turned shapes).
+    pub own_text: Vec<(usize, usize)>,
 }
 
 /// A straight line in page DIPs, in one of the engine's dash styles.
@@ -1973,6 +2107,9 @@ pub struct RunEffects {
     pub lines: Vec<RunStroke>,
     /// 강조점.
     pub marks: Vec<RunMark>,
+    /// A character of vertical text, whose `bounds` are its place in the column: 1 upright, 2
+    /// lying on its side (turned a quarter to the right). Its middle is the place's middle.
+    pub vertical: u8,
 }
 
 /// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.
@@ -3022,10 +3159,31 @@ impl Document {
         self.inner.ungroup_body_object(object)
     }
 
+    /// What a body object is for the pointer: its kind, size, turn and what may be done to it.
+    pub fn object_geometry(&self, object: BodyObjectAddress) -> Option<ObjectGeometry> {
+        self.inner.object_geometry(object)
+    }
+
+    /// The points of an unturned line, 연결선, 다각형 or 곡선 on the paper (HWPUNIT), and whether
+    /// the figure is closed.
+    pub fn object_points(&self, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.inner.object_points(object)
+    }
+
+    /// Moves, resizes, turns, reshapes or draws body objects as one edit; the objects to choose.
+    pub fn edit_object_geometry(&mut self, edit: &ObjectEdit) -> Result<Vec<BodyObjectAddress>, EditDocumentError> {
+        self.inner.edit_object_geometry(edit)
+    }
+
     /// 개체 선택's drawing objects on `page`: body drawing objects, pictures and groups, with
     /// their page bounds and whether each is a group.
     pub fn page_drawing_objects(&self, page: u32) -> Vec<(BodyObjectAddress, Rect, bool)> {
         self.inner.page_drawing_objects(page)
+    }
+
+    /// What the object at `path` is; `None` when there is none.
+    pub fn object_kind(&self, path: &ObjectPath) -> Option<PageObjectKind> {
+        self.inner.object_kind(path)
     }
 
     /// How many body objects are 보호 (locked).
@@ -3617,6 +3775,41 @@ impl Document {
         self.inner.delete_body_bookmark(address)
     }
 
+    /// Every memo of the body, table cells and text boxes, in reading order.
+    pub fn memo_views(&self) -> Vec<MemoView> {
+        self.inner.memo_views()
+    }
+
+    /// The memos whose text is drawn on a page, with the boxes of that text.
+    pub fn page_memos(&self, page_index: u32) -> Vec<(MemoView, Vec<Rect>)> {
+        self.inner.page_memos(page_index)
+    }
+
+    /// Every 각주 and 미주 of the body, table cells and text boxes, in reading order.
+    pub fn note_views(&self) -> Vec<NoteView> {
+        self.inner.note_views()
+    }
+
+    /// Every 양식 개체 of the body, table cells and text boxes, in reading order.
+    pub fn form_views(&self) -> Vec<FormView> {
+        self.inner.form_views()
+    }
+
+    /// The 양식 개체 drawn on a page.
+    pub fn page_forms(&self, page_index: u32) -> Vec<PlacedControl> {
+        self.inner.page_forms(page_index)
+    }
+
+    /// The font, size (1/100 pt), 진하게 and 기울임 of a 양식 개체.
+    pub fn form_font(&self, place: &ControlPlace) -> Option<(String, i32, bool, bool)> {
+        self.inner.form_font(place)
+    }
+
+    /// One change to memos, notes or form objects.
+    pub fn edit_annotation(&mut self, edit: &AnnotationEdit) -> Result<(), EditDocumentError> {
+        self.inner.edit_annotation(edit)
+    }
+
     pub fn body_memos(&self) -> Result<Vec<BodyMemo>, BodyMemoError> {
         self.inner.body_memos()
     }
@@ -4078,6 +4271,21 @@ impl Document {
         self.inner.create_table_caption(table, text)
     }
 
+    /// Where an object's caption stands; `None` without one.
+    pub fn caption_place(&self, object: BodyObjectAddress) -> Result<Option<CaptionPlace>, EditDocumentError> {
+        self.inner.caption_place(object)
+    }
+
+    /// The caption's paragraphs with their automatic numbers in them.
+    pub fn caption_lines(&self, object: BodyObjectAddress) -> Result<Vec<String>, EditDocumentError> {
+        self.inner.caption_lines(object)
+    }
+
+    /// Makes, moves, numbers, rewrites or takes away an object's caption; false when nothing changed.
+    pub fn edit_caption(&mut self, object: BodyObjectAddress, edit: &CaptionEdit) -> Result<bool, EditDocumentError> {
+        self.inner.edit_caption(object, edit)
+    }
+
     /// 캡션 넣기 on a body table, picture, equation or drawn shape that has no caption: one
     /// paragraph under it in the 캡션 style. An empty `text` reads as Hangul's default, 표, 그림
     /// or 수식 by the object's 번호 종류 and its number among captions of that kind.
@@ -4307,6 +4515,65 @@ impl Document {
     /// 머리말/꼬리말 and 각주/미주 whose controls the block holds, whole (measured 12-16).
     pub fn conversion_paragraphs(&self, scope: &ConversionScope) -> Result<Vec<ConversionParagraph>, EditDocumentError> {
         self.inner.conversion_paragraphs(scope)
+    }
+
+    /// The character shape where `target` starts, in any story.
+    pub fn character_look(&self, target: &FormatTarget) -> Result<CharacterLook, EditDocumentError> {
+        self.inner.character_look(target)
+    }
+
+    /// The paragraph shape where `target` starts, in any story.
+    pub fn paragraph_look(&self, target: &FormatTarget) -> Result<ParagraphLook, EditDocumentError> {
+        self.inner.paragraph_look(target)
+    }
+
+    /// Every paragraph `target` reaches, with the bytes taken.
+    pub fn format_places(&self, target: &FormatTarget) -> Result<Vec<(ConversionPlace, Range<usize>)>, EditDocumentError> {
+        self.inner.format_places(target)
+    }
+
+    /// Changes the character and paragraph settings of everything `target` reaches, as one edit;
+    /// false when nothing was left to change.
+    pub fn change_format(
+        &mut self, target: &FormatTarget, characters: &CharacterChange, paragraphs: &ParagraphChange,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.change_format(target, characters, paragraphs)
+    }
+
+    /// Every run of highlighted text in the body and in the cells of body tables, in text order.
+    pub fn highlighted_runs(&self) -> Vec<(DocumentSourceLocation, Range<usize>)> {
+        self.inner.highlighted_runs()
+    }
+
+    /// 탭 넣기 (`add`) or 탭 빼기 at the start of every paragraph of `places`, as one edit.
+    pub fn tab_paragraphs(&mut self, places: &[ConversionPlace], add: bool) -> Result<bool, EditDocumentError> {
+        self.inner.tab_paragraphs(places, add)
+    }
+
+    /// Adds a new numbering or bullet and puts it on every paragraph `target` reaches, as one edit.
+    pub fn give_new_list(&mut self, target: &FormatTarget, list: &NewList) -> Result<bool, EditDocumentError> {
+        self.inner.give_new_list(target, list)
+    }
+
+    /// 스타일마당: puts a set of paragraph styles over the document's, as one edit.
+    pub fn apply_style_set(&mut self, entries: &[StyleSetEntry]) -> Result<bool, EditDocumentError> {
+        self.inner.apply_style_set(entries)
+    }
+
+    /// The seven first levels of numbering `id` (1-based).
+    pub fn numbering_spec(&self, id: u16) -> Option<NumberingSpec> {
+        self.inner.numbering_spec(id)
+    }
+
+    /// The document's picture bullets: each one's number (1-based) and the stored picture.
+    pub fn picture_bullets(&self) -> Vec<(u16, Vec<u8>)> {
+        self.inner.picture_bullets()
+    }
+
+    /// Puts a picture, shape, form object or field in a paragraph outside the body (a table's
+    /// cell, a text box, a 머리말/꼬리말 or a note), as one edit; returns the byte after it.
+    pub fn insert_in_story(&mut self, place: &ConversionPlace, byte: usize, object: StoryObject<'_>) -> Result<usize, EditDocumentError> {
+        self.inner.insert_in_story(place, byte, object)
     }
 
     /// Each cell's (row, column, [left, right, top, bottom] has a border line) of a body table.
@@ -4956,6 +5223,11 @@ impl Document {
         self.inner.export_html(title)
     }
 
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    pub fn conversion_hwpx(&self) -> Option<Vec<u8>> {
+        self.inner.conversion_hwpx()
+    }
+
     /// 개체 설명문: the description a body picture, table or drawing object carries; none when
     /// it has none or the address holds no object.
     pub fn body_object_description(&self, address: BodyObjectAddress) -> Option<String> {
@@ -5088,6 +5360,27 @@ impl Document {
         self.inner.replace_inline_equation_script(format, page, owner, original, script)
     }
 
+    /// 수식 at `byte` of a body, cell, text box, 머리말/꼬리말, note or nested cell paragraph; its
+    /// control index.
+    pub fn insert_equation_in(&mut self, place: &CommentParagraph, byte: usize, script: &str) -> Result<usize, EditDocumentError> {
+        self.inner.insert_equation_in(place, byte, script)
+    }
+
+    /// The script of the equation at `path`.
+    pub fn equation_script(&self, path: &ObjectPath) -> Option<&str> {
+        self.inner.equation_script(path)
+    }
+
+    /// The equation at `path` takes `script`, or goes away with `None`. False when nothing changed.
+    pub fn set_equation_script(&mut self, path: &ObjectPath, script: Option<&str>) -> Result<bool, EditDocumentError> {
+        self.inner.set_equation_script(path, script)
+    }
+
+    /// The equations right at `byte` of the paragraph `place`, in order.
+    pub fn equations_at(&self, place: &CommentParagraph, byte: usize) -> Vec<ObjectPath> {
+        self.inner.equations_at(place, byte)
+    }
+
     pub fn insert_clipboard_equation(
         &mut self, at: TextPosition, format: DocumentFormat, script: &str,
     ) -> Result<(), EditDocumentError> {
@@ -5115,6 +5408,16 @@ impl Document {
     /// Makes a table a label sheet: borderless cells that write from the top; false when it already was one.
     pub fn make_label_table(&mut self, table: TableAddress) -> Result<bool, EditDocumentError> {
         self.inner.make_label_table(table)
+    }
+
+    /// What a rectangle of cells looks like and how it is set.
+    pub fn cells_state(&self, at: &CellsAt) -> Result<CellsState, EditDocumentError> {
+        self.inner.cells_state(at)
+    }
+
+    /// 셀 테두리/배경, 셀 속성, 셀 정렬, 여백 and 표마당 on a rectangle of cells; false when nothing changed.
+    pub fn edit_cells(&mut self, at: &CellsAt, edits: &[CellsEdit]) -> Result<bool, EditDocumentError> {
+        self.inner.edit_cells_together(at, edits)
     }
 
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.
@@ -5221,6 +5524,61 @@ impl Document {
         self.inner.set_ole_object_frame(object, frame)
     }
 
+    /// 개체 속성 of any body drawing object, text box, picture, group, equation or OLE object.
+    pub fn object_look(&self, object: BodyObjectAddress) -> Option<ObjectLook> {
+        self.inner.object_look(object)
+    }
+
+    /// The picture a shape is filled with.
+    pub fn object_fill_picture(&self, object: BodyObjectAddress) -> Option<Vec<u8>> {
+        self.inner.object_fill_picture(object)
+    }
+
+    /// The object in front of all others in a section: the one just inserted.
+    pub fn front_object(&self, section: usize) -> Option<BodyObjectAddress> {
+        self.inner.front_object(section)
+    }
+
+    /// Gives body objects their looks as one edit; not changed when all had them already.
+    pub fn set_object_looks(&mut self, looks: &[(BodyObjectAddress, ObjectLook)]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_object_looks(looks)
+    }
+
+    /// 앞으로, 뒤로, 맨 앞으로, 맨 뒤로 for body objects of one section together.
+    pub fn reorder_objects(&mut self, objects: &[BodyObjectAddress], order: ObjectOrder) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.reorder_objects(objects, order)
+    }
+
+    /// 맞춤 and 간격 동일 for body objects laid out on `page`.
+    pub fn align_objects(&mut self, page: u32, objects: &[BodyObjectAddress], how: ObjectAlignment) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.align_objects(page, objects, how)
+    }
+
+    /// 도형에 글자 넣기: an empty text box in a shape.
+    pub fn add_shape_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.add_shape_text_box(object)
+    }
+
+    /// 글상자 속성 없애기: the shape without its text box.
+    pub fn remove_shape_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.remove_shape_text_box(object)
+    }
+
+    /// 글상자 연결: the text of `from` goes on in the empty box `to`.
+    pub fn link_text_boxes(&mut self, from: BodyObjectAddress, to: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.link_text_boxes(from, to)
+    }
+
+    /// 글상자 연결 끊기 after `object`.
+    pub fn unlink_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.unlink_text_box(object)
+    }
+
+    /// 이전 글상자 and 다음 글상자 of a linked text box.
+    pub fn linked_text_boxes(&self, object: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
+        self.inner.linked_text_boxes(object)
+    }
+
     /// 아이콘으로 표시 (or the content again) for the body OLE object at `object`.
     pub fn set_ole_object_icon(&mut self, object: BodyObjectAddress, icon: bool) -> Result<(), EditDocumentError> {
         self.inner.set_ole_object_icon(object, icon)
@@ -5280,9 +5638,75 @@ impl Document {
         self.inner.insert_document(at, bytes)
     }
 
+    /// A copied piece of this document in every clipboard form; the document stays as it is.
+    pub fn clip_piece(&self, source: &ClipSource) -> Result<ClipPiece, EditDocumentError> {
+        self.inner.clip_piece(source)
+    }
+
+    /// Puts a copied piece, another document or HTML at `place`; returns the caret after it.
+    pub fn clip_paste(&mut self, content: ClipContent<'_>, place: &ClipPlace) -> Result<ClipSpot, EditDocumentError> {
+        self.inner.clip_paste(content, place)
+    }
+
+    /// Takes what `source` names out, with the objects and notes in it; returns the caret left.
+    pub fn clip_delete(&mut self, source: &ClipSource) -> Result<ClipSpot, EditDocumentError> {
+        self.inner.clip_delete(source)
+    }
+
+    /// Formats a body selection, whatever objects it holds, as one edit.
+    pub fn clip_format(&mut self, start: &ClipSpot, end: &ClipSpot, format: &SpanFormat) -> Result<(), EditDocumentError> {
+        self.inner.clip_format(start, end, format)
+    }
+
+    /// 모양 복사: a sample of the letter at `at`, with `cell` also of the cell around it.
+    pub fn clip_shape_sample(&self, at: &ClipSpot, cell: bool) -> Result<Vec<u8>, EditDocumentError> {
+        self.inner.clip_shape_sample(at, cell)
+    }
+
+    /// 모양 붙이기: puts the shapes of a sample on the text or cells of `target`.
+    pub fn clip_apply_shapes(&mut self, sample: &[u8], parts: ShapeCopyParts, target: &ClipSource) -> Result<bool, EditDocumentError> {
+        self.inner.clip_apply_shapes(sample, parts, target)
+    }
+
+    /// 쪽 번호 넣기: the page number, the page count or both at a body caret, in number shape
+    /// `format`; returns the caret after them.
+    pub fn insert_page_number_text(
+        &mut self, at: TextPosition, what: PageNumberText, format: u8,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_page_number_text(at, what, format)
+    }
+
+    /// 문서 끼워 넣기 with the choices of Hangul's dialog: what comes along of the other
+    /// document's styles and page layout.
+    pub fn insert_document_with(
+        &mut self, at: TextPosition, bytes: &[u8], options: &DocumentInsertOptions,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.inner.insert_document_with(at, bytes, options)
+    }
+
     /// 표 뒤집기: mirrors or turns a simple body table as Hangul does; false when nothing moved.
     pub fn flip_table(&mut self, table: TableAddress, flip: TableFlip) -> Result<bool, EditDocumentError> {
         self.inner.flip_table(table, flip)
+    }
+
+    /// The grid of a body or nested table, with every cell's place, shown size and text.
+    pub fn table_grid(&self, root: TableAddress, owners: &[NestedTableOwner]) -> Option<TableGrid> {
+        self.inner.table_grid(root, owners)
+    }
+
+    /// The rows 정렬 can move in a cell block, each with its cells' texts.
+    pub fn table_sort_rows(&self, root: TableAddress, owners: &[NestedTableOwner], first: CellStart, last: CellStart) -> Option<Vec<Vec<String>>> {
+        self.inner.table_sort_rows(root, owners, first, last)
+    }
+
+    /// One command on a table's rows, columns or cells, merged cells included.
+    pub fn apply_table_op(&mut self, root: TableAddress, owners: &[NestedTableOwner], op: &TableOp) -> Result<TableOpOutcome, EditDocumentError> {
+        self.inner.apply_table_op(root, owners, op)
+    }
+
+    /// 표 그리기 on the page: a one-cell table of that size, `offset` from the paper's top left corner.
+    pub fn insert_drawn_table(&mut self, at: BodyParagraph, offset: (i32, i32), size: (PageLength, PageLength)) -> Result<TableAddress, EditDocumentError> {
+        self.inner.insert_drawn_table(at, offset, size)
     }
 
     /// A body table's 글자처럼 취급 and 본문과의 배치 (Hangul's button order).
@@ -6022,6 +6446,31 @@ impl Document {
         self.inner.set_compatible_program(program)
     }
 
+    /// 문서 정보 › 글꼴 정보: every font the document names.
+    pub fn document_fonts(&self) -> Vec<DocumentFont> {
+        self.inner.document_fonts()
+    }
+
+    /// 문서 정보 › 그림 정보: every picture file the document holds or links to.
+    pub fn document_picture_files(&self) -> Vec<DocumentPictureFile> {
+        self.inner.document_picture_files()
+    }
+
+    /// 문서 정보 › 사용자 지정: the document's own name and value pairs.
+    pub fn custom_properties(&self) -> Vec<(String, String)> {
+        self.inner.custom_properties()
+    }
+
+    /// Replaces the 사용자 지정 pairs as one undo step; HWP and HWPX both keep them.
+    pub fn set_custom_properties(&mut self, properties: &[(String, String)]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_custom_properties(properties)
+    }
+
+    /// 한글 문서(*.hwp) 압축 저장 for the next HWP save; true when it changed. Not an edit.
+    pub fn set_hwp_compression(&mut self, compressed: bool) -> bool {
+        self.inner.set_hwp_compression(compressed)
+    }
+
     /// 문서 정보 › 문서 요약: 제목, 주제, 지은이, 키워드, 설명 and 날짜, and whether they can
     /// change; `None` when the summary storage cannot be read.
     pub fn document_summary(&self) -> Option<DocumentSummary> {
@@ -6259,6 +6708,19 @@ impl Document {
         self.inner.set_section_line_numbers(section, settings)
     }
 
+    /// Whether a body paragraph is left out of 줄 번호 (현재 문단 건너뜀).
+    pub fn paragraph_skips_line_numbers(&self, at: BodyParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.paragraph_skips_line_numbers(at)
+    }
+
+    /// 현재 문단 건너뜀 on or off for a run of one section's body paragraphs; false when they
+    /// all are that way already.
+    pub fn set_paragraphs_skip_line_numbers(
+        &mut self, section: usize, paragraphs: std::ops::RangeInclusive<usize>, skip: bool,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_paragraphs_skip_line_numbers(section, paragraphs, skip)
+    }
+
     pub fn set_section_page_border_policy(&mut self, section: usize, settings: SectionPageBorderPolicy) -> Result<bool, PageSetupError> {
         self.inner.set_section_page_border_policy(section, settings)
     }
@@ -6317,6 +6779,44 @@ impl Document {
         &mut self, start: TextPosition, end: TextPosition, settings: SectionSettings,
     ) -> Result<TextPosition, EditDocumentError> {
         self.inner.set_selected_text_section_settings(start, end, settings)
+    }
+
+    /// 쪽 › 글자 방향 of a section, and whether its headers and footers are vertical with it.
+    pub fn section_text_direction(&self, section: usize) -> Option<(TextDirection, bool)> {
+        self.inner.section_text_direction(section)
+    }
+
+    /// 글자 방향 설정: writes the sections `scope` names in `direction`. Returns whether anything
+    /// changed and the start of the section made for it, if one was.
+    pub fn set_sections_text_direction(
+        &mut self, scope: SectionDirectionScope, direction: TextDirection, vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), EditDocumentError> {
+        self.inner.set_sections_text_direction(scope, direction, vertical_headers)
+    }
+
+    /// 셀 글자 방향 of the cell at the end of `address`.
+    pub fn cell_text_direction(&self, address: &NestedCellAddress) -> Result<TextDirection, EditDocumentError> {
+        self.inner.cell_text_direction(address)
+    }
+
+    pub fn set_cells_text_direction(
+        &mut self, cells: &[NestedCellAddress], direction: TextDirection,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_cells_text_direction(cells, direction)
+    }
+
+    /// 글상자 글자 방향: `path` goes (control, cell, paragraph) through the tables holding the box,
+    /// and ends at the box's control with cell and paragraph 0.
+    pub fn text_box_text_direction(
+        &self, anchor: BodyParagraph, path: &[(usize, usize, usize)],
+    ) -> Result<TextDirection, EditDocumentError> {
+        self.inner.text_box_text_direction(anchor, path)
+    }
+
+    pub fn set_text_box_text_direction(
+        &mut self, anchor: BodyParagraph, path: &[(usize, usize, usize)], direction: TextDirection,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_text_box_text_direction(anchor, path, direction)
     }
 
     /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.

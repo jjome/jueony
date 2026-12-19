@@ -5,6 +5,9 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서의 캡션은 편집할 수 없습니다.");
         }
+        if !first && self.edit_numbered_caption(hwnd) {
+            return;
+        }
         let tab = self.active_document_tab();
         let capture = if first { self.preview.borrow().first_table_caption_for_edit() }
             else { self.preview.borrow().selected_caption_for_edit() };

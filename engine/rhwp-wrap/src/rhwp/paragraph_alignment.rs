@@ -549,7 +549,7 @@ impl EngineDocument {
     }
 
     /// HWP before 5.1 has no numbering levels 8 to 10; HWPX always has them.
-    fn stores_extended_numbering_levels(&self) -> bool {
+    pub(super) fn stores_extended_numbering_levels(&self) -> bool {
         let version = &self.core.document().header.version;
         (version.major, version.minor, version.build, version.revision) >= (5, 1, 0, 0)
     }
@@ -858,7 +858,7 @@ impl EngineDocument {
         let document = self.core.document();
         let [section] = document.sections.as_slice() else { return Err(unsupported); };
         let plain_section = |definition: &::rhwp::model::document::SectionDef| {
-            definition.text_direction == 0 && definition.master_pages.is_empty()
+            definition.master_pages.is_empty()
                 && definition.extra_child_records.is_empty()
                 && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
         };
@@ -3391,7 +3391,7 @@ fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &
         raw.get(..4).and_then(|flag| <[u8; 4]>::try_from(flag).ok())
             .is_none_or(|flag| (u32::from_le_bytes(flag) >> 2) & 0x07 > 5)
     });
-    if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+    if document.header.distribution || document.header.encrypted
         || matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
         || unsupported_alignment
     {

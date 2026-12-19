@@ -103,8 +103,17 @@ impl Preview {
     /// face where it is not declared yet. `language` is the format bar's 글꼴 언어: 0 대표 sets
     /// every slot, otherwise slot `language - 1` only. InvalidRange without a block.
     pub(crate) fn apply_installed_font(&mut self, language: usize, name: &str) -> Result<(), DocumentError> {
-        let selection = self.body_font_selection()?;
-        self.put_font_name(selection, language, name)
+        if self.story_format_target().is_none() && let Ok(selection) = self.body_font_selection() {
+            return self.put_font_name(selection, language, name);
+        }
+        // A cell, text box, 머리말/꼬리말, note or several paragraphs.
+        let target = self.format_target()?;
+        if super::text_format::is_caret(&target) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let new_fonts = std::array::from_fn(|slot| (language == 0 || slot + 1 == language).then(|| name.to_owned()));
+        let change = jueony_editor_native::text_format::CharacterChange { new_fonts, ..Default::default() };
+        self.apply_format(&jueony_editor_native::text_format::FormatRequest::characters(target, change)).map(|_| ())
     }
 
     /// 하이퍼링크 글자 모양's 글꼴 on body text at `range`, every language slot.

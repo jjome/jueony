@@ -41,13 +41,14 @@ const GREEN: [u8; 3] = [30, 150, 60];
 const B5: (f32, f32) = (182.0, 257.0);
 const A4: (f32, f32) = (210.0, 297.0);
 const A3: (f32, f32) = (297.0, 420.0);
+const B4: (f32, f32) = (257.0, 364.0);
 
 const fn sheet(name: &'static str, paper: (f32, f32), columns: u16, rows: u16, color: [u8; 3]) -> Sheet {
     Sheet { name, paper, columns, rows, color }
 }
 
-/// The sheets in Hangul's order.
-pub(crate) const SHEET_LIST: [Sheet; 15] = [
+/// The sheets in Hangul's order, then the same counts on other papers.
+pub(crate) const SHEET_LIST: [Sheet; 33] = [
     sheet("200자 원고지(B5 용지)-빨강", B5, 20, 10, RED),
     sheet("200자 원고지(B5 용지)-검정", B5, 20, 10, BLACK),
     sheet("200자 원고지(B5 용지)-녹색", B5, 20, 10, GREEN),
@@ -57,12 +58,30 @@ pub(crate) const SHEET_LIST: [Sheet; 15] = [
     sheet("400자 원고지 1-빨강", A4, 20, 20, RED),
     sheet("400자 원고지 1-검정", A4, 20, 20, BLACK),
     sheet("400자 원고지 1-녹색", A4, 20, 20, GREEN),
-    sheet("400자 원고지 2-빨강", A4, 20, 30, RED),
-    sheet("400자 원고지 2-검정", A4, 20, 30, BLACK),
-    sheet("400자 원고지 2-녹색", A4, 20, 30, GREEN),
+    sheet("400자 원고지 2-빨강", A4, 25, 16, RED),
+    sheet("400자 원고지 2-검정", A4, 25, 16, BLACK),
+    sheet("400자 원고지 2-녹색", A4, 25, 16, GREEN),
     sheet("1000자 원고지(A3 용지)-빨강", A3, 25, 40, RED),
     sheet("1000자 원고지(A3 용지)-검정", A3, 25, 40, BLACK),
     sheet("1000자 원고지(A3 용지)-녹색", A3, 25, 40, GREEN),
+    sheet("200자 원고지(B4 용지)-빨강", B4, 20, 10, RED),
+    sheet("200자 원고지(B4 용지)-검정", B4, 20, 10, BLACK),
+    sheet("200자 원고지(B4 용지)-녹색", B4, 20, 10, GREEN),
+    sheet("400자 원고지(B5 용지)-빨강", B5, 20, 20, RED),
+    sheet("400자 원고지(B5 용지)-검정", B5, 20, 20, BLACK),
+    sheet("400자 원고지(B5 용지)-녹색", B5, 20, 20, GREEN),
+    sheet("400자 원고지(B4 용지)-빨강", B4, 20, 20, RED),
+    sheet("400자 원고지(B4 용지)-검정", B4, 20, 20, BLACK),
+    sheet("400자 원고지(B4 용지)-녹색", B4, 20, 20, GREEN),
+    sheet("600자 원고지(B4 용지)-빨강", B4, 20, 30, RED),
+    sheet("600자 원고지(B4 용지)-검정", B4, 20, 30, BLACK),
+    sheet("600자 원고지(B4 용지)-녹색", B4, 20, 30, GREEN),
+    sheet("1000자 원고지(A4 용지)-빨강", A4, 25, 40, RED),
+    sheet("1000자 원고지(A4 용지)-검정", A4, 25, 40, BLACK),
+    sheet("1000자 원고지(A4 용지)-녹색", A4, 25, 40, GREEN),
+    sheet("1000자 원고지(B4 용지)-빨강", B4, 25, 40, RED),
+    sheet("1000자 원고지(B4 용지)-검정", B4, 25, 40, BLACK),
+    sheet("1000자 원고지(B4 용지)-녹색", B4, 25, 40, GREEN),
 ];
 
 static LAYOUT: Layout = Layout { width: 596, height: 480, controls: &CONTROLS, decor: &DECOR };
@@ -124,9 +143,9 @@ fn draw_preview(item: &DRAWITEMSTRUCT, sheet: Option<Sheet>) {
     let top = area.top as f32 + (area.bottom - area.top) as f32 / 2.0 - sheet.paper.1 * scale / 2.0;
     let page = RECT { left: left as i32, top: top as i32, right: (left + sheet.paper.0 * scale) as i32, bottom: (top + sheet.paper.1 * scale) as i32 };
     // Hangul's default body margins: 30 mm at the sides, 35 mm above (with the header) and 30 below.
-    let body_width = sheet.paper.0 - 60.0;
-    let cell = body_width / f32::from(sheet.columns);
-    let rows = sheet.rows.min(((sheet.paper.1 - 65.0) / cell) as u16);
+    let cell = ((sheet.paper.0 - 60.0) / f32::from(sheet.columns)).min((sheet.paper.1 - 67.0) / f32::from(sheet.rows));
+    let side = (sheet.paper.0 - cell * f32::from(sheet.columns)) / 2.0;
+    let rows = sheet.rows;
     let [r, g, b] = sheet.color;
     unsafe {
         let ink = CreateSolidBrush(COLORREF(0x0000_0000));
@@ -135,7 +154,7 @@ fn draw_preview(item: &DRAWITEMSTRUCT, sheet: Option<Sheet>) {
         let ruling = CreateSolidBrush(COLORREF(u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16)));
         for row in 0..rows {
             for column in 0..sheet.columns {
-                let x = left + (30.0 + cell * f32::from(column)) * scale;
+                let x = left + (side + cell * f32::from(column)) * scale;
                 let y = top + (35.0 + cell * f32::from(row)) * scale;
                 let box_rect = RECT { left: x as i32, top: y as i32, right: (x + cell * scale) as i32 + 1, bottom: (y + cell * scale) as i32 + 1 };
                 FrameRect(hdc, &box_rect, ruling);

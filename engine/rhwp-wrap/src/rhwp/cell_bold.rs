@@ -26,7 +26,7 @@ impl EngineDocument {
         if self.core.page_count() != 1 || table.caption.is_some() || table.common.locked || table.common.size_protect
             || table.cells.iter().any(|cell| cell.row_span != 1 || cell.col_span != 1)
             || resolved.cell.paragraphs.len() != 1 || resolved.cell.cell_protect()
-            || resolved.cell.field_name.is_some() || resolved.cell.text_direction != 0
+            || resolved.cell.field_name.is_some()
             || has_unmapped_annotations(paragraph)
             || paragraph.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
         {

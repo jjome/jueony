@@ -1,0 +1,83 @@
+//! The page behind a 바탕쪽 or 머리말/꼬리말 being edited: the document's own page, dimmed, and the
+//! guide lines 여백 보기 shows around the story's area.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1Bitmap, ID2D1HwndRenderTarget, ID2D1StrokeStyle,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::core::Result;
+
+use crate::preview::StoryBackdrop;
+
+/// How much of the document's page shows through.
+const DIMMED: f32 = 0.35;
+
+thread_local! {
+    static MARGIN_GUIDES: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Whether 여백 보기 is on.
+pub(crate) fn margin_guides() -> bool {
+    MARGIN_GUIDES.get()
+}
+
+pub(crate) fn set_margin_guides(on: bool) {
+    MARGIN_GUIDES.set(on);
+}
+
+#[derive(Default)]
+pub(super) struct StoryBackdropPaint {
+    backdrop: Option<Arc<StoryBackdrop>>,
+    bitmap: Option<ID2D1Bitmap>,
+}
+
+impl StoryBackdropPaint {
+    pub(super) fn set(&mut self, backdrop: Option<Arc<StoryBackdrop>>) {
+        let same = match (&self.backdrop, &backdrop) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.backdrop = backdrop;
+            self.bitmap = None;
+        }
+    }
+
+    /// The bitmap belongs to a target that is gone.
+    pub(super) fn forget_bitmap(&mut self) {
+        self.bitmap = None;
+    }
+
+    /// Draws the dimmed page over `paper`, inside its clip.
+    pub(super) fn draw(&mut self, target: &ID2D1HwndRenderTarget, paper: &D2D_RECT_F, zoom: f32) -> Result<()> {
+        let Some(backdrop) = &self.backdrop else { return Ok(()) };
+        if self.bitmap.is_none() && backdrop.width > 0 && backdrop.height > 0 {
+            let properties = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            let size = D2D_SIZE_U { width: backdrop.width, height: backdrop.height };
+            if backdrop.bgrx.len() >= backdrop.stride as usize * backdrop.height as usize {
+                self.bitmap = Some(unsafe { target.CreateBitmap(size, Some(backdrop.bgrx.as_ptr().cast()), backdrop.stride, &properties)? });
+            }
+        }
+        if let Some(bitmap) = &self.bitmap {
+            unsafe { target.DrawBitmap(bitmap, Some(paper), DIMMED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        }
+        if margin_guides() {
+            let [left, top, right, bottom] = backdrop.area.map(|value| value * zoom);
+            let guide = D2D_RECT_F { left: paper.left + left, top: paper.top + top, right: paper.left + right, bottom: paper.top + bottom };
+            unsafe {
+                let brush = target.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.87, g: 0.36, b: 0.36, a: 0.8 }, None)?;
+                target.DrawRectangle(&guide, &brush, 1.0, None::<&ID2D1StrokeStyle>);
+            }
+        }
+        Ok(())
+    }
+}

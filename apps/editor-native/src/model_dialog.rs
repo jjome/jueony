@@ -120,7 +120,7 @@ pub(crate) enum ProtectedOpenAction {
 
 pub(crate) fn collect_open_password(owner: HWND) -> Result<Option<ProtectedOpenAction>, ModelDialogError> {
     let state = DialogState::new(Stage::OpenPassword);
-    if !run_dialog(owner, &state, "보호 문서 정보", 152, &OPEN_PASSWORD_CONTROLS)? {
+    if !run_dialog(owner, &state, "문서 암호", 152, &OPEN_PASSWORD_CONTROLS)? {
         return Ok(None);
     }
     if let Some(action) = state.protected_open_command.into_inner() {
@@ -189,13 +189,6 @@ pub(crate) fn collect_updated_password(
     collect_password_pair(owner, "보호 원본 새 암호", &UPDATED_PASSWORD_CONTROLS)
 }
 
-/// R05: the password for saving the open plain original as a protected original in place. It is
-/// the password pair dialog of the protected copy, with the original's labels.
-pub(crate) fn collect_original_password(
-    owner: HWND,
-) -> Result<Option<[Zeroizing<Vec<u8>>; 2]>, ModelDialogError> {
-    collect_password_pair(owner, "원본에 암호 걸기", &ORIGINAL_PASSWORD_CONTROLS)
-}
 
 fn collect_password_pair(
     owner: HWND, title: &str, controls: &[Control],
@@ -438,12 +431,6 @@ pub(crate) fn confirm_section_line_numbers_macro(
     confirm_section_line_numbers_target(owner, section, section, before, after)
 }
 
-pub(crate) fn confirm_manual_section_line_numbers(
-    owner: HWND, before: &str, after: &str,
-) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "본문 줄 번호 변경 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
-}
-
 pub(crate) fn confirm_section_line_numbers_target(
     owner: HWND, recorded: usize, section: usize, before: jueony_editor_native::SectionLineNumbers,
     after: jueony_editor_native::SectionLineNumbers,
@@ -452,7 +439,7 @@ pub(crate) fn confirm_section_line_numbers_target(
         let visible = if settings.enabled { "표시" } else { "숨김" };
         let restart = match settings.restart {
             jueony_editor_native::LineNumberRestart::Page => "쪽",
-            jueony_editor_native::LineNumberRestart::Section => "구역",
+            jueony_editor_native::LineNumberRestart::Section => "구역", jueony_editor_native::LineNumberRestart::Continue => "문서",
         };
         format!("구역 {} · 줄 번호 {visible}\n{restart}마다 다시 시작 · 시작 {} · 주기 {} · 거리 {} HWPUNIT",
             section + 1, settings.start, settings.interval, settings.distance)
@@ -2064,7 +2051,7 @@ const PROTECTED_PAGE_CONTROLS: [Control; 3] = [
 
 const OPEN_PASSWORD_CONTROLS: [Control; 12] = [
     control(CANCEL, BUTTON, [296, 129, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-    control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호를 입력해 보호 문서 정보를 확인합니다."),
+    control(LABEL, STATIC, [12, 11, 354, 12], 0, "암호가 걸린 문서입니다. 암호를 입력하면 문서를 엽니다."),
     control(LABEL, STATIC, [12, 31, 354, 11], 0, "문서 암호"),
     control(OPEN_PASSWORD, EDIT, [12, 45, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(INPUT_ERROR, STATIC, [12, 62, 354, 11], 0, ""),
@@ -2121,12 +2108,6 @@ const UPDATED_PASSWORD_CONTROLS: [Control; 7] = {
     controls
 };
 
-const ORIGINAL_PASSWORD_CONTROLS: [Control; 7] = {
-    let mut controls = COPY_PASSWORD_CONTROLS;
-    controls[1].text = "원본 암호";
-    controls[6].text = "암호 걸기";
-    controls
-};
 
 const INPUT_CONTROLS: [Control; 10] = [
     control(CANCEL, BUTTON, [296, 203, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),

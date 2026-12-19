@@ -7,7 +7,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        let in_cell = self.preview.borrow().inserts_in_cell();
+        if !in_cell && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "필드는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }
         let files = self.preview.borrow().file_path().map(|path| crate::field_input_dialog::FileNames {
@@ -27,7 +28,7 @@ impl WindowState {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
-                if click_here {
+                if click_here && !in_cell {
                     // As after 누름틀 넣기, the new field's value can be typed straight away.
                     self.edit_body_input_field(hwnd);
                 }
@@ -41,6 +42,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let in_cell = self.preview.borrow().inserts_in_cell();
         let result = self.preview.borrow_mut().insert_input_field("여기에 내용을 입력하세요.");
         match result {
             Ok(()) => {
@@ -48,6 +50,9 @@ impl WindowState {
                 self.set_notice(hwnd, "누름틀을 넣었습니다. 누름틀 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
                 self.refresh_file_view(hwnd);
                 // The caret sits in the new field, so its value can be typed straight away.
+                if in_cell {
+                    return;
+                }
                 self.edit_body_input_field(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 누름틀을 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요."),
@@ -55,15 +60,17 @@ impl WindowState {
     }
 
     /// Hangul's 양식 개체 menu: puts a 명령 단추 (0), 선택 상자 (1), 콤보 상자 (2), 라디오 단추 (3)
-    /// or 입력 상자 (4) at the caret.
+    ///, 입력 상자 (4), 목록 상자 (5) or 스크롤 막대 (6) at the caret.
     pub(super) fn insert_body_form_object(&self, hwnd: HWND, kind: u8) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let name = ["명령 단추", "선택 상자", "콤보 상자", "라디오 단추", "입력 상자"][usize::from(kind.min(4))];
+        let name = ["명령 단추", "선택 상자", "콤보 상자", "라디오 단추", "입력 상자", "목록 상자", "스크롤 막대"][usize::from(kind.min(6))];
         let result = self.preview.borrow_mut().insert_form_object(kind);
         match result {
             Ok(()) => {
+                // As in Hangul, a new object can be chosen and changed at once.
+                crate::preview::annotations::set_form_design(true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.set_notice(hwnd, &format!("{name}를 넣었습니다."));
                 self.refresh_file_view(hwnd);
@@ -418,7 +425,7 @@ impl WindowState {
                 });
                 self.refresh_file_view(hwnd);
             }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 표시를 넣을 수 없습니다. 블록을 풀고 본문 문단에 커서를 놓으세요."),
+            Err(_) => self.set_notice(hwnd, "블록을 풀고 본문 문단에 커서를 놓은 뒤 표시를 넣으세요."),
         }
     }
 
@@ -490,149 +497,6 @@ impl WindowState {
         }
     }
 
-    /// Hangul's 개인 정보 찾아서 보호: like 찾아서 바꾸기, but the first 보호하기 sets a password and
-    /// the hidden details are kept so 보호 해제 can put them back.
-    pub(super) fn open_privacy_protect(&self, hwnd: HWND) {
-        use crate::privacy_dialog::{Action, Request};
-        use crate::privacy_password::{Mode, ask};
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        let act = |request: &Request| -> String {
-            let found = self.preview.borrow().privacy_ranges(&request.kinds, request.other.as_deref());
-            if found.is_empty() {
-                return "찾는 개인 정보가 문서에 없습니다.".to_owned();
-            }
-            let targets: Vec<jueony_editor_native::TextRange> = match request.action {
-                Action::Find => {
-                    let next = self.preview.borrow().next_found(&found);
-                    if let Some(next) = next {
-                        self.preview.borrow_mut().select_found_range(&next);
-                    }
-                    invalidate(hwnd);
-                    return format!("{}개 가운데 하나를 찾았습니다.", found.len());
-                }
-                Action::ReplaceAll => found.clone(),
-                Action::Replace => {
-                    let selected = self.preview.borrow().selected_body_range().map(|(range, _)| range);
-                    match selected.filter(|range| found.contains(range)) {
-                        Some(range) => vec![range],
-                        None => {
-                            let next = self.preview.borrow().next_found(&found);
-                            if let Some(next) = next {
-                                self.preview.borrow_mut().select_found_range(&next);
-                            }
-                            invalidate(hwnd);
-                            return format!("{}개 가운데 하나를 찾았습니다.", found.len());
-                        }
-                    }
-                }
-            };
-            if crate::privacy::protection(|protection| protection.password.is_none()) {
-                let Some(values) = ask(request.window, Mode::Set) else { return "암호를 설정해야 개인 정보를 보호할 수 있습니다.".to_owned() };
-                crate::privacy::protection(|protection| protection.password = Some(values[0].clone()));
-            }
-            // Each detail's place among the same mask text, counted before anything changes.
-            let mut records = Vec::new();
-            for range in &targets {
-                let Some(original) = self.preview.borrow().range_text(range) else { continue };
-                // Protection masks every character, as Hangul does.
-                let masked: String = original.chars().map(|_| request.mask).collect();
-                let key = |range: &jueony_editor_native::TextRange| (range.paragraph.section, range.paragraph.index, range.bytes.start);
-                let before = self.preview.borrow().body_search_hits(&masked)
-                    .map_or(0, |(hits, _)| hits.iter().filter(|hit| key(&hit.range) < key(range)).count());
-                let earlier = records.iter().filter(|(text, _, _): &&(String, usize, String)| *text == masked).count();
-                records.push((masked, before + earlier, original));
-            }
-            let result = self.preview.borrow_mut().mask_ranges(&targets, request.mask, true);
-            let message = match result {
-                Ok(count) => {
-                    crate::privacy::protection(|protection| {
-                        for (masked, index, original) in records {
-                            protection.add(&masked, index, original);
-                        }
-                    });
-                    // Hangul reports the result in a message box over the dialog.
-                    let text: Vec<u16> = format!("개인 정보 보호하기를 {count}번 했습니다.").encode_utf16().chain([0]).collect();
-                    let title: Vec<u16> = "개인 정보 보호하기".encode_utf16().chain([0]).collect();
-                    unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
-                            Some(request.window), windows::core::PCWSTR(text.as_ptr()), windows::core::PCWSTR(title.as_ptr()),
-                            windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
-                        )
-                    };
-                    format!("{count}개를 보호했습니다.")
-                }
-                Err(_) => "보호할 수 없는 위치가 있어 보호하지 않았습니다.".to_owned(),
-            };
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
-            self.refresh_file_view(hwnd);
-            invalidate(hwnd);
-            message
-        };
-        self.file_prompt.set(true);
-        crate::privacy_dialog::run_privacy(hwnd, true, &act);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-    }
-
-    /// Hangul's 개인 정보 보호 해제: with the password, every protected detail comes back.
-    pub(super) fn release_privacy(&self, hwnd: HWND) {
-        if self.file_prompt.get() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if crate::privacy::protection(|protection| protection.is_empty()) {
-            return self.set_notice(hwnd, "보호한 개인 정보가 없습니다.");
-        }
-        self.file_prompt.set(true);
-        let typed = crate::privacy_password::ask(hwnd, crate::privacy_password::Mode::Release);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(typed) = typed else { return };
-        if crate::privacy::protection(|protection| protection.password.as_deref() != Some(typed[0].as_str())) {
-            return self.set_notice(hwnd, "암호가 맞지 않습니다.");
-        }
-        let records = crate::privacy::protection(crate::privacy::Protection::take);
-        let (mut restored, mut missing) = (0, 0);
-        for (masked, originals) in records {
-            for original in originals {
-                let hit = self.preview.borrow().body_search_hits(&masked).and_then(|(hits, _)| hits.into_iter().next());
-                let result = hit.map(|hit| self.preview.borrow_mut().replace_body_range(hit.range, &original));
-                match result {
-                    Some(Ok(())) => restored += 1,
-                    _ => missing += 1,
-                }
-            }
-        }
-        self.sync_active_tsf(&mut self.preview.borrow_mut());
-        self.refresh_file_view(hwnd);
-        let notice = if missing == 0 { format!("개인 정보 {restored}개의 보호를 해제했습니다.") } else { format!("{restored}개를 되돌렸고, 문서에서 찾지 못한 {missing}개는 되돌리지 못했습니다.") };
-        self.set_notice(hwnd, notice);
-    }
-
-    /// Hangul's 개인 정보 보호 암호 변경.
-    pub(super) fn change_privacy_password(&self, hwnd: HWND) {
-        if self.file_prompt.get() {
-            return;
-        }
-        if crate::privacy::protection(|protection| protection.password.is_none()) {
-            return self.set_notice(hwnd, "설정한 개인 정보 보호 암호가 없습니다.");
-        }
-        self.file_prompt.set(true);
-        let typed = crate::privacy_password::ask(hwnd, crate::privacy_password::Mode::Change);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(typed) = typed else { return };
-        let changed = crate::privacy::protection(|protection| {
-            let matches = protection.password.as_deref() == Some(typed[0].as_str());
-            if matches {
-                protection.password = Some(typed[1].clone());
-            }
-            matches
-        });
-        self.set_notice(hwnd, if changed { "개인 정보 보호 암호를 바꿨습니다." } else { "현재 암호가 맞지 않습니다." });
-    }
-
     /// 낱말 사전: looks the selected word (or the one before the caret) up in 표준국어대사전.
     pub(super) fn open_word_dictionary(&self, hwnd: HWND) {
         if self.file_prompt.get() {
@@ -668,9 +532,12 @@ impl WindowState {
         }
         let length = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).round() as u32);
         let sheet = choice.sheet;
-        let (width, height) = sheet.label_size();
+        // Rounded down, so that the cells never add up to more than the paper.
+        let floor = |mm: f32| jueony_editor_native::PageLength((mm * 7200.0 / 25.4).floor() as u32);
+        let (width, height) = sheet.pitch();
         let result = self.preview.borrow_mut().build_label_sheet(
-            (length(sheet.side), length(sheet.top)), sheet.columns, sheet.rows, (length(width), length(height)), choice.pages,
+            (length(sheet.paper.0), length(sheet.paper.1)), (length(sheet.left), length(sheet.top)), sheet.columns, sheet.rows,
+            (floor(width), floor(height)), choice.pages,
         );
         match result {
             Ok(()) => {
@@ -1421,8 +1288,11 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        if self.sort_table_block(hwnd) {
+            return;
+        }
         if !self.preview.borrow().has_body_span() {
-            return self.set_notice(hwnd, "정렬할 문단을 두 개 이상 걸쳐 선택하세요.");
+            return self.set_notice(hwnd, "정렬할 문단을 두 개 이상 걸쳐 선택하세요. 표에서는 줄을 두 줄 이상 셀 블록으로 잡으세요.");
         }
         self.file_prompt.set(true);
         let order = crate::sort_dialog::choose_order(hwnd);
@@ -1455,49 +1325,6 @@ impl WindowState {
         let Some(path) = chosen else { return };
         if self.confirm_document_change(hwnd) {
             self.open_document_path(hwnd, path);
-        }
-    }
-
-    /// Hangul's 문서 끼워 넣기: the chosen document's body text goes in at the caret, a
-    /// paragraph for a paragraph. Tables, pictures and shapes of that document stay behind.
-    pub(super) fn insert_body_document(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if self.preview.borrow().body_insertion().is_err() {
-            return self.set_notice(hwnd, "문서를 끼워 넣을 본문 위치에 선택 없이 커서를 놓으세요.");
-        }
-        self.file_prompt.set(true);
-        let path = crate::file_dialog::open_document(hwnd);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Ok(Some(path)) = path else { return };
-        let lines = std::fs::read(&path).ok().and_then(|bytes| {
-            let mut other = jueony_editor_native::open();
-            let version = other.open_read_only_document(&bytes).ok()?;
-            let mut lines = Vec::new();
-            for section in 0.. {
-                if other.paragraph(version, jueony_editor_native::Paragraph { section, index: 0 }).is_err() {
-                    break;
-                }
-                for index in 0.. {
-                    let Ok(text) = other.paragraph(version, jueony_editor_native::Paragraph { section, index }) else { break };
-                    lines.push(text.chars().filter(|ch| !ch.is_control() || *ch == '\t').collect::<String>());
-                }
-            }
-            Some(lines)
-        });
-        let Some(lines) = lines.filter(|lines| lines.iter().any(|line| !line.is_empty())) else {
-            return self.set_notice(hwnd, "이 문서에서는 끼워 넣을 본문 글자를 읽지 못했습니다.");
-        };
-        let result = self.preview.borrow_mut().insert_lines(&lines);
-        match result {
-            Ok(count) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, &format!("문단 {count}개를 끼워 넣었습니다. 표·그림·모양은 가져오지 않습니다."));
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "이 위치에는 문서를 끼워 넣을 수 없습니다."),
         }
     }
 
@@ -1785,7 +1612,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             return self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 넣습니다. 블록을 풀고 본문에 캐럿을 두세요.");
         }
         self.file_prompt.set(true);
@@ -1809,6 +1636,11 @@ impl WindowState {
         if !matches!(WindowsClipboard::paste_format(), None | Some(PasteFormat::Png)) || !crate::ole_insert::clipboard_has_object() {
             return false;
         }
+        // A piece of a document or formatted text says more than the object's picture.
+        use crate::clipboard::Offer;
+        if crate::clipboard::offers(hwnd).iter().any(|offer| matches!(offer, Offer::Piece | Offer::Document | Offer::Rtf)) {
+            return false;
+        }
         if crate::phrases::preference(crate::phrases::OBJECT_PASTE_AS_PICTURE) {
             // Without a picture of it the clipboard's own picture, if any, goes in as usual.
             let Some(png) = crate::ole_insert::clipboard_picture() else { return false };
@@ -1818,18 +1650,23 @@ impl WindowState {
             });
             return true;
         }
+        self.embed_copied_object(hwnd);
+        true
+    }
+
+    /// The object on the clipboard, embedded at the caret.
+    pub(super) fn embed_copied_object(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return true;
+            return;
         }
-        if !self.preview.borrow().can_insert_document() {
+        if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {
             self.set_notice(hwnd, "OLE 개체는 본문의 캐럿 자리에 붙입니다. 블록을 풀고 본문에 캐럿을 두세요.");
-            return true;
+            return;
         }
         match crate::ole_insert::paste_object() {
             Ok(embedding) => self.place_ole_object(hwnd, embedding),
             Err(_) => self.set_notice(hwnd, "복사한 개체를 붙이지 못했습니다. 그 개체를 만든 프로그램이 설치되어 있는지 확인하세요."),
         }
-        true
     }
 
     /// The object at the caret, placed 어울림 as in Hangul; a new one opens in its program.
@@ -2158,34 +1995,6 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             (Err(_), _) => self.set_notice(hwnd, "고른 개체에는 하이퍼링크를 넣을 수 없습니다. 그림이나 그리기 개체를 고르세요."),
-        }
-    }
-
-    /// Hangul's 새 메모: asks for the memo text and attaches it at the caret.
-    pub(super) fn insert_body_memo(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
-            return;
-        }
-        if self.preview.borrow().body_insertion().is_err() {
-            return self.set_notice(hwnd, "메모는 선택을 풀고 본문 문단에 커서를 놓은 뒤 넣을 수 있습니다.");
-        }
-        self.file_prompt.set(true);
-        let text = crate::story_dialog::edit_single_line(hwnd, "새 메모", "메모 내용", "");
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let text = match text {
-            Ok(Some(text)) if !text.trim().is_empty() => text,
-            Ok(_) => return,
-            Err(_) => return self.set_notice(hwnd, "새 메모 창을 열 수 없습니다."),
-        };
-        let result = self.preview.borrow_mut().insert_memo(text.trim());
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, "메모를 넣었습니다. 메모 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 메모를 넣을 수 없습니다."),
         }
     }
 

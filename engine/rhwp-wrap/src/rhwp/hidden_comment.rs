@@ -471,8 +471,14 @@ impl EngineDocument {
     /// The editing screen of a 숨은 설명 holding `paragraphs` in section `section` (in the body or
     /// in a cell, text box, 머리말/꼬리말 or note of that section).
     pub(super) fn comment_screen(&self, paragraphs: Vec<Paragraph>, section: usize) -> Result<Vec<u8>, EditDocumentError> {
+        let around = self.core.document().sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
+        self.comment_screen_in(paragraphs, around)
+    }
+
+    /// [`Self::comment_screen`] on the paper of `around`, which need not be a section of this
+    /// document.
+    pub(super) fn comment_screen_in(&self, paragraphs: Vec<Paragraph>, around: &Section) -> Result<Vec<u8>, EditDocumentError> {
         let document = self.core.document();
-        let around = document.sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
         let mut screen = without_sections(document);
         screen.sections.push(screen_section(around, Vec::new())?);
         let mut story = EngineDocument::create(NewDocument::A4Portrait).map_err(|_| EditDocumentError::EditFailed)?;
@@ -491,12 +497,17 @@ impl EngineDocument {
     /// document's 글자·문단 모양, styles and pictures or added to them. Also the document info
     /// and pictures with what was added.
     pub(super) fn story_paragraphs(&self, section: usize, story: &[u8]) -> Result<(Vec<Paragraph>, Model), EditDocumentError> {
+        let around = self.core.document().sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
+        self.story_paragraphs_in(around, story)
+    }
+
+    /// [`Self::story_paragraphs`] for a story on the paper of `around`.
+    pub(super) fn story_paragraphs_in(&self, around: &Section, story: &[u8]) -> Result<(Vec<Paragraph>, Model), EditDocumentError> {
         let foreign = DocumentCore::from_bytes(story).map_err(|_| EditDocumentError::InvalidRange)?;
         if foreign.document().sections.len() != 1 {
             return Err(EditDocumentError::InvalidRange);
         }
         let document = self.core.document();
-        let around = document.sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
         // The whole document goes with it, so that a field the comment holds gets an ID no other
         // field has.
         let mut scratch = document.clone();

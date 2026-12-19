@@ -112,19 +112,59 @@ impl<'a> DocumentCellViewResolver<'a> {
         &self, path: &CellTablePath, anchor: CellCoordinate, focus: CellCoordinate,
     ) -> Option<(u32, Vec<crate::PageRect>)> {
         let (root, owners) = engine_path(path);
+        // The block takes whole merged cells, and may run over pages: then the page of its moving
+        // end shows its part.
+        let ((top, left), (bottom, right)) = super::table_ops::grid(self.document, path)
+            .map_or_else(|_| ((anchor.row.min(focus.row), anchor.column.min(focus.column)), (anchor.row.max(focus.row), anchor.column.max(focus.column))),
+                |grid| grid.block((anchor.row, anchor.column), (focus.row, focus.column)));
+        let mut part = None;
         for page in 0..self.document.view_page_count() {
             let regions = self.document.view_table_regions(page, root, &owners);
             let contains = |target: CellCoordinate| regions.iter().any(|cell| (cell.row, cell.column) == (target.row, target.column));
-            if !contains(anchor) || !contains(focus) {
+            let (starts, ends) = (contains(anchor), contains(focus));
+            if !ends {
                 continue;
             }
-            let rows = anchor.row.min(focus.row)..=anchor.row.max(focus.row);
-            let columns = anchor.column.min(focus.column)..=anchor.column.max(focus.column);
-            let bounds = regions.iter().filter(|cell| rows.contains(&cell.row) && columns.contains(&cell.column))
+            let bounds = regions.iter().filter(|cell| (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.column))
                 .map(|cell| page_rect(cell.bounds)).collect();
-            return Some((page, bounds));
+            if starts {
+                return Some((page, bounds));
+            }
+            part.get_or_insert((page, bounds));
         }
-        None
+        part
+    }
+
+    /// Every table cell drawn on a page, the cells of a nested table after the cell holding it.
+    pub fn page_cells(&self, page: u32) -> Vec<crate::table_ops::PageTableCell> {
+        let Some(projected) = self.document.project_table_cells(rhwp_wrap::PageRange(page..page + 1)).ok().and_then(|pages| pages.into_iter().next()) else {
+            return Vec::new();
+        };
+        let mut found: Vec<crate::table_ops::PageTableCell> = Vec::with_capacity(projected.cells.len());
+        for cell in &projected.cells {
+            let root = cell.owner.ancestors.first().map_or(cell.owner.control, |step| step.control);
+            let root = rhwp_wrap::TableAddress { anchor: cell.owner.anchor, control: root };
+            let mut owners = Vec::with_capacity(cell.owner.ancestors.len());
+            for (depth, step) in cell.owner.ancestors.iter().enumerate() {
+                // The cells holding this table were drawn, and listed, before it.
+                let Some(holder) = projected.cells.iter().find(|parent| {
+                    parent.owner.anchor == cell.owner.anchor && parent.owner.control == step.control && parent.model_cell == step.cell
+                        && parent.owner.ancestors.as_slice() == &cell.owner.ancestors[..depth]
+                }) else { break };
+                let control = cell.owner.ancestors.get(depth + 1).map_or(cell.owner.control, |next| next.control);
+                owners.push(rhwp_wrap::NestedTableOwner { row: holder.rows.start as u16, column: holder.columns.start as u16, paragraph: step.paragraph, control });
+            }
+            if owners.len() != cell.owner.ancestors.len() {
+                continue;
+            }
+            let Some(table) = app_path(root, &owners) else { continue };
+            found.push(crate::table_ops::PageTableCell {
+                table, row: cell.rows.start as u16, column: cell.columns.start as u16,
+                row_span: (cell.rows.end - cell.rows.start) as u16, column_span: (cell.columns.end - cell.columns.start) as u16,
+                bounds: page_rect(cell.bounds), fragment: cell.page_fragment,
+            });
+        }
+        found
     }
 }
 
@@ -145,7 +185,7 @@ fn app_path(root: rhwp_wrap::TableAddress, owners: &[rhwp_wrap::NestedTableOwner
     CellTablePath::new(app_table(root), &owners).ok()
 }
 
-fn engine_path(table: &CellTablePath) -> (rhwp_wrap::TableAddress, Vec<rhwp_wrap::NestedTableOwner>) {
+pub(super) fn engine_path(table: &CellTablePath) -> (rhwp_wrap::TableAddress, Vec<rhwp_wrap::NestedTableOwner>) {
     let root = engine_table(table.root());
     let owners = table.owners().iter().map(|owner| rhwp_wrap::NestedTableOwner {
         row: owner.cell.row,

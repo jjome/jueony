@@ -1012,7 +1012,7 @@ impl Preview {
                     self.refresh_story_page(version);
                 }
             }
-            CommentParagraph::Story(_) => self.refresh_story_page(version),
+            CommentParagraph::Story(_) | CommentParagraph::Whole(_) => self.refresh_story_page(version),
         }
     }
 

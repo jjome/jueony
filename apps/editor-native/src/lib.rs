@@ -2,10 +2,18 @@
 pub mod mutation_lock_store;
 pub mod mutation_policy;
 pub mod memo_editing;
+pub mod annotations;
 pub use model::{ParagraphStyleBasics, ParagraphStyleDetails, ParagraphStyleOwners, ParagraphTabStop, ParagraphTabs};
 pub use model::{BodyRuby, CellFormula, FieldInputSpec, ModifyData, ModifyKind, ModifyTarget, NoteShape, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, PageNumberLocation, PageNumberPlacement};
 pub use model::{CrossReferenceTarget, ReferencePlace};
 pub use model::{BodyOleObject, OleFrame, PageOleObject};
+#[path = "domain/object_change.rs"]
+mod object_change;
+pub use object_change::{NewObjectLook, ObjectChange, ObjectOrder, apply_new_object_look, has_new_object_look, set_new_object_look};
+pub use adapters::{
+    ObjectAlignment, ObjectEquation, ObjectFill, ObjectGradient, ObjectKind, ObjectLine, ObjectLook, ObjectPicture, ObjectShadow,
+    ObjectTextBox, PictureGlowLook, PictureReflectionLook, PictureShadowLook,
+};
 pub use model::{DeepGroupTextHit, DirectGroupShapeHit, DirectGroupTextHit, GroupTextHit, NestedGroupTextHit};
 pub use model::{DirectCellEndnoteAddress, DirectCellEndnoteText};
 pub use model::{
@@ -18,10 +26,16 @@ mod metafile_png;
 /// A metafile (EMF or WMF) drawn on white as a PNG; the 붙이기 of a copied OLE object as a picture uses it too.
 pub use metafile_png::metafile_png;
 pub use adapters::{PlainRectangleFragment, PlainTableFragment};
+pub mod cell_looks;
+/// Painted outlines and pictures of drawing objects, shared with the engine without copying.
+pub use adapters::{InkCommand, InkPaint, InkSegment, InkStroke};
+pub use model::{ObjectPath, ObjectStep, PageDrawing, PageDrawings, PageObject, PageObjectKind};
 pub mod bookmark_editing;
 pub mod floating_picture_editing;
+pub mod object_geometry;
 mod contracts;
 pub mod document_compare;
+pub mod document_security;
 pub mod document_context;
 pub mod document_read_loop;
 #[cfg(windows)]
@@ -41,9 +55,12 @@ pub mod agent_story;
 #[cfg(windows)]
 pub mod document_read_seed;
 pub mod selection_read;
+pub mod table_ops;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;
+/// Character and paragraph shapes, new lists and inserted objects in any story.
+pub mod text_format;
 pub mod field_editing;
 #[cfg(windows)]
 #[path = "adapters/protected_file.rs"]
@@ -55,6 +72,8 @@ mod host;
 mod history;
 mod jueony;
 pub mod note_editing;
+mod story_screens;
+pub use story_screens::{DocumentStories, EditedStory, MasterPageChange, MasterPageInfo, MasterPageKind, StoryScreen};
 pub mod layout_audit;
 pub mod macro_recipe;
 pub mod macro_replay;
@@ -69,9 +88,13 @@ pub mod macro_store;
 pub mod search;
 #[path = "domain/model.rs"]
 mod model;
+#[path = "domain/text_direction.rs"]
+mod text_direction;
+pub use text_direction::{TextDirection, TextDirectionTarget};
 #[path = "domain/text_change.rs"]
 mod text_change;
 pub use text_change::{StoryPosition, TextChange};
+pub mod clip_model;
 #[cfg(windows)]
 pub mod model_runtime;
 #[cfg(windows)]
@@ -96,6 +119,12 @@ pub mod docx_copy;
 pub mod pdf_copy;
 #[cfg(windows)]
 pub mod pdf_ocr_copy;
+// 다른 이름으로 저장하기's other formats, 블록 저장, 모바일 최적화 문서, PDF·그림 변환.
+#[cfg(windows)]
+pub mod office_formats;
+#[path = "office_formats/copy_part.rs"]
+mod copy_part;
+pub use copy_part::CopyPart;
 mod recovery;
 #[cfg(windows)]
 mod protected_page;
@@ -166,6 +195,7 @@ pub use model::{
     CharacterStyleSelection,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
+    DocumentInsertOptions, PageNumberText,
     HeaderFooterTemplate, HeaderFooterPages, HeaderFooterReceipt, LineNumberRestart, PageCaretRect, PageLayout, PageLength,
     PageBinding, PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, RunEffects, RunMark, RunStroke, Paragraph, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
@@ -232,4 +262,4 @@ pub use model::{BulletChoice, NumberingChoice, ParagraphListChange, ParagraphLis
 pub use model::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 pub use model::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
-pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, ConversionParagraph, ConversionPlace, ConversionScope, StoryCharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};
+pub use contracts::{CellConversionSpan, CellPadding, CharacterConversion, CharacterReplacement, CompatibleProgram, DocumentFont, DocumentPictureFile, ConversionParagraph, ConversionPlace, ConversionScope, StoryCharacterReplacement, TableDelimiter, TablePageBreak, TablePagination};

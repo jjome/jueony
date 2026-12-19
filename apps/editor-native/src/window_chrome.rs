@@ -462,7 +462,7 @@ impl WindowState {
         (vec![label], 0)
     }
 
-    fn status_fields(&self) -> Vec<String> {
+    fn status_fields(&self, owner: HWND) -> Vec<String> {
         let Ok(preview) = self.preview.try_borrow() else { return Vec::new() };
         let version = preview.document_version();
         let pages = match self.chrome.page_count.get() {
@@ -484,7 +484,7 @@ impl WindowState {
             "1줄".to_owned(),
             format!("{column}칸"),
             format!("{}글자", paragraph.unwrap_or(0)),
-            "문자 입력".to_owned(),
+            self.input_language_field(owner),
             "1/1 구역".to_owned(),
             if crate::phrases::overwrite() { "수정".to_owned() } else { "삽입".to_owned() },
             if self.tracking_changes() { "변경 내용 [기록 중]".to_owned() } else { "변경 내용 [기록 중지]".to_owned() },
@@ -600,7 +600,7 @@ impl WindowState {
                 }
                 Part::Bottom => {
                     let (tabs, active) = self.document_tab_labels();
-                    let status = self.status_fields();
+                    let status = self.status_fields(owner);
                     let notice = self.preview.try_borrow().ok().and_then(|preview| preview.notice().map(str::to_owned));
                     let zoom = geometry.as_ref().map(|(page, _)| page.zoom).or_else(|| {
                         let (width, height) = self.document_viewport(owner)?;
@@ -901,6 +901,9 @@ impl WindowState {
         }
         if let Some(paper) = choice.paper {
             self.save_new_document_paper(owner, paper);
+        }
+        if choice.clear_search {
+            self.clear_search_history();
         }
         if let Some(schedule) = choice.recovery {
             self.store_auto_recovery_schedule(owner, schedule);

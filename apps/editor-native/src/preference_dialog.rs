@@ -59,7 +59,7 @@ static CONTROLS: [Control; 233] = [
     c(3009, Kind::Radio, [125, 205, 132, 20], "현재 창에 새 탭으로"),
     c(3010, Kind::Check, [45, 229, 232, 20], "문서를 불러올 때 문서 첫 줄로 커서 이동"),
     c(3011, Kind::Section, [303, 184, 249, 16], "붙이기"),
-    off(3012, Kind::Check, [313, 205, 143, 20], "붙이기 옵션 단추 표시"),
+    c(3012, Kind::Check, [313, 205, 143, 20], "붙이기 옵션 단추 표시"),
     c(3013, Kind::Section, [35, 257, 517, 16], "편집"),
     c(3014, Kind::Check, [45, 278, 254, 20], "개요 번호 삽입 문단에 개요 스타일 자동 적용"),
     c(3015, Kind::Check, [297, 278, 176, 20], "표 안에서 <Tab>으로 셀 이동"),
@@ -68,10 +68,10 @@ static CONTROLS: [Control; 233] = [
     off(3018, Kind::Check, [45, 326, 142, 20], "OLE Client 동작 지원"),
     off(3019, Kind::Check, [297, 326, 129, 20], "맞춤법 도우미 작동"),
     c(3020, Kind::Check, [45, 350, 82, 20], "삽입 잠금"),
-    off(3021, Kind::Check, [297, 350, 129, 20], "스크립트 실행 확인"),
+    c(3021, Kind::Check, [297, 350, 129, 20], "스크립트 실행 확인"),
     off(3022, Kind::Check, [45, 374, 205, 20], "RTL 언어 글자 방향 변경 옵션 표시"),
-    off(3023, Kind::Label, [45, 401, 57, 20], "시작 설정"),
-    off(3024, Kind::Combo, [98, 399, 250, 23], ""),
+    c(3023, Kind::Label, [45, 401, 57, 20], "시작 설정"),
+    c(3024, Kind::Combo, [98, 399, 250, 23], ""),
     c(3025, Kind::Section, [35, 432, 517, 16], "하이퍼링크 글자 모양"),
     c(3026, Kind::Label, [45, 456, 32, 20], "글꼴"),
     c(3027, Kind::Combo, [112, 454, 200, 23], ""),
@@ -96,7 +96,7 @@ static CONTROLS: [Control; 233] = [
     c(3110, Kind::Check, [45, 156, 174, 20], "한글 문서(*.hwp) 압축 저장"),
     c(crate::phrases::REMOVE_PERSONAL, Kind::Check, [250, 156, 290, 20], "저장할 때 개인 정보(지은이 등) 지우기"),
     off(3111, Kind::Check, [45, 180, 238, 20], "한글 표준 문서(*.hwpx) 백그라운드 저장 : "),
-    off(3112, Kind::Check, [45, 204, 329, 20], "개인 정보 보호가 동작 중인 문서를 저장할 때 개인 정보 검색"),
+    c(3112, Kind::Check, [45, 204, 329, 20], "문서를 저장할 때 보호하지 않은 개인 정보 검색"),
     c(3113, Kind::Check, [45, 231, 245, 20], "저장 파일 형식에 인터넷 문서(*.htm) 추가"),
     off(3114, Kind::Combo, [288, 229, 150, 23], ""),
     c(3115, Kind::Check, [45, 258, 82, 20], "동시 저장"),
@@ -259,7 +259,7 @@ static CONTROLS: [Control; 233] = [
     c(3618, Kind::Section, [35, 374, 517, 16], "붙이기"),
     c(3619, Kind::Check, [45, 395, 222, 20], "그림(메타 파일) 형식으로 개체 붙이기"),
     c(3700, Kind::Section, [35, 57, 517, 16], "검색"),
-    off(3701, Kind::Button, [45, 79, 107, 24], "검색 기록 지우기"),
+    c(3701, Kind::Button, [45, 79, 107, 24], "검색 기록 지우기"),
     off(3702, Kind::Button, [158, 79, 82, 24], "실시간 검색"),
     c(3703, Kind::Section, [35, 112, 517, 16], "표시"),
     off(3704, Kind::Check, [45, 133, 210, 20], "글 2002 방식으로 조판 부호 표시"),
@@ -268,7 +268,7 @@ static CONTROLS: [Control; 233] = [
     c(3707, Kind::Check, [45, 205, 248, 20], "편집 영역에서 마우스로 가리키면 설명 표시"),
     c(3708, Kind::Check, [59, 229, 118, 20], "개체 설명문 표시"),
     off(3709, Kind::Check, [45, 253, 118, 20], "간편 도움말 표시"),
-    off(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
+    c(3710, Kind::Check, [45, 277, 118, 20], "입력기 언어 표시"),
     c(3711, Kind::Check, [45, 301, 179, 20], "제목 표시줄에 파일 경로 표시"),
     c(3712, Kind::Label, [45, 328, 57, 20], "단위 표시"),
     c(3713, Kind::Combo, [98, 326, 150, 23], ""),
@@ -292,6 +292,8 @@ pub(crate) struct PreferenceOffer {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PreferenceChoice {
     pub(crate) recovery_dialog: bool,
+    /// 검색 기록 지우기.
+    pub(crate) clear_search: bool,
     pub(crate) paper: Option<SectionPageSetup>,
     pub(crate) recovery: Option<AutoRecoverySchedule>,
     /// 최근에 사용한 글꼴: `Some(None)` hides them, `Some(Some(n))` shows n.
@@ -491,6 +493,7 @@ fn initialize_values(window: HWND, state: &State) {
     let [_, across, down] = crate::phrases::table_position().unwrap_or(TABLE_POSITION_START);
     hd::fill_combo(window, TABLE_ACROSS, &["왼쪽", "가운데", "오른쪽"], usize::from(across));
     hd::fill_combo(window, TABLE_DOWN, &["위", "가운데", "아래"], usize::from(down));
+    hd::fill_combo(window, crate::phrases::START_SETTING, &crate::phrases::START_SETTINGS, crate::phrases::start_setting());
     // 단위 표시: the rulers' unit.
     // Until a unit is chosen the combo shows 밀리미터, and dialogs keep their own units.
     let unit = crate::phrases::shown_unit().unwrap_or(UNIT_UNSET_SHOWS);
@@ -583,6 +586,7 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     texts.push((crate::phrases::HTML_READ_CODE, hd::combo_selection(window, crate::phrases::HTML_READ_CODE).unwrap_or(0).to_string()));
     texts.push((crate::phrases::TEXT_SAVE_FIXED, if ticked(window, 3506) { "1" } else { "0" }.to_owned()));
     texts.push((crate::phrases::TEXT_SAVE_CODE, hd::combo_selection(window, crate::phrases::TEXT_SAVE_CODE).unwrap_or(0).to_string()));
+    texts.push((crate::phrases::START_SETTING, hd::combo_selection(window, crate::phrases::START_SETTING).unwrap_or(0).to_string()));
     // 단위 표시 is stored once chosen; left on what it showed unset, dialogs keep their units.
     let unit = hd::combo_selection(window, crate::phrases::UNIT_SHOWN).unwrap_or(UNIT_UNSET_SHOWS);
     if crate::phrases::shown_unit().is_some() || unit != UNIT_UNSET_SHOWS {
@@ -802,6 +806,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (RECOVERY, 0) => {
                 state.choice.set(PreferenceChoice { recovery_dialog: true, ..state.choice.get() });
                 let _ = unsafe { EndDialog(window, SET as isize) };
+            }
+            // 검색 기록 지우기 is done when the dialog closes, whichever way.
+            (3701, 0) => {
+                state.choice.set(PreferenceChoice { clear_search: true, ..state.choice.get() });
+                enable(window, 3701, false);
             }
             (PORTRAIT | LANDSCAPE, 0) => {
                 state.landscape.set(word.0 as u16 == LANDSCAPE);

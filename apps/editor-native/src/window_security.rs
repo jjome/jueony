@@ -348,7 +348,13 @@ impl WindowState {
 
     /// Whether the security level lets the document do `act` with `what`; at 보통 the user is asked.
     pub(super) fn security_allows(&self, hwnd: HWND, act: Act, what: &str) -> bool {
-        match security_level::levels().decide(act) {
+        // 환경 설정 › 스크립트 실행 확인 asks where the level would let a macro run.
+        let confirms = matches!(act, Act::OwnMacro | Act::DocumentScript) && crate::phrases::preference(crate::phrases::SCRIPT_CONFIRM);
+        let decision = match security_level::levels().decide(act) {
+            Decision::Allow if confirms => Decision::Ask,
+            decision => decision,
+        };
+        match decision {
             Decision::Allow => true,
             Decision::Block => {
                 self.set_notice(hwnd, match act {
@@ -363,7 +369,8 @@ impl WindowState {
                     Act::WebLink => "문서의 웹 주소를 엽니다.",
                     Act::FileLink => "문서가 다른 파일을 열려고 합니다.",
                     Act::OutsideObject => "문서가 연결된 외부 파일을 읽거나 열려고 합니다.",
-                    Act::DocumentScript | Act::OwnMacro => "문서에 든 매크로를 실행하려고 합니다.",
+                    Act::DocumentScript => "문서에 든 매크로를 실행하려고 합니다.",
+                    Act::OwnMacro => "매크로를 실행하려고 합니다.",
                 };
                 let text: Vec<u16> = format!("{question}\n\n{what}\n\n출처를 믿을 수 있을 때만 허용하세요. 이번 한 번만 허용할까요?")
                     .encode_utf16().chain([0]).collect();

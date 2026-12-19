@@ -250,6 +250,13 @@ impl WindowState {
         }
     }
 
+    /// Forgets the recent queries (환경 설정 › 검색 기록 지우기).
+    pub(super) fn forget_pane_queries(&self) {
+        if let Some(pane) = self.chat_pane.find_pane.borrow().as_ref() {
+            pane.history.borrow_mut().clear();
+        }
+    }
+
     /// The search box arrow: recent queries; choosing one searches it again.
     fn pane_history(&self, owner: HWND, pane: HWND) {
         let (edit, history) = {

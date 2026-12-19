@@ -130,6 +130,8 @@ mod window_quick_bookmarks;
 
 #[path = "window_split_view.rs"]
 mod window_split_view;
+#[path = "window_preference_actions.rs"]
+mod window_preference_actions;
 #[path = "window_ruler.rs"]
 mod window_ruler;
 #[path = "window_task_panes.rs"]
@@ -990,12 +992,16 @@ impl Window {
         unsafe { let _ = ShowWindow(hwnd, show); }
         // Keep the window and its services inside startup until the first frame succeeds.
         draw_first_frame(&window)?;
+        let plain = matches!(launch, LaunchArguments::Blank);
         window.open_initial_document(launch);
         state.restore_chat_pane_view(hwnd);
         state.restore_workspace_pane(hwnd);
         crate::view_layout::restore_arrangement();
         state.restore_tool_rows(hwnd);
         state.restore_task_panes(hwnd);
+        if plain {
+            state.run_start_setting(hwnd);
+        }
         Ok(window)
     }
 
@@ -1413,6 +1419,7 @@ unsafe extern "system" fn window_proc(
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.box_editor_command(hwnd, wparam, lparam) => (),
+        WM_COMMAND if state.paste_button_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.history_summary_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.workspace_pane_command(hwnd, wparam, lparam) => (),
         WM_COMMAND if state.full_screen_button_command(hwnd, wparam, lparam) => (),

@@ -38,6 +38,7 @@ impl WindowState {
             return;
         }
         let sequence = crate::clipboard_history::sequence();
+        let before = self.preview.borrow().document_version();
         self.run_edit_key(hwnd, |preview| {
             let tab = self.active_document_tab();
             preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
@@ -45,6 +46,9 @@ impl WindowState {
         if command != ClipboardCommand::Paste && !cfg!(test) && crate::clipboard_history::sequence() != sequence {
             // 클립보드 작업 창 keeps what was copied or cut here.
             crate::clipboard_history::remember(hwnd);
+        }
+        if command == ClipboardCommand::Paste && !self.preview.try_borrow().is_ok_and(|preview| preview.is_current_version(before)) {
+            self.show_paste_button(hwnd);
         }
     }
 

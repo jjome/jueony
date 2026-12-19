@@ -39,6 +39,9 @@ impl WindowState {
             self.set_notice(hwnd, "읽기 전용 참고 원본 탭은 저장할 수 없습니다.");
             return false;
         }
+        if !self.privacy_check_before_save(hwnd) {
+            return false;
+        }
         let first_save = self.preview.borrow().file_path().is_none();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
         // The summary of a protected file can be read without its password, so no body text goes there.

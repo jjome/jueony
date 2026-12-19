@@ -1936,6 +1936,18 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_object_link(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: BodyObjectAddress, command: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_object_link(document, object, command)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn locked_object_count(&self, document: &EngineDocument<E>) -> usize {
         self.engine.locked_object_count(&document.document)
     }

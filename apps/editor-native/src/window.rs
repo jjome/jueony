@@ -567,6 +567,8 @@ mod window_hidden_comment;
 
 #[path = "window_story_screens.rs"]
 mod window_story_screens;
+#[path = "window_typed_recovery.rs"]
+mod window_typed_recovery;
 #[path = "window_note_screens.rs"]
 mod window_note_screens;
 

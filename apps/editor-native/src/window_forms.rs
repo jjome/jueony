@@ -18,6 +18,15 @@ thread_local! {
     static LAST_PRESS: std::cell::RefCell<Option<(std::time::Instant, ControlPlace)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The form object at `place` with `text` typed in it, within its own limits.
+pub(super) fn typed_form(preview: &crate::preview::Preview, place: &ControlPlace, text: &str) -> Option<jueony_editor_native::annotations::FormView> {
+    let mut form = preview.form_at(place)?;
+    let limit = usize::try_from(form.data.number("MaxLength", i32::MAX)).unwrap_or(usize::MAX);
+    let numbers = form.data.number("Number", 0) != 0;
+    form.data.text = text.chars().filter(|ch| !numbers || ch.is_ascii_digit() || matches!(ch, '-' | '.')).take(limit).collect();
+    Some(form)
+}
+
 impl WindowState {
     /// 양식 편집 상태 on or off.
     pub(super) fn toggle_form_design(&self, hwnd: HWND) {
@@ -104,10 +113,7 @@ impl WindowState {
     /// What was typed in a 입력 상자 or 콤보 상자, within what the object allows.
     pub(super) fn type_form_text(&self, place: &ControlPlace, text: &str) -> std::result::Result<(), DocumentError> {
         let mut preview = self.preview.borrow_mut();
-        let Some(mut form) = preview.form_at(place) else { return Err(DocumentError::InvalidRange) };
-        let limit = usize::try_from(form.data.number("MaxLength", i32::MAX)).unwrap_or(usize::MAX);
-        let numbers = form.data.number("Number", 0) != 0;
-        form.data.text = text.chars().filter(|ch| !numbers || ch.is_ascii_digit() || matches!(ch, '-' | '.')).take(limit).collect();
+        let Some(form) = typed_form(&preview, place, text) else { return Err(DocumentError::InvalidRange) };
         preview.set_forms(vec![(form.place, form.data)])
     }
 

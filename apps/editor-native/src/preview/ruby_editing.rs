@@ -841,6 +841,24 @@ impl Preview {
         self.editor.encode_document(self.version, format).map(Some)
     }
 
+    /// Whether anything was changed on this editing screen since it opened.
+    pub(crate) fn story_screen_changed(&self) -> bool {
+        self.story_opened.is_some_and(|opened| opened != self.history_place().0)
+    }
+
+    /// What this editing screen holds with `typed` (an inner screen or a box open on it) put in; none
+    /// when nothing changed. For the recovery copies: the screen stays as it is.
+    pub(crate) fn story_screen_with(&self, typed: &[jueony_editor_native::TypedStory]) -> Result<Option<Vec<u8>>, DocumentError> {
+        if typed.is_empty() {
+            return self.hidden_comment_screen_story();
+        }
+        let format = self.recovered_format.ok_or(DocumentError::Unsupported)?;
+        match self.editor.encode_typed_draft(self.version, format, typed) {
+            Ok(story) => Ok(Some(story)),
+            Err(_) => self.hidden_comment_screen_story(),
+        }
+    }
+
     /// Closing 숨은 설명's editing screen: the comment `target` takes the paragraphs of `story`, as
     /// one undo step; the caret stands where the comment is.
     pub(crate) fn set_hidden_comment_story(&mut self, target: jueony_editor_native::ModifyTarget, story: &[u8]) -> Result<(), DocumentError> {

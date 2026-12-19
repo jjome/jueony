@@ -185,6 +185,7 @@ pub use file_storage::{observe_next_save_final_probe, observe_next_save_publish,
 pub use protected_file::{PasswordChangeError, PasswordCopyError, PreparedUnprotectedCopy, ProtectedCopyEditSession, ProtectedFileOpen, ProtectedFileReadSession};
 #[cfg(windows)]
 pub use host::{PreparedFileOpen, PreparedPlainFile};
+pub use host::security::CopyPassword;
 #[cfg(windows)]
 #[doc(hidden)]
 pub use file_storage::pdf_file::write_new_pdf;
@@ -197,7 +198,7 @@ pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeight
 #[cfg(windows)]
 pub use jueony::HwpSumCopyApproval;
 pub use jueony::set_line_break_forbidden;
-pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection, SCOPED_DRAFT_SCHEMA};
+pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftSourceOrigin, DraftTextBoxSelection, TypedStory, SCOPED_DRAFT_SCHEMA};
 #[cfg(windows)]
 pub use recovery::{DraftDiscardApproval, DraftRestoreClaim};
 pub use model::{

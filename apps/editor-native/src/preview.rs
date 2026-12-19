@@ -8035,6 +8035,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn recovery_snapshot(&self, version: DocumentVersion) -> Result<DraftSnapshot, DocumentError> {
+        self.recovery_snapshot_with(version, &[])
+    }
+
+    /// [`Self::recovery_snapshot`] with what is being typed on an editing screen or in a memo box
+    /// put into the draft; the document stays as it is.
+    pub(crate) fn recovery_snapshot_with(
+        &self, version: DocumentVersion, typed: &[jueony_editor_native::TypedStory],
+    ) -> Result<DraftSnapshot, DocumentError> {
         let selection = self.draft_text_box.filter(|(captured, _, selection)| {
             *captured == version
                 && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
@@ -8050,9 +8058,16 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let metadata = jueony_editor_native::DraftRecoveryMetadata {
             workspace_id: None,
             display_name,
-            dirty: self.has_unsaved_changes(),
+            dirty: self.has_unsaved_changes() || !typed.is_empty(),
             captured_at_ms,
         };
+        if !typed.is_empty() {
+            // A place the draft cannot take it at leaves the draft of the document alone.
+            return match DraftSnapshot::capture_typed(&self.editor, version, self.preferred_format(), typed) {
+                Ok(snapshot) => Ok(snapshot.with_metadata(metadata)),
+                Err(_) => self.recovery_snapshot_with(version, &[]),
+            };
+        }
         let mut snapshot = DraftSnapshot::capture(&self.editor, version, self.preferred_format())?
             .with_text_box_selection(selection.or_else(|| self.cell_text_box_draft_selection(version))
                 .or_else(|| self.group_draft_selection(version))).with_metadata(metadata);

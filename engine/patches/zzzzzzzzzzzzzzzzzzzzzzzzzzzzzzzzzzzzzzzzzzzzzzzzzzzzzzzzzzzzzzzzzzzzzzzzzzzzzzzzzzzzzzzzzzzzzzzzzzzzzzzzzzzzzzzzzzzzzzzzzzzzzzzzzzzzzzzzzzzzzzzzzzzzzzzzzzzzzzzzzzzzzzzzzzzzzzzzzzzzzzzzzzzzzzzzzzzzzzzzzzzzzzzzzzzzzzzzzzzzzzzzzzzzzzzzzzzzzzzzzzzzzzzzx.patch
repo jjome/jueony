@@ -1,0 +1,722 @@
+diff --git a/src/document_core/commands/object_ops/field_spans.rs b/src/document_core/commands/object_ops/field_spans.rs
+new file mode 100644
+index 0000000..bbe0b1c
+--- /dev/null
++++ b/src/document_core/commands/object_ops/field_spans.rs
+@@ -0,0 +1,78 @@
++//! [Jueony] Splitting and joining body paragraphs that hold a mark of a field going on over
++//! several paragraphs (a memo over a block): its marks stay with the text around them.
++
++use super::char_overlap_story::{merge_at_gap, split_at_gap};
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::renderer::composer::paragraph_flow_end;
++
++fn missing(what: &str) -> HwpError {
++    HwpError::RenderError(format!("{what}을 찾을 수 없습니다"))
++}
++
++impl DocumentCore {
++    /// Enter at letter `at` of a body paragraph: field ends there stay above, the other marks go
++    /// down with the text after them.
++    pub fn split_body_at_gap_native(&mut self, section_idx: usize, para_idx: usize, at: usize) -> Result<(), HwpError> {
++        let section = self.document.sections.get_mut(section_idx).ok_or_else(|| missing("구역"))?;
++        let paragraph = section.paragraphs.get_mut(para_idx).ok_or_else(|| missing("문단"))?;
++        let mut first = paragraph.clone();
++        // The definitions a section's first paragraph holds stay there.
++        let held = if at == 0 {
++            first.controls.iter().take_while(|control| matches!(control,
++                crate::model::control::Control::SectionDef(_) | crate::model::control::Control::ColumnDef(_))).count()
++        } else {
++            0
++        };
++        let tail = split_at_gap(&mut first, at, usize::MAX, held)
++            .or_else(|| {
++                first = paragraph.clone();
++                split_at_gap(&mut first, at, 0, 0)
++            })
++            .ok_or_else(|| HwpError::RenderError(format!("글자 위치 {at} 에서 문단을 나눌 수 없음")))?;
++        let stored_end = paragraph_flow_end(paragraph);
++        *paragraph = first;
++        section.paragraphs.insert(para_idx + 1, tail);
++        self.finish_span_edit(section_idx, para_idx, true, stored_end);
++        Ok(())
++    }
++
++    /// Body paragraph `para_idx + 1` goes onto the end of `para_idx`.
++    pub fn join_body_at_gap_native(&mut self, section_idx: usize, para_idx: usize) -> Result<(), HwpError> {
++        let section = self.document.sections.get_mut(section_idx).ok_or_else(|| missing("구역"))?;
++        let next = section.paragraphs.get(para_idx + 1).cloned().ok_or_else(|| missing("다음 문단"))?;
++        let mut first = section.paragraphs[para_idx].clone();
++        merge_at_gap(&mut first, &next).ok_or_else(|| HwpError::RenderError("문단을 이을 수 없음".to_string()))?;
++        let stored_end = paragraph_flow_end(&section.paragraphs[para_idx]);
++        section.paragraphs[para_idx] = first;
++        section.paragraphs.remove(para_idx + 1);
++        self.finish_span_edit(section_idx, para_idx, false, stored_end);
++        Ok(())
++    }
++
++    /// Lays the changed paragraph (and the new one after it) out again, with what follows.
++    fn finish_span_edit(&mut self, section_idx: usize, para_idx: usize, split: bool, stored_end: Option<i32>) {
++        let section = &mut self.document.sections[section_idx];
++        section.raw_stream = None;
++        for paragraph in section.paragraphs.iter_mut().skip(para_idx).take(1 + usize::from(split)) {
++            paragraph.invalidate_layout_inputs();
++        }
++        self.reflow_paragraph(section_idx, para_idx);
++        if split {
++            self.reflow_paragraph(section_idx, para_idx + 1);
++        }
++        let hwp3_layout = self.document.layout_profile().hwp3_layout();
++        crate::renderer::composer::recalculate_section_vpos(
++            &mut self.document.sections[section_idx].paragraphs,
++            para_idx,
++            split.then_some(para_idx + 1..para_idx + 2),
++            if split { None } else { stored_end },
++            &self.styles,
++            self.dpi,
++            hwp3_layout,
++        );
++        self.recompose_section(section_idx);
++        self.paginate();
++        self.invalidate_page_tree_cache();
++    }
++}
+diff --git a/src/document_core/commands/object_ops/mod.rs b/src/document_core/commands/object_ops/mod.rs
+index c316369..9a13d41 100644
+--- a/src/document_core/commands/object_ops/mod.rs
++++ b/src/document_core/commands/object_ops/mod.rs
+@@ -10,6 +10,8 @@ mod common;
+ mod ruby_cell;
+ /// [jueony -xo] 표 칸·글상자·머리말/꼬리말·각주/미주 문단의 글자 겹치기.
+ mod char_overlap_story;
++/// [Jueony] Paragraphs holding a mark of a field over several paragraphs, split and joined.
++mod field_spans;
+ mod connector;
+ mod equation;
+ /// [Jueony] 개체 옮기기·복사·표 크기와 도형 편집 뒤의 재조판.
+diff --git a/src/document_core/queries/memo_ops.rs b/src/document_core/queries/memo_ops.rs
+index 8ec6756..4b9e7e3 100644
+--- a/src/document_core/queries/memo_ops.rs
++++ b/src/document_core/queries/memo_ops.rs
+@@ -4,6 +4,7 @@
+ //! after one of its controls changed.
+ 
+ use super::*;
++use crate::model::paragraph::OrphanFieldEnd;
+ use crate::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
+ 
+ /// `%%me`, which Hangul writes as a memo's `fieldid`.
+@@ -24,6 +25,28 @@ pub struct MemoRecord {
+     /// The scalars of its paragraph the memo is over; the same twice for a memo at a point.
+     pub start: usize,
+     pub end: usize,
++    /// For a memo over several paragraphs, the ones after its first (whose text it is over from
++    /// `start` on) and where it ends in each.
++    pub tail: Vec<(FieldLocation, usize)>,
++}
++
++/// The paragraph `by` places after the one at `location` in the same list.
++fn sibling(location: &FieldLocation, by: usize) -> FieldLocation {
++    let mut next = location.clone();
++    match next.nested_path.last_mut() {
++        None => next.para_index += by,
++        Some(NestedEntry::TableCell { para_index, .. } | NestedEntry::TextBox { para_index, .. }) => *para_index += by,
++    }
++    next
++}
++
++/// Reading order of a place: a paragraph's own text before what its tables and boxes hold.
++fn order_of(location: &FieldLocation, start: usize) -> (Vec<usize>, usize) {
++    let mut key = vec![location.section_index, location.para_index];
++    for (control, cell, para) in path_of(location) {
++        key.extend([control, cell, para]);
++    }
++    (key, start)
+ }
+ 
+ pub fn is_memo(field: &Field) -> bool {
+@@ -70,21 +93,112 @@ fn refused(reason: &str) -> HwpError {
+ impl DocumentCore {
+     /// Every memo of the document in reading order.
+     pub fn memo_records(&self) -> Vec<MemoRecord> {
+-        self.collect_all_fields().into_iter().filter(|info| is_memo(&info.field)).filter_map(|info| {
++        let record = |field: &Field, location: &FieldLocation, control: usize, start: usize, end: usize| MemoRecord {
++            control,
++            field_id: field.field_id,
++            number: field.memo_index,
++            author: memo_author(&field.command).unwrap_or("").to_string(),
++            created: command_time(&field.command),
++            text: field.memo_paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"),
++            start,
++            end,
++            location: location.clone(),
++            tail: Vec::new(),
++        };
++        let mut found: Vec<MemoRecord> = self.collect_all_fields().into_iter().filter(|info| is_memo(&info.field)).filter_map(|info| {
+             let para = para_at_location(self, &info.location)?;
+             let range = para.field_ranges.get(info.field_range_index)?;
+-            Some(MemoRecord {
+-                control: range.control_idx,
+-                field_id: info.field.field_id,
+-                number: info.field.memo_index,
+-                author: memo_author(&info.field.command).unwrap_or("").to_string(),
+-                created: command_time(&info.field.command),
+-                text: info.field.memo_paragraphs.iter().map(|para| para.text.as_str()).collect::<Vec<_>>().join("\n"),
+-                start: range.start_char_idx,
+-                end: range.end_char_idx.max(range.start_char_idx),
+-                location: info.location,
+-            })
+-        }).collect()
++            Some(record(&info.field, &info.location, range.control_idx, range.start_char_idx, range.end_char_idx.max(range.start_char_idx)))
++        }).collect();
++        let closed = found.len();
++        // Memos that go on into the paragraphs after have no range of their own.
++        self.visit_places(&mut |location, para| {
++            for (control, value) in para.controls.iter().enumerate() {
++                let Control::Field(field) = value else { continue };
++                if !is_memo(field) || para.field_ranges.iter().any(|range| range.control_idx == control) {
++                    continue;
++                }
++                let start = para.control_text_positions().get(control).copied().unwrap_or(0);
++                let mut memo = record(field, location, control, start, para.text.chars().count().max(start));
++                memo.tail = self.span_tail(location, field.field_id);
++                found.push(memo);
++            }
++        });
++        if found.len() > closed {
++            found.sort_by_key(|memo| order_of(&memo.location, memo.start));
++        }
++        found
++    }
++
++    /// The paragraphs after `location` that field `field_id`, begun there, goes on over, and where
++    /// it ends in each; none when its end is not found.
++    fn span_tail(&self, location: &FieldLocation, field_id: u32) -> Vec<(FieldLocation, usize)> {
++        let mut tail = Vec::new();
++        for by in 1.. {
++            let next = sibling(location, by);
++            let Some(para) = para_at_location(self, &next) else { return Vec::new() };
++            let end = para.orphan_field_ends.iter().find(|end| end.begin_id_ref == field_id).map(|end| end.char_idx);
++            tail.push((next, end.unwrap_or_else(|| para.text.chars().count())));
++            if end.is_some() {
++                break;
++            }
++        }
++        tail
++    }
++
++    /// Puts a memo over the text from letter `start` of the paragraph at `location` to letter
++    /// `end` of the one `paragraphs` places after it in the same list; returns its field id.
++    pub fn memo_insert_over(
++        &mut self, location: &FieldLocation, start: usize, paragraphs: usize, end: usize, text: &str, author: &str, created: u64,
++    ) -> Result<u32, HwpError> {
++        if paragraphs == 0 {
++            return self.memo_insert(location, start, end, text, author, created);
++        }
++        let crossing = || refused("메모를 달 수 없는 범위입니다.");
++        let last = sibling(location, paragraphs);
++        for by in 0..=paragraphs {
++            let para = para_at_location(self, &sibling(location, by)).ok_or_else(crossing)?;
++            let length = para.text.chars().count();
++            let (from, to) = (if by == 0 { start } else { 0 }, if by == paragraphs { end } else { length });
++            let positions = para.control_text_positions();
++            let opens = para.controls.iter().enumerate().any(|(index, control)| matches!(control, Control::Field(_))
++                && !para.field_ranges.iter().any(|range| range.control_idx == index)
++                && (by < paragraphs || positions.get(index).is_none_or(|position| *position < to)));
++            let closes = para.orphan_field_ends.iter().any(|end| by > 0 || end.char_idx > from);
++            let cut = para.field_ranges.iter().any(|range| {
++                (by == 0 && range.start_char_idx < from && range.end_char_idx > from)
++                    || (by == paragraphs && range.start_char_idx < to && range.end_char_idx > to)
++            });
++            if from > length || to > length || opens || closes || cut {
++                return Err(crossing());
++            }
++        }
++        // A memo at a point first, whose end mark then moves to the last paragraph.
++        let field_id = self.memo_insert(location, start, start, text, author, created)?;
++        let para = self.get_para_mut_at_location(location)?;
++        let control = para.controls.iter().position(|control| matches!(control, Control::Field(field) if field.field_id == field_id))
++            .ok_or_else(invalid_raw_slots)?;
++        with_ends_lifted(para, |para| {
++            let gaps = raw_slot_gaps(para)?;
++            para.field_ranges.retain(|range| range.control_idx != control);
++            close_slot(para, gaps[start].1.checked_sub(8).ok_or_else(invalid_raw_slots)?);
++            Ok(())
++        })?;
++        para.invalidate_layout_inputs();
++        let para = self.get_para_mut_at_location(&last)?;
++        with_ends_lifted(para, |para| raw_slot_gaps(para).map(drop))?;
++        let at = gap_start(para, end)?;
++        open_slot(para, at);
++        para.orphan_field_ends.insert(0, OrphanFieldEnd {
++            char_idx: end, begin_id_ref: field_id, field_id: MEMO_FIELD_ID, begin_ctrl_id: tags::FIELD_MEMO,
++        });
++        para.orphan_field_ends.sort_by_key(|end| end.char_idx);
++        para.control_mask |= 1u32 << 0x0004;
++        para.has_para_text = true;
++        para.invalidate_layout_inputs();
++        self.relayout_location(location);
++        self.relayout_location(&last);
++        Ok(field_id)
+     }
+ 
+     /// Puts a memo over `start..end` of the paragraph at `location`; returns its field id.
+@@ -102,13 +216,17 @@ impl DocumentCore {
+                 (range.start_char_idx < start && range.end_char_idx > start && range.end_char_idx < end)
+                     || (range.start_char_idx > start && range.start_char_idx < end && range.end_char_idx > end)
+             })
++            || para.orphan_field_ends.iter().any(|mark| start < mark.char_idx && mark.char_idx < end)
+         {
+             return Err(refused("메모를 달 수 없는 범위입니다."));
+         }
+-        insert_memo_field_in_para(para, start, field_id, number, "메모", "Jueony")?;
+-        if end > start {
+-            widen_point_field(para, field_id, end)?;
+-        }
++        with_ends_lifted(para, |para| {
++            insert_memo_field_in_para(para, start, field_id, number, "메모", "Jueony")?;
++            if end > start {
++                widen_point_field(para, field_id, end)?;
++            }
++            Ok(())
++        })?;
+         let field = para.controls.iter_mut().find_map(|control| match control {
+             Control::Field(field) if field.field_id == field_id => Some(field),
+             _ => None,
+@@ -157,10 +275,33 @@ impl DocumentCore {
+ 
+     /// Takes a memo away; the text it is over stays.
+     pub fn memo_remove(&mut self, location: &FieldLocation, control: usize) -> Result<(), HwpError> {
+-        self.memo_field_mut(location, control)?;
++        let field_id = self.memo_field_mut(location, control)?.field_id;
++        let tail = self.span_tail(location, field_id);
+         let para = self.get_para_mut_at_location(location)?;
+-        remove_field_marks(para, control)?;
++        if para.field_ranges.iter().any(|range| range.control_idx == control) {
++            with_ends_lifted(para, |para| remove_field_marks(para, control))?;
++            self.relayout_location(location);
++            return Ok(());
++        }
++        // It goes on into the paragraphs after: its begin mark goes here, its end mark there.
++        with_ends_lifted(para, |para| {
++            let gaps = raw_slot_gaps(para)?;
++            let at = para.control_text_positions().get(control).and_then(|position| gaps.get(*position)).map(|gap| gap.1)
++                .and_then(|end| end.checked_sub(8)).ok_or_else(invalid_raw_slots)?;
++            close_slot(para, at);
++            take_control(para, control);
++            Ok(())
++        })?;
++        para.invalidate_layout_inputs();
+         self.relayout_location(location);
++        if let Some((last, _)) = tail.last() {
++            let para = self.get_para_mut_at_location(last)?;
++            let mut ends = lift_ends(para)?;
++            ends.retain(|end| end.begin_id_ref != field_id);
++            put_ends(para, ends)?;
++            para.invalidate_layout_inputs();
++            self.relayout_location(last);
++        }
+         Ok(())
+     }
+ 
+@@ -258,24 +399,28 @@ fn collect_boxes(node: &RenderNode, memos: &[MemoRecord], found: &mut Vec<(usize
+     if let RenderNodeType::TextRun(run) = &node.node_type {
+         if let (Some(section), Some(start)) = (run.section_index, run.char_start) {
+             let count = run.text.chars().count();
+-            for (index, memo) in memos.iter().enumerate() {
+-                let here = memo.location.section_index == section && match &run.cell_context {
+-                    None => memo.location.nested_path.is_empty() && run.para_index == Some(memo.location.para_index),
++            let parts = memos.iter().enumerate().flat_map(|(index, memo)| {
++                std::iter::once((index, &memo.location, memo.start, memo.end))
++                    .chain(memo.tail.iter().map(move |(location, end)| (index, location, 0, *end)))
++            });
++            for (index, location, first, last) in parts {
++                let here = location.section_index == section && match &run.cell_context {
++                    None => location.nested_path.is_empty() && run.para_index == Some(location.para_index),
+                     Some(context) => {
+-                        let path = path_of(&memo.location);
+-                        memo.location.para_index == context.parent_para_index && path.len() == context.path.len()
++                        let path = path_of(location);
++                        location.para_index == context.parent_para_index && path.len() == context.path.len()
+                             && path.iter().zip(&context.path).all(|(step, entry)| {
+                                 (step.0, step.1, step.2) == (entry.control_index, entry.cell_index, entry.cell_para_index)
+                             })
+                     }
+                 };
+-                let (from, to) = (memo.start.max(start), memo.end.min(start + count));
+-                if !here || from > to || (from == to && memo.start != memo.end) {
++                let (from, to) = (first.max(start), last.min(start + count));
++                if !here || from > to || (from == to && first != last) {
+                     continue;
+                 }
+                 let known = found.iter().position(|(other, _)| *other == index);
+                 // A point between two runs belongs to the first of them.
+-                if memo.start == memo.end && known.is_some() {
++                if first == last && known.is_some() {
+                     continue;
+                 }
+                 let positions = run.replay_positions_for(&run.text);
+@@ -340,6 +485,97 @@ fn set_memo_text(field: &mut Field, text: &str) {
+     field.memo_text_direction.get_or_insert_with(|| "HORIZONTAL".to_string());
+ }
+ 
++/// Where the marks before letter `at` of a paragraph begin.
++fn gap_start(para: &Paragraph, at: usize) -> Result<u32, HwpError> {
++    if para.controls.iter().any(|control| matches!(control, Control::AutoNumber(_) | Control::NewNumber(_)))
++        || para.char_offsets.len() != para.text.chars().count() || at > para.char_offsets.len()
++    {
++        return Err(invalid_raw_slots());
++    }
++    let Some(before) = at.checked_sub(1) else { return Ok(0) };
++    let letter = para.text.chars().nth(before).ok_or_else(invalid_raw_slots)?;
++    Ok(para.char_offsets[before] + if letter == '\t' { 8 } else { letter.len_utf16() as u32 })
++}
++
++/// Takes the eight units at `at` out of the paragraph's stream.
++fn close_slot(para: &mut Paragraph, at: u32) {
++    let shift = |position: &mut u32| {
++        if *position > at {
++            *position -= (*position - at).min(8);
++        }
++    };
++    para.char_offsets.iter_mut().for_each(shift);
++    para.char_shapes.iter_mut().for_each(|shape| shift(&mut shape.start_pos));
++    para.line_segs.iter_mut().for_each(|line| shift(&mut line.text_start));
++    for tag in &mut para.range_tags {
++        shift(&mut tag.start);
++        shift(&mut tag.end);
++    }
++    for mark in &mut para.markpen_marks {
++        if let Some(position) = &mut mark.utf16_pos {
++            shift(position);
++        }
++    }
++    // Where two looks now start at one place, the later one is the text's.
++    for shape in std::mem::take(&mut para.char_shapes) {
++        if para.char_shapes.last().is_some_and(|last| last.start_pos == shape.start_pos) {
++            para.char_shapes.pop();
++        }
++        para.char_shapes.push(shape);
++    }
++    para.char_count = para.char_count.saturating_sub(8);
++}
++
++/// Opens eight units at `at`, before the letter there.
++fn open_slot(para: &mut Paragraph, at: u32) {
++    para.char_offsets.iter_mut().filter(|offset| **offset >= at).for_each(|offset| *offset += 8);
++    para.shift_position_metadata_for_stream_insertion(at, 8);
++    para.char_count += 8;
++}
++
++/// Takes out the end marks of fields begun in paragraphs before; they stand first in their gaps.
++fn lift_ends(para: &mut Paragraph) -> Result<Vec<OrphanFieldEnd>, HwpError> {
++    let ends = std::mem::take(&mut para.orphan_field_ends);
++    for end in ends.iter().rev() {
++        let at = gap_start(para, end.char_idx)?;
++        close_slot(para, at);
++    }
++    Ok(ends)
++}
++
++fn put_ends(para: &mut Paragraph, ends: Vec<OrphanFieldEnd>) -> Result<(), HwpError> {
++    for end in ends.iter().rev() {
++        let at = gap_start(para, end.char_idx)?;
++        open_slot(para, at);
++    }
++    para.orphan_field_ends = ends;
++    Ok(())
++}
++
++/// `edit`, which changes no letter, done as if the paragraph held no such end marks.
++fn with_ends_lifted<T>(para: &mut Paragraph, edit: impl FnOnce(&mut Paragraph) -> Result<T, HwpError>) -> Result<T, HwpError> {
++    if para.orphan_field_ends.is_empty() {
++        return edit(para);
++    }
++    let ends = lift_ends(para)?;
++    let done = edit(para)?;
++    put_ends(para, ends)?;
++    Ok(done)
++}
++
++/// Takes control `control` out of the paragraph's lists; its units are gone already.
++fn take_control(para: &mut Paragraph, control: usize) {
++    para.controls.remove(control);
++    if control < para.ctrl_data_records.len() {
++        para.ctrl_data_records.remove(control);
++    }
++    for range in &mut para.field_ranges {
++        if range.control_idx > control {
++            range.control_idx -= 1;
++        }
++    }
++}
++
+ /// Moves the end mark of the empty field `field_id` behind scalar `end - 1`.
+ fn widen_point_field(para: &mut Paragraph, field_id: u32, end: usize) -> Result<(), HwpError> {
+     let control = para.controls.iter().position(|control| matches!(control, Control::Field(field) if field.field_id == field_id))
+diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
+index 8feca92..64efe4b 100644
+--- a/src/document_core/queries/mod.rs
++++ b/src/document_core/queries/mod.rs
+@@ -15,6 +15,8 @@ mod form_query;
+ pub mod hwpctrl_sets;
+ pub mod hyperlink_geometry;
+ pub mod vertical_pages;
++/// [Jueony] Where each note stands on a page.
++pub mod note_screens;
+ pub mod rendering;
+ // [#3283] `grep` 이 같은 매칭 규칙(find_matches)을 쓰도록 크레이트 내부 공개.
+ /// [프롬프트 주입 방패] 문서 본문을 nonce 격벽으로 감싸 LLM 에 안전하게 넘긴다 — 읽기 전용.
+diff --git a/src/document_core/queries/note_screens.rs b/src/document_core/queries/note_screens.rs
+new file mode 100644
+index 0000000..77e6b8b
+--- /dev/null
++++ b/src/document_core/queries/note_screens.rs
+@@ -0,0 +1,182 @@
++//! [Jueony] Where each 각주 and 미주 stands on a page, by the control holding it: what editing a
++//! note in its own place on the page needs.
++
++use crate::document_core::DocumentCore;
++use crate::renderer::pagination::FootnoteSource;
++use crate::renderer::render_tree::{RenderNode, RenderNodeType};
++
++/// Render paragraphs of 각주 text count down from here, a note's first paragraph highest.
++const FOOTNOTE_TEXT: usize = usize::MAX - 2000;
++
++/// A note by the paragraph holding it and its control there. `path` runs from body paragraph
++/// `paragraph` to that paragraph as (control, cell or 0 for a text box, paragraph).
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct NoteOwner {
++    pub section: usize,
++    pub paragraph: usize,
++    pub path: Vec<(usize, usize, usize)>,
++    pub control: usize,
++    pub endnote: bool,
++}
++
++/// A note drawn on a page and the room it has there: left, top, right, bottom in page pixels.
++#[derive(Debug, Clone)]
++pub struct PlacedNote {
++    pub owner: NoteOwner,
++    pub bounds: [f64; 4],
++    /// Whether the page draws the note's first paragraph.
++    pub first: bool,
++}
++
++fn footnote_owner(section: usize, source: &FootnoteSource) -> NoteOwner {
++    let (paragraph, path, control) = match source {
++        FootnoteSource::Body { para_index, control_index } => (*para_index, Vec::new(), *control_index),
++        FootnoteSource::TableCell { para_index, table_control_index, cell_index, cell_para_index, cell_control_index } => {
++            (*para_index, vec![(*table_control_index, *cell_index, *cell_para_index)], *cell_control_index)
++        }
++        FootnoteSource::ShapeTextBox { para_index, shape_control_index, tb_para_index, tb_control_index } => {
++            (*para_index, vec![(*shape_control_index, 0, *tb_para_index)], *tb_control_index)
++        }
++        FootnoteSource::NestedTableCell { para_index, path, cell_control_index } => (*para_index, path.clone(), *cell_control_index),
++    };
++    NoteOwner { section, paragraph, path, control, endnote: false }
++}
++
++/// One drawn line: which note (by key), its paragraph in the note, and its top and bottom.
++struct Line {
++    note: usize,
++    paragraph: usize,
++    top: f64,
++    bottom: f64,
++}
++
++fn collect(node: &RenderNode, line: Option<(f64, f64)>, read: &dyn Fn(usize, usize) -> Option<(usize, usize)>, out: &mut Vec<Line>) {
++    if !node.visible {
++        return;
++    }
++    let mut line = line;
++    match &node.node_type {
++        RenderNodeType::TextLine(drawn) => {
++            let place = (node.bbox.y, node.bbox.y + node.bbox.height);
++            line = Some(place);
++            if let Some((note, paragraph)) = drawn.section_index.zip(drawn.para_index).and_then(|(section, para)| read(section, para)) {
++                out.push(Line { note, paragraph, top: place.0, bottom: place.1 });
++            }
++        }
++        RenderNodeType::TextRun(run) if run.cell_context.is_none() => {
++            let (top, bottom) = line.unwrap_or((node.bbox.y, node.bbox.y + node.bbox.height));
++            if let Some((note, paragraph)) = run.section_index.zip(run.para_index).and_then(|(section, para)| read(section, para)) {
++                out.push(Line { note, paragraph, top, bottom });
++            }
++        }
++        _ => {}
++    }
++    node.children.iter().for_each(|child| collect(child, line, read, out));
++}
++
++/// Each note of `lines` in the area `area` of the page, from its first line to the next note's.
++fn rooms(lines: &[Line], area: [f64; 4], owner: &dyn Fn(usize) -> Option<NoteOwner>, out: &mut Vec<PlacedNote>) {
++    let mut notes: Vec<(usize, f64, f64, bool)> = Vec::new();
++    for line in lines {
++        match notes.iter_mut().find(|(note, ..)| *note == line.note) {
++            Some((_, top, bottom, first)) => {
++                *top = top.min(line.top);
++                *bottom = bottom.max(line.bottom);
++                *first |= line.paragraph == 0;
++            }
++            None => notes.push((line.note, line.top, line.bottom, line.paragraph == 0)),
++        }
++    }
++    notes.sort_by(|a, b| a.1.total_cmp(&b.1));
++    for (index, &(note, top, bottom, first)) in notes.iter().enumerate() {
++        let end = notes.get(index + 1).map_or(area[3].max(bottom), |next| next.1.max(bottom));
++        if let Some(owner) = owner(note) {
++            out.push(PlacedNote { owner, bounds: [area[0], top, area[2], end], first });
++        }
++    }
++}
++
++fn columns<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
++    if matches!(node.node_type, RenderNodeType::Column(_)) {
++        out.push(node);
++        return;
++    }
++    if !matches!(node.node_type, RenderNodeType::FootnoteArea | RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage) {
++        node.children.iter().for_each(|child| columns(child, out));
++    }
++}
++
++impl DocumentCore {
++    /// The 각주 and 미주 drawn on page `page`, from the top down in each column.
++    pub fn page_notes_native(&self, page: u32) -> Vec<PlacedNote> {
++        let Ok(tree) = self.build_page_render_tree(page) else { return Vec::new() };
++        let mut offset = 0u32;
++        let Some((section, local)) = self.pagination.iter().enumerate().find_map(|(section, result)| {
++            let first = offset;
++            offset += result.pages.len() as u32;
++            (page < offset).then(|| (section, (page - first) as usize))
++        }) else {
++            return Vec::new();
++        };
++        let result = &self.pagination[section];
++        let Some(content) = result.pages.get(local) else { return Vec::new() };
++        let mut out = Vec::new();
++        for area in tree.root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::FootnoteArea)) {
++            let mut lines = Vec::new();
++            collect(area, None, &|note, para| (FOOTNOTE_TEXT - 1000..=FOOTNOTE_TEXT).contains(&para).then(|| (note, FOOTNOTE_TEXT - para)), &mut lines);
++            let bounds = [area.bbox.x, area.bbox.y, area.bbox.x + area.bbox.width, area.bbox.y + area.bbox.height];
++            rooms(&lines, bounds, &|note| content.footnotes.get(note).map(|note| footnote_owner(section, &note.source)), &mut out);
++        }
++        let Some(base) = self.document.sections.get(section).map(|section| section.paragraphs.len()) else { return out };
++        if result.endnote_para_sources.is_empty() {
++            return out;
++        }
++        let owner_of = |source: &crate::renderer::pagination::EndnoteParaSource| NoteOwner {
++            section: source.section_index, paragraph: source.para_index, path: source.cell_path.clone(), control: source.control_index, endnote: true,
++        };
++        // A note by its first paragraph's place among the virtual ones.
++        let first_of = |index: usize| {
++            let owner = owner_of(result.endnote_para_sources.get(index)?);
++            (0..=index).rev().take_while(|at| owner_of(&result.endnote_para_sources[*at]) == owner).last()
++        };
++        let mut found = Vec::new();
++        columns(&tree.root, &mut found);
++        for column in found {
++            let mut lines = Vec::new();
++            collect(column, None, &|_, para| {
++                let index = para.checked_sub(base)?;
++                let source = result.endnote_para_sources.get(index)?;
++                Some((first_of(index)?, source.note_para_index))
++            }, &mut lines);
++            let bottom = lines.iter().map(|line| line.bottom).fold(0.0, f64::max);
++            let bounds = [column.bbox.x, column.bbox.y, column.bbox.x + column.bbox.width, bottom];
++            rooms(&lines, bounds, &|note| result.endnote_para_sources.get(note).map(owner_of), &mut out);
++        }
++        out
++    }
++
++    /// The first page `owner` is drawn on.
++    pub fn note_page_native(&self, owner: &NoteOwner) -> Option<u32> {
++        let mut first = 0u32;
++        for (section, result) in self.pagination.iter().enumerate() {
++            let found = if owner.endnote {
++                let base = self.document.sections.get(section).map_or(0, |section| section.paragraphs.len());
++                result.endnote_para_sources.iter().position(|source| {
++                    source.section_index == owner.section && source.para_index == owner.paragraph
++                        && source.control_index == owner.control && source.cell_path == owner.path
++                }).and_then(|index| result.pages.iter().position(|page| {
++                    page.column_contents.iter().flat_map(|column| column.items.iter()).any(|item| item.para_index() == base + index)
++                }))
++            } else if section == owner.section {
++                result.pages.iter().position(|page| page.footnotes.iter().any(|note| footnote_owner(section, &note.source) == *owner))
++            } else {
++                None
++            };
++            if let Some(page) = found {
++                return Some(first + page as u32);
++            }
++            first += result.pages.len() as u32;
++        }
++        None
++    }
++}
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 528d8e3..e637906 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5001,7 +5001,10 @@ impl LayoutEngine {
+         current_fresh_wrap_policy: Option<crate::renderer::current_suffix_wrap148::CurrentPlainWrap148>,
+     ) -> f64 {
+         // [Jueony] 현재 쪽·전체 쪽수 are drawn with the numbers of this page.
+-        let numbered = self.with_page_auto_numbers(para, composed);
++        // A 각주/미주 number in body text (a note being edited on its own) is drawn too; a note's
++        // own paragraphs are numbered by their callers.
++        let body_text = cell_ctx.is_none() && para_index < self.endnote_para_base.get();
++        let numbered = self.with_page_auto_numbers(para, composed, body_text);
+         let composed = numbered.as_ref().unwrap_or(composed);
+         let mut y = y_start;
+         let end = end_line.min(composed.lines.len());
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index ac54452..cd08ad7 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -6615,6 +6615,14 @@ impl LayoutEngine {
+         out
+     }
+ 
++    /// [Jueony] The number of a 각주 or 미주 as its control writes it.
++    fn note_number_display(number: &crate::model::control::AutoNumber) -> String {
++        let mut out: String = Some(number.prefix_char).filter(|ch| *ch != '\0').into_iter().collect();
++        out.push_str(&crate::model::footnote::format_note_number(number.number, u32::from(number.format), number.user_symbol));
++        out.extend(Some(number.suffix_char).filter(|ch| *ch != '\0'));
++        out
++    }
++
+     /// [Jueony] 현재 쪽·전체 쪽수 (상용구, 쪽 번호 넣기) in a paragraph of the body, a note, a split
+     /// table cell or any other story: the same composition with the numbers of the page being
+     /// laid out, or `None` when there is nothing to fill in. A paragraph whose caller already
+@@ -6623,9 +6631,28 @@ impl LayoutEngine {
+         &self,
+         para: Option<&Paragraph>,
+         composed: &ComposedParagraph,
++        body_text: bool,
+     ) -> Option<ComposedParagraph> {
+         use crate::model::control::AutoNumberType;
+         let para = para?;
++        if body_text {
++            let mut numbers: Vec<(usize, String)> = [AutoNumberType::Footnote, AutoNumberType::Endnote].into_iter()
++                .flat_map(|kind| self.auto_number_placeholder_positions(para, kind))
++                .map(|(position, number)| (position, Self::note_number_display(number))).collect();
++            if !numbers.is_empty() {
++                let page = self.current_page_number.get();
++                for (kind, value) in [(AutoNumberType::Page, page), (AutoNumberType::TotalPage, self.total_pages.get())] {
++                    if value != 0 {
++                        numbers.extend(self.auto_number_placeholder_positions(para, kind).into_iter()
++                            .map(|(position, number)| (position, Self::page_number_display(number, value))));
++                    }
++                }
++                numbers.sort_unstable_by_key(|(position, _)| *position);
++                let mut copy = composed.clone();
++                Self::replace_composed_chars_with_display(&mut copy, &numbers);
++                return Some(copy);
++            }
++        }
+         let page = self.current_page_number.get();
+         let wanted = para.controls.iter().any(|control| {
+             matches!(control, Control::AutoNumber(number)

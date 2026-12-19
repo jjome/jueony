@@ -251,6 +251,7 @@ impl Walk<'_> {
     }
 
     fn list(&mut self, path: ObjectPath, kind: PageObjectKind, bounds: Rect) {
+        let room = self.objects.len() < MAX_DRAWINGS;
         match self.objects.iter_mut().find(|object| object.path == path) {
             Some(object) => {
                 let known = object.bounds;
@@ -261,7 +262,7 @@ impl Walk<'_> {
                     height: (known.y + known.height).max(bounds.y + bounds.height) - y,
                 };
             }
-            None if self.objects.len() < MAX_DRAWINGS => self.objects.push(PageObject { path, kind, bounds }),
+            None if room => self.objects.push(PageObject { path, kind, bounds }),
             None => {}
         }
     }

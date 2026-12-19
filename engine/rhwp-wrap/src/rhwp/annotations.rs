@@ -46,7 +46,7 @@ pub(super) fn location_of(core: &DocumentCore, paragraph: &CommentParagraph) -> 
             section_index: owner.anchor.section, para_index: owner.anchor.paragraph,
             nested_path: vec![NestedEntry::TextBox { control_index: owner.control, para_index: *paragraph }],
         }),
-        CommentParagraph::Story(_) => None,
+        CommentParagraph::Story(_) | CommentParagraph::Whole(_) => None,
     }?;
     core.paragraph_at(&location)?;
     Some(location)

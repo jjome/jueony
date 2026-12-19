@@ -350,7 +350,7 @@ fn fill_look(fill: &Fill) -> ObjectFill {
 fn set_fill(fill: &mut Fill, look: &ObjectFill, new_picture: Option<u16>) -> Result<(), EditDocumentError> {
     use EditDocumentError::InvalidRange;
     let old = fill_look(fill);
-    if ObjectFill { new_picture: None, ..look.clone() } == old && new_picture.is_none() {
+    if (ObjectFill { new_picture: None, ..look.clone() }) == old && new_picture.is_none() {
         return Ok(());
     }
     if look.kind > 3 || look.pattern > 6 || look.transparency > 100 {

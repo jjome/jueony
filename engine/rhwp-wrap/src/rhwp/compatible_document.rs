@@ -1944,8 +1944,8 @@ mod layout_tests {
         // its anchor) and not to be split, it goes alone to the top of the next page (offset
         // dropped) and the anchor line and the next paragraph stay at 56000 and 57600; the next
         // paragraph's page break opens yet another page. Kept with its anchor (H2 118), the anchor
-        // line goes with it, 10566 below the top. (A splittable table, H6 266, Hangul also moves
-        // whole with its anchor line; Jueony splits it as before.)
+        // line goes with it, 10566 below the top. A splittable table (H6 266, 12-19) goes whole
+        // with its anchor line too, as Hangul 2024 does.
         let mut document = open_document(OVERLAP_HANGUL).unwrap();
         document.inner.core.relayout_for_compatible_document();
         for (para, page) in [(81usize, 16u32), (192, 22)] {
@@ -1957,9 +1957,13 @@ mod layout_tests {
             let (start, _) = text_and_table_pages(&document, para + 2);
             assert!(near(&start, page + 2, 9920), "paragraph {}: {start:?}", para + 2);
         }
-        let (text, tables) = text_and_table_pages(&document, 118);
-        assert!(near(&text, 19, 9920 + 10566), "paragraph 118: text {text:?}");
-        assert!(near(&tables, 19, 9920 + 283), "paragraph 118: table {tables:?}");
+        for (para, page) in [(118usize, 19u32), (266, 27)] {
+            let (text, tables) = text_and_table_pages(&document, para);
+            assert!(near(&text, page, 9920 + 10566), "paragraph {para}: text {text:?}");
+            assert!(near(&tables, page, 9920 + 283), "paragraph {para}: table {tables:?}");
+            let (next, _) = text_and_table_pages(&document, para + 1);
+            assert!(near(&next, page, 9920 + 12166), "paragraph {}: {next:?}", para + 1);
+        }
     }
 
     const TABLE_ANCHOR_WORD: &[u8] = include_bytes!("../../tests/fixtures/hangul-compatible-layout-table-anchor-word.hwpx");
@@ -1973,7 +1977,7 @@ mod layout_tests {
         // 56868 (+ offset + 283) running into the bottom margin and the anchor line goes to the
         // top of the next page, the next paragraph 2708 below it. The same HWP less the switch
         // moves the table to the next page and its anchor line below it (10566; 11566 for the table
-        // placed 1000 below its anchor, not followed yet).
+        // placed 1000 below its anchor, which before 12-19 the engine drew on both pages).
         let mut word = open_document(TABLE_ANCHOR_WORD).unwrap();
         word.inner.core.relayout_for_compatible_document();
         let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
@@ -1986,17 +1990,44 @@ mod layout_tests {
             assert!(near(&text, page + 1, 9920), "paragraph {para}: text {text:?}");
             let (next, _) = text_and_table_pages(&word, para + 1);
             assert!(near(&next, page + 1, 9920 + 2708), "paragraph {}: {next:?}", para + 1);
-            if offset != 0 {
-                // Not followed yet: the engine draws this table on both pages (Hangul: 1000 below
-                // the top of the next page, the anchor line at 11566).
-                continue;
-            }
             let (text, tables) = text_and_table_pages(&held, para);
             assert_eq!(tables.len(), 1, "held paragraph {para}: table {tables:?}");
             let page = tables[0].0;
             assert!(near(&tables, page, 9920 + offset + 283), "held paragraph {para}: table {tables:?}");
             assert!(near(&text, page, 9920 + 10566 + offset), "held paragraph {para}: text {text:?}");
+            let (next, _) = text_and_table_pages(&held, para + 1);
+            assert!(near(&next, page, 9920 + 13274 + offset), "held paragraph {}: {next:?}", para + 1);
         }
+    }
+
+
+    #[test]
+    fn the_word_sets_keep_the_lines_before_a_multi_line_anchor_s_last_line() {
+        // 12-19 (Hangul 2024's PDF of the same two documents): the three-line paragraph H8 182
+        // after 20 lines holds a 10000 자리 차지 table. Hangul takes its last line as the anchor
+        // line: the first two lines stay at 54160 and 56868. With `doNotHoldAnchorOfTable` the
+        // table stands where the last line would (59576 + 283, into the bottom margin) and the
+        // last line goes to the top of the next page; less the switch the table goes to the top
+        // of the next page with the last line below it (10566). Before, the engine drew the whole
+        // paragraph below the table, past the body bottom.
+        let mut word = open_document(TABLE_ANCHOR_WORD).unwrap();
+        word.inner.core.relayout_for_compatible_document();
+        let mut held = open_document(TABLE_ANCHOR_WORD_HELD).unwrap();
+        held.inner.core.relayout_for_compatible_document();
+        let (text, tables) = text_and_table_pages(&word, 182);
+        assert_eq!(tables.len(), 1, "table {tables:?}");
+        let page = tables[0].0;
+        assert!(near(&tables, page, 9920 + 59576 + 283), "table {tables:?}");
+        assert!(text.len() == 2 && near(&text[..1], page, 9920 + 54160) && near(&text[1..], page + 1, 9920), "text {text:?}");
+        let (next, _) = text_and_table_pages(&word, 183);
+        assert!(near(&next, page + 1, 9920 + 2708), "next {next:?}");
+        let (text, tables) = text_and_table_pages(&held, 182);
+        assert_eq!(tables.len(), 1, "held table {tables:?}");
+        let page = tables[0].0;
+        assert!(near(&tables, page, 9920 + 283), "held table {tables:?}");
+        assert!(text.len() == 2 && near(&text[..1], page - 1, 9920 + 54160) && near(&text[1..], page, 9920 + 10566), "held text {text:?}");
+        let (next, _) = text_and_table_pages(&held, 183);
+        assert!(near(&next, page, 9920 + 13274), "held next {next:?}");
     }
 
     #[test]

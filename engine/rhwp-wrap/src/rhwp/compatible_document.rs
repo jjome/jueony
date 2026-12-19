@@ -1941,11 +1941,13 @@ mod layout_tests {
         // paragraphs after it to the flow again; their saved line positions are Hangul's (the
         // empty line under the object, kept above it or taken into its band, and the next
         // paragraph after it or at the object's bottom).
+        // Tables stay out: their line and the paragraph after them are counted on the table's own path
+        // (tables over pages and columns stand on it).
         for (bytes, skip) in [
-            (EMPTY_OBJECT_HANGUL, &[11, 12][..]),
-            (EMPTY_OBJECT_WORD, &[11, 12][..]),
-            (EMPTY_OBJECT_OVERLAP_HANGUL, &[][..]),
-            (EMPTY_OBJECT_OVERLAP_WORD, &[][..]),
+            (EMPTY_OBJECT_HANGUL, &[9, 10, 11, 12][..]),
+            (EMPTY_OBJECT_WORD, &[9, 10, 11, 12][..]),
+            (EMPTY_OBJECT_OVERLAP_HANGUL, &[3, 6][..]),
+            (EMPTY_OBJECT_OVERLAP_WORD, &[3, 6][..]),
         ] {
             let saved = open_document(bytes).unwrap();
             let hangul = hangul_case_lines(&saved);

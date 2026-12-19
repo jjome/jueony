@@ -5648,7 +5648,7 @@ impl Document {
 
     /// Every paragraph anywhere in the document with its 조판 부호, in document order.
     pub fn story_paragraphs(&self) -> Vec<StoryParagraphInfo> {
-        self.inner.story_paragraphs()
+        self.inner.listed_story_paragraphs()
     }
 
     /// Whether each range and its paragraph have `format` (찾을 글자 모양·문단 모양·스타일).

@@ -430,7 +430,7 @@ fn rgb(color: u32) -> Option<[u8; 3]> {
 
 impl EngineDocument {
     /// Every paragraph of the document in document order, 바탕쪽 last in its section.
-    pub(crate) fn story_paragraphs(&self) -> Vec<StoryParagraphInfo> {
+    pub(crate) fn listed_story_paragraphs(&self) -> Vec<StoryParagraphInfo> {
         let mut found = Vec::new();
         let mut meet = |place: StoryPlace, kind: StoryKind, paragraph: &Paragraph| {
             let anchor = BodyParagraph { section: place.section, paragraph: place.root };

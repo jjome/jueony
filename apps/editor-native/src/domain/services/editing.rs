@@ -1924,6 +1924,19 @@ impl<E: DocumentEngine> Editing<E> {
         })
     }
 
+    /// One pointer or key edit of body objects as one undo step; the objects to choose after it.
+    pub(crate) fn edit_object_geometry(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let chosen = engine.edit_object_geometry(document, edit)?;
+            Ok((chosen, true))
+        })
+    }
+
     pub(crate) fn set_object_lock(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

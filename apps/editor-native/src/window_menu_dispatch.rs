@@ -69,6 +69,8 @@ impl WindowState {
             self.release_read_only_section_selection(hwnd);
         }
         match command {
+            // 도형 그리기, 연결선, 다각형 편집, 격자와 안내선.
+            command if self.object_tool_command(hwnd, command) => {}
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::NewWindow => self.open_new_window(hwnd),
             MenuCommand::DocumentInfo => self.open_document_info(hwnd),
@@ -387,12 +389,8 @@ impl WindowState {
             MenuCommand::ChangeKeyboardLayout => self.change_keyboard_layout(hwnd),
             MenuCommand::LabelDocument => self.make_label_document(hwnd),
             MenuCommand::LabelAddPage => self.add_label_page(hwnd),
-            MenuCommand::ShapeRectangle => self.insert_body_shape(hwnd, 1),
             // Hangul draws a 글상자 with the mouse (Ctrl+N,B).
             MenuCommand::ShapeTextBox => self.begin_text_box_draw_mode(hwnd),
-            MenuCommand::ShapeEllipse => self.insert_body_shape(hwnd, 2),
-            MenuCommand::ShapeLine => self.insert_body_shape(hwnd, 3),
-            MenuCommand::ShapeArc => self.insert_body_shape(hwnd, 4),
             MenuCommand::ProofMarkClipping => self.insert_proof_mark(hwnd, 0),
             MenuCommand::ProofMarkChange => self.insert_proof_mark(hwnd, 1),
             MenuCommand::ProofMarkErase => self.insert_proof_mark(hwnd, 2),
@@ -414,9 +412,6 @@ impl WindowState {
             MenuCommand::ManuscriptDocument => self.make_manuscript_document(hwnd),
             MenuCommand::PagePortrait => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Portrait),
             MenuCommand::PageLandscape => self.set_page_orientation(hwnd, jueony_editor_native::PageOrientation::Landscape),
-            MenuCommand::ShapePolygon => self.insert_body_shape(hwnd, 5),
-            MenuCommand::ShapeCurve => self.insert_body_shape(hwnd, 6),
-            MenuCommand::ShapeVerticalTextBox => self.insert_body_shape(hwnd, 7),
             MenuCommand::RefreshContents => self.refresh_body_contents(hwnd),
             MenuCommand::MarkContentsTitle => self.mark_body_contents(hwnd, false),
             MenuCommand::HideContents => self.mark_body_contents(hwnd, true),

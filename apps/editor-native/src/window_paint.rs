@@ -168,6 +168,7 @@ impl WindowState {
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };
+                self.prepare_object_overlay(&preview);
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
                 renderer.set_body_gutter(self.chrome_body_gutter(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });

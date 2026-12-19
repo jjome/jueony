@@ -1066,6 +1066,72 @@ fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentE
     }
 }
 
+fn app_body_object(owner: rhwp_wrap::BodyObjectAddress) -> BodyObjectAddress {
+    BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control }
+}
+
+fn app_object_geometry(found: rhwp_wrap::ObjectGeometry) -> crate::object_geometry::ObjectGeometry {
+    use crate::object_geometry::ObjectKind as App;
+    use rhwp_wrap::ObjectKind as Engine;
+    let kind = match found.kind {
+        Engine::Table => App::Table,
+        Engine::Picture => App::Picture,
+        Engine::Equation => App::Equation,
+        Engine::Line => App::Line,
+        Engine::Connector => App::Connector,
+        Engine::Rectangle => App::Rectangle,
+        Engine::TextBox => App::TextBox,
+        Engine::Ellipse => App::Ellipse,
+        Engine::Arc => App::Arc,
+        Engine::Polygon => App::Polygon,
+        Engine::Curve => App::Curve,
+        Engine::Group => App::Group,
+        Engine::Chart => App::Chart,
+        Engine::Ole => App::Ole,
+    };
+    crate::object_geometry::ObjectGeometry {
+        kind, width: found.width, height: found.height, inline: found.inline, locked: found.locked,
+        size_protected: found.size_protected, rotation: found.rotation, over_text: found.over_text, link: found.link,
+    }
+}
+
+fn engine_object_edit(edit: &crate::object_geometry::ObjectEdit) -> rhwp_wrap::ObjectEdit {
+    use crate::object_geometry::{ConnectorEnd, DrawnKind as Kind, ObjectEdit as App};
+    use rhwp_wrap::{DrawnKind, ObjectEdit as Engine};
+    let end = |end: Option<ConnectorEnd>| end.map(|end| rhwp_wrap::ConnectorEnd { object: engine_body_object(end.object), side: end.side });
+    match edit {
+        App::Move { objects, dx, dy, page, at, copy } => Engine::Move {
+            objects: objects.iter().map(|object| engine_body_object(*object)).collect(), dx: *dx, dy: *dy, page: *page,
+            at: at.map(engine_position), copy: *copy,
+        },
+        App::Resize { object, dx, dy, width, height } =>
+            Engine::Resize { object: engine_body_object(*object), dx: *dx, dy: *dy, width: *width, height: *height },
+        App::Rotate { object, angle } => Engine::Rotate { object: engine_body_object(*object), angle: *angle },
+        App::LineEnds { object, start, end: last, start_on, end_on } => Engine::LineEnds {
+            object: engine_body_object(*object), start: *start, end: *last, start_on: end(*start_on), end_on: end(*end_on),
+        },
+        App::ConnectorKind { object, link } => Engine::ConnectorKind { object: engine_body_object(*object), link: *link },
+        App::Points { object, points, closed } =>
+            Engine::Points { object: engine_body_object(*object), points: points.clone(), closed: *closed },
+        App::Draw(shape) => Engine::Draw(rhwp_wrap::DrawnShape {
+            kind: match shape.kind {
+                Kind::Line => DrawnKind::Line,
+                Kind::Rectangle { round } => DrawnKind::Rectangle { round },
+                Kind::Ellipse => DrawnKind::Ellipse,
+                Kind::Arc => DrawnKind::Arc,
+                Kind::Polygon { closed } => DrawnKind::Polygon { closed },
+                Kind::Curve => DrawnKind::Curve,
+                Kind::TextBox { vertical } => DrawnKind::TextBox { vertical },
+                Kind::Connector { link, start, end: last } => DrawnKind::Connector { link, start: end(start), end: end(last) },
+            },
+            page: shape.page, points: shape.points.clone(),
+        }),
+        App::Picture { page, left, top, width, height, bytes } => Engine::Picture {
+            page: *page, left: *left, top: *top, width: *width, height: *height, bytes: bytes.clone(),
+        },
+    }
+}
+
 fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
     rhwp_wrap::BodyObjectAddress {
         anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
@@ -3929,6 +3995,20 @@ impl DocumentEngine for RhwpWrap {
                 (BodyObjectAddress { anchor: app_paragraph(owner.anchor), control: owner.control }, page_rect(bounds), group)
             })
             .collect()
+    }
+
+    fn object_geometry(&self, document: &Document, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        document.object_geometry(engine_body_object(object)).map(app_object_geometry)
+    }
+
+    fn object_points(&self, document: &Document, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        document.object_points(engine_body_object(object))
+    }
+
+    fn edit_object_geometry(&self, document: &mut Document, edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        document.edit_object_geometry(&engine_object_edit(edit))
+            .map(|chosen| chosen.into_iter().map(app_body_object).collect())
+            .map_err(edit_error)
     }
 
     fn set_object_lock(&self, document: &mut Document, object: Option<BodyObjectAddress>, locked: bool) -> Result<bool, DocumentError> {

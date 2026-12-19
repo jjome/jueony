@@ -307,6 +307,9 @@ impl WindowState {
     }
 
     pub(super) fn chrome_available(&self, command: MenuCommand) -> bool {
+        if let Some(available) = self.object_tool_available(command) {
+            return available;
+        }
         let Ok(preview) = self.preview.try_borrow() else { return true };
         match command {
             MenuCommand::Undo => preview.history_menu_availability().0,
@@ -1111,7 +1114,7 @@ impl WindowState {
         const VIEW: &[FileEntry] = &[
             Item("확대/축소(&S)...", M::SetZoomPercent), Flag("쪽 윤곽(&A)", "쪽 윤곽"), FlagSub("표시/숨기기(&H)", &[("문단 부호(&P)", "문단 부호"), ("조판 부호(&C)", "조판 부호"), ("교정 부호(&R)", "교정 부호"), ("그림(&G)", "그림"), ("투명 선(&T)", "투명 선"), ("메모(&M)", "메모")]),
             Sub("메모(&E)", &[M::EditBodyMemo, M::FindBodyMemo, M::PreviousBodyMemo, M::NextBodyMemo]),
-            Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자(&G)", LIST_GRID), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
+            Sub("한자 발음(&P)", &[M::ToggleHanjaReading]), List("격자 보기(&G)", LIST_GRID), Item("격자 설정(&I)...", M::GridSettings), List("안내선(&D)...", LIST_GUIDES), List("문서 보기 색(&C)...", LIST_VIEW_COLOUR), Separator,
             Sub("도구 상자(&T)", &[M::ToggleBasicToolbar, M::ToggleFormatToolbar, M::CustomizeToolbars]),
             Sub("작업 창(&W)", &[M::WorkspaceNavigationPane, M::WorkspaceChatPane, M::DocumentFocusView]),
             Sub("문서 창(&N)", &[M::NextDocumentTab, M::PreviousDocumentTab]), Separator,
@@ -1119,7 +1122,10 @@ impl WindowState {
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
         const INSERT: &[FileEntry] = &[
-            Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
+            Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve, M::ShapeFreeLine, M::ShapeRoundRectangle, M::ShapePalette, M::DrawContinuously]),
+            Sub("연결선(&Z)", &[M::ConnectorStraight, M::ConnectorStraightArrow, M::ConnectorStraightBoth, M::ConnectorBent, M::ConnectorBentArrow, M::ConnectorBentBoth,
+                M::ConnectorCurved, M::ConnectorCurvedArrow, M::ConnectorCurvedBoth]),
+            Sub("그림(&P)", &[M::InsertPng, M::InsertPictureByDrag, M::ResizePicture, M::DeletePicture]),
             Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
@@ -1527,7 +1533,7 @@ impl WindowState {
     }
 
     fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
+        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
         const GUIDES: [(&str, &str); 2] = [("그리기 안내선", "그리기 안내선 보기(&G)"), ("개체 이동 안내선", "개체 이동 안내선 보기(&V)")];
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
         for (index, (flag, label)) in GUIDES.iter().enumerate() {
@@ -1535,15 +1541,18 @@ impl WindowState {
             let flags = if hangul_chrome::view_flag(flag) { MF_STRING | MF_CHECKED } else { MF_STRING };
             let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
         }
-        // The guide settings dialog is not offered yet; Hangul's item is shown greyed.
         let settings: Vec<u16> = "개체 이동 안내선 설정(&D)...".encode_utf16().chain([0]).collect();
-        let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 3, PCWSTR(settings.as_ptr())) };
+        let _ = unsafe { AppendMenuW(menu, MF_STRING, 3, PCWSTR(settings.as_ptr())) };
         let mut point = anchor;
         let _ = unsafe { ClientToScreen(source, &mut point) };
         let chosen = unsafe {
             TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
         };
         let _ = unsafe { DestroyMenu(menu) };
+        if chosen.0 == 3 {
+            self.object_tool_command(owner, MenuCommand::ObjectGuideSettings);
+            return;
+        }
         if let Some((flag, _)) = usize::try_from(chosen.0).ok().and_then(|chosen| chosen.checked_sub(1)).and_then(|index| GUIDES.get(index)) {
             hangul_chrome::toggle_view_flag(flag);
             invalidate(owner);

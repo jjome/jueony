@@ -1658,6 +1658,23 @@ impl Jueony {
         self.host.page_drawing_objects(version, page)
     }
 
+    /// One pointer or key edit of body objects (move, copy, resize, turn, reshape, draw) as one
+    /// undo step; the new version and the objects to choose.
+    pub fn edit_object_geometry(
+        &mut self, version: DocumentVersion, edit: &crate::object_geometry::ObjectEdit,
+    ) -> Result<(DocumentVersion, Vec<BodyObjectAddress>), DocumentError> {
+        self.host.edit_object_geometry(version, edit)
+    }
+
+    pub fn object_geometry(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<crate::object_geometry::ObjectGeometry> {
+        self.host.object_geometry(version, object)
+    }
+
+    /// The paper points of an unturned line, 연결선, 다각형 or 곡선, and whether it is closed.
+    pub fn object_points(&self, version: DocumentVersion, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.host.object_points(version, object)
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
     pub fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,

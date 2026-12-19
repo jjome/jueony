@@ -20,6 +20,7 @@ pub use metafile_png::metafile_png;
 pub use adapters::{PlainRectangleFragment, PlainTableFragment};
 pub mod bookmark_editing;
 pub mod floating_picture_editing;
+pub mod object_geometry;
 mod contracts;
 pub mod document_compare;
 pub mod document_context;

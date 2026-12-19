@@ -1204,6 +1204,8 @@ unsafe extern "system" fn window_proc(
         }
         WM_KILLFOCUS => {
             state.page_number_prefix_key_held.set(false);
+            state.cancel_shape_drawing(hwnd);
+            state.cancel_object_mouse(hwnd);
             state.cancel_text_box_draw(hwnd);
             if state.tsf_attaching.get() {
                 state.tsf_attach_lost_focus.set(true);
@@ -1228,6 +1230,8 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.text_box_draw_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // A hand over a link a click would follow, as Hangul shows it.
         WM_SETCURSOR if state.link_cursor(hwnd, wparam, lparam) => return LRESULT(1),
+        // Handles, objects that can be moved and the drawing tools.
+        WM_SETCURSOR if state.object_cursor(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}
@@ -1239,6 +1243,10 @@ unsafe extern "system" fn window_proc(
             state.cancel_text_box_draw(hwnd);
             false
         } => {}
+        // 도형 그리기, and moving, resizing and turning chosen objects.
+        WM_LBUTTONDOWN if state.begin_object_mouse(hwnd, wparam, lparam) => {}
+        WM_MOUSEMOVE if state.move_object_mouse(hwnd, wparam, lparam) => {}
+        WM_LBUTTONUP if state.end_object_mouse(hwnd, wparam, lparam) => {}
         // 개체 선택: a box drag chooses objects instead of placing the caret.
         WM_LBUTTONDOWN if state.begin_object_box(hwnd, lparam) => {}
         WM_LBUTTONUP if state.end_object_box(hwnd, lparam) => {}
@@ -1248,6 +1256,7 @@ unsafe extern "system" fn window_proc(
         } => {
             if wparam.0 & (MK_CONTROL | MK_SHIFT) == 0 {
                 state.double_click_word(hwnd, lparam);
+                state.arm_object_move(hwnd, wparam, lparam);
             }
         }
         WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => {
@@ -1258,6 +1267,8 @@ unsafe extern "system" fn window_proc(
         0x02A3 if { window_pointer_drag::hide_document_tip(hwnd); false } => {}
         WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
         WM_CAPTURECHANGED => {
+            state.drop_stroke(hwnd);
+            state.cancel_object_mouse(hwnd);
             state.text_drag.set(None);
             state.stop_body_drag_edge(hwnd);
         }
@@ -1360,6 +1371,7 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_TIMER if wparam.0 == BODY_DRAG_EDGE_TIMER => state.scroll_body_drag_edge(hwnd),
+        WM_TIMER if wparam.0 == window_object_mouse::OBJECT_DRAG_TIMER => state.object_drag_timer(hwnd),
         WM_TIMER if wparam.0 == window_page_number_position::PAGE_NUMBER_PREFIX_TIMER => state.expire_page_number_prefix(hwnd),
         WM_TIMER if wparam.0 == window_history_summary::SUMMARY_TIMER => state.check_history_summary(hwnd, true),
         WM_TIMER if wparam.0 == window_hangul_shortcuts::CLOSE_TAB_CHORD_TIMER => state.expire_close_tab_chord(hwnd),
@@ -1666,6 +1678,10 @@ mod window_link_save_box;
 
 #[path = "window_draw_text_box.rs"]
 mod window_draw_text_box;
+#[path = "window_object_mouse.rs"]
+mod window_object_mouse;
+#[path = "window_shape_drawing.rs"]
+mod window_shape_drawing;
 
 #[path = "window_model_completion.rs"]
 mod window_model_completion;

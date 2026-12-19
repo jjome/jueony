@@ -23,6 +23,7 @@ pub use rhwp::presentation::{
 };
 
 mod rhwp;
+pub use rhwp::object_geometry::{ConnectorEnd, DrawnKind, DrawnShape, ObjectEdit, ObjectGeometry, ObjectKind};
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
@@ -2977,6 +2978,22 @@ impl Document {
     /// places, as one edit. Returns the children's addresses.
     pub fn ungroup_body_object(&mut self, object: BodyObjectAddress) -> Result<(AppliedEdit, Vec<BodyObjectAddress>), EditDocumentError> {
         self.inner.ungroup_body_object(object)
+    }
+
+    /// What a body object is for the pointer: its kind, size, turn and what may be done to it.
+    pub fn object_geometry(&self, object: BodyObjectAddress) -> Option<ObjectGeometry> {
+        self.inner.object_geometry(object)
+    }
+
+    /// The points of an unturned line, 연결선, 다각형 or 곡선 on the paper (HWPUNIT), and whether
+    /// the figure is closed.
+    pub fn object_points(&self, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.inner.object_points(object)
+    }
+
+    /// Moves, resizes, turns, reshapes or draws body objects as one edit; the objects to choose.
+    pub fn edit_object_geometry(&mut self, edit: &ObjectEdit) -> Result<Vec<BodyObjectAddress>, EditDocumentError> {
+        self.inner.edit_object_geometry(edit)
     }
 
     /// 개체 선택's drawing objects on `page`: body drawing objects, pictures and groups, with

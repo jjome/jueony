@@ -148,6 +148,13 @@ const READ_ONLY_ITEMS: &[QuickItem] = &[
 const OBJECT_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::GroupObjects, w!("개체 묶기\tG"))),
     Some((MenuCommand::UngroupObjects, w!("개체 풀기\tU"))),
+    None,
+    Some((MenuCommand::EditPolygonPoints, w!("다각형 편집"))),
+    Some((MenuCommand::TogglePolygonClosed, w!("다각형 열기/닫기"))),
+    None,
+    Some((MenuCommand::ConnectorToStraight, w!("직선 연결선으로 바꾸기"))),
+    Some((MenuCommand::ConnectorToBent, w!("꺾인 연결선으로 바꾸기"))),
+    Some((MenuCommand::ConnectorToCurved, w!("구부러진 연결선으로 바꾸기"))),
 ];
 
 pub(super) const fn quick_items(context: QuickContext) -> &'static [QuickItem] {
@@ -588,6 +595,10 @@ impl WindowState {
         MenuCommand::ApplyBodyFormat.set_available(popup.0, facts.editable && preview.review_format_copy().is_ok());
         MenuCommand::GroupObjects.set_available(popup.0, facts.editable && preview.boxed_object_count() >= 2);
         MenuCommand::UngroupObjects.set_available(popup.0, facts.editable && preview.boxed_group().is_some());
+        for command in [MenuCommand::EditPolygonPoints, MenuCommand::TogglePolygonClosed, MenuCommand::ConnectorToStraight,
+            MenuCommand::ConnectorToBent, MenuCommand::ConnectorToCurved] {
+            command.set_available(popup.0, facts.editable && self.object_tool_available(command).unwrap_or(true));
+        }
         if context == QuickContext::CellBlock {
             // 셀 블록의 복사는 표 전체 선택에서만 클립보드에 쓴다.
             MenuCommand::Copy.set_available(popup.0, preview.selected_whole_table_for_copy().is_some());

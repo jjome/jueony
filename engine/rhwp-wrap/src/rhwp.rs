@@ -270,7 +270,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), track: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default() })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -293,7 +293,7 @@ impl EngineDocument {
         picture_tools::read_links_on_open(&mut core);
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), track: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default() })
     }
 
     pub(super) fn breaks_line_break_rule(&self) -> bool {

@@ -119,7 +119,7 @@ const FAILED: EditDocumentError = EditDocumentError::EditFailed;
 
 impl EngineDocument {
     /// The document as it is saved.
-    pub(super) fn whole(&self) -> &Document {
+    pub(crate) fn whole(&self) -> &Document {
         self.track.full.as_deref().unwrap_or_else(|| self.core.document())
     }
 
@@ -148,17 +148,17 @@ impl EngineDocument {
         }
     }
 
-    pub(super) fn tracking_on(&self) -> bool {
+    pub(crate) fn tracking_on(&self) -> bool {
         self.whole().doc_info.track_flags() & FLAG_ON != 0
     }
 
-    pub(super) fn has_tracked_changes(&self) -> bool {
+    pub(crate) fn has_tracked_changes(&self) -> bool {
         self.whole().doc_info.has_track_records()
     }
 
     /// Carries the marks over the edit made since `checkpoint`, and records it when tracking is on.
     /// On an error the document is as it was at the checkpoint.
-    pub(super) fn record_tracked_edit(
+    pub(crate) fn record_tracked_edit(
         &mut self, checkpoint: &EngineCheckpoint, session: &TrackingSession,
     ) -> Result<(), EditDocumentError> {
         let recording = self.tracking_on();
@@ -194,7 +194,7 @@ impl EngineDocument {
     }
 
     /// After a checkpoint came back, shows its whole document in the present view.
-    pub(super) fn restore_tracked(&mut self, full: Option<Arc<Document>>) {
+    pub(crate) fn restore_tracked(&mut self, full: Option<Arc<Document>>) {
         let hides = self.track.view().hides();
         if full.is_none() && !hides {
             self.track.full = None;
@@ -207,12 +207,12 @@ impl EngineDocument {
         let _ = self.show(whole);
     }
 
-    pub(super) fn tracking_view(&self) -> TrackingView {
+    pub(crate) fn tracking_view(&self) -> TrackingView {
         self.track.view
     }
 
     /// Shows the document in `view`. Not an edit.
-    pub(super) fn set_tracking_view(&mut self, view: TrackingView) -> Result<(), EditDocumentError> {
+    pub(crate) fn set_tracking_view(&mut self, view: TrackingView) -> Result<(), EditDocumentError> {
         let before = self.track.view();
         self.track.view = view;
         let whole = self.whole();
@@ -245,7 +245,7 @@ impl EngineDocument {
     }
 
     /// Turns recording on or off.
-    pub(super) fn set_tracking(&mut self, on: bool) {
+    pub(crate) fn set_tracking(&mut self, on: bool) {
         let flags = self.whole().doc_info.track_flags();
         self.set_flags(if on { flags | FLAG_ON } else { flags & !FLAG_ON });
         let tracked = on || self.has_tracked_changes();
@@ -255,15 +255,15 @@ impl EngineDocument {
         }
     }
 
-    pub(super) fn tracking_protected(&self) -> bool {
+    pub(crate) fn tracking_protected(&self) -> bool {
         self.whole().doc_info.track_password().is_some()
     }
 
-    pub(super) fn tracking_password_matches(&self, password: &str) -> bool {
+    pub(crate) fn tracking_password_matches(&self, password: &str) -> bool {
         self.whole().doc_info.track_password().is_none_or(|stored| stored.matches(password))
     }
 
-    pub(super) fn set_tracking_password(&mut self, password: Option<&str>) -> Result<(), EditDocumentError> {
+    pub(crate) fn set_tracking_password(&mut self, password: Option<&str>) -> Result<(), EditDocumentError> {
         let stored = match password {
             Some(password) => Some(TrackPassword::new(password).ok_or(FAILED)?),
             None => None,
@@ -277,7 +277,7 @@ impl EngineDocument {
     }
 
     /// 적용 (`apply`) or 적용 안 함 for the chosen changes. Whether anything changed.
-    pub(super) fn resolve_tracked(&mut self, choice: &TrackingChoice, apply: bool) -> Result<bool, EditDocumentError> {
+    pub(crate) fn resolve_tracked(&mut self, choice: &TrackingChoice, apply: bool) -> Result<bool, EditDocumentError> {
         let choice = match choice {
             TrackingChoice::All => TrackChoice::All,
             TrackingChoice::Except(kinds) => TrackChoice::Except(kinds.clone()),
@@ -304,7 +304,7 @@ impl EngineDocument {
         }
     }
 
-    pub(super) fn tracked_changes(&self) -> Vec<TrackedChange> {
+    pub(crate) fn tracked_changes(&self) -> Vec<TrackedChange> {
         let whole = self.whole();
         let records = track_record_list(whole);
         let shapes = &whole.doc_info.char_shapes;
@@ -346,7 +346,7 @@ impl EngineDocument {
     }
 
     /// Every difference from this document to `newer`.
-    pub(super) fn differences_to(&self, newer: &Self) -> Vec<DocumentDifference> {
+    pub(crate) fn differences_to(&self, newer: &Self) -> Vec<DocumentDifference> {
         let boxes = |core: &DocumentCore, side: &DifferenceSide| core.place_boxes(&side.place, side.start, side.end);
         compare_documents(self.core.document(), newer.core.document()).into_iter().map(|found| DocumentDifference {
             kind: match found.kind {
@@ -371,13 +371,13 @@ impl EngineDocument {
     }
 
     /// The boxes of characters `start..end` of the paragraph at `place`.
-    pub(super) fn place_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<(u32, f64, f64, f64, f64)> {
+    pub(crate) fn place_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<(u32, f64, f64, f64, f64)> {
         self.core.place_boxes(place, start, end)
     }
 
     /// Where the caret goes to leave the shown deletion right behind (`back`) or in front of it:
     /// the byte past it in a body paragraph or, with `cell`, a cell paragraph of the body.
-    pub(super) fn past_tracked_deletion(
+    pub(crate) fn past_tracked_deletion(
         &self, body: Option<crate::BodyParagraph>, cell: Option<crate::CellParagraph>, byte: usize, back: bool,
     ) -> Option<usize> {
         let paragraph = match (body, cell) {
@@ -424,11 +424,11 @@ impl EngineDocument {
     }
 
     /// The document to save while a view hides a part of it.
-    pub(super) fn detached_whole(&self) -> Option<Self> {
+    pub(crate) fn detached_whole(&self) -> Option<Self> {
         self.track.full.as_deref().map(|full| self.detached(full))
     }
 
-    pub(super) fn kept_versions(&self) -> Vec<KeptVersion> {
+    pub(crate) fn kept_versions(&self) -> Vec<KeptVersion> {
         self.whole().history_versions().into_iter().map(|version| KeptVersion {
             number: version.number, time: version.time, author: version.author, description: version.description,
             locked: version.locked, auto_save: version.auto_save,
@@ -443,7 +443,7 @@ impl EngineDocument {
     }
 
     /// 새 버전으로 저장: keeps the document as it is now, as a file of `format`.
-    pub(super) fn keep_version(&mut self, version: KeptVersion, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
+    pub(crate) fn keep_version(&mut self, version: KeptVersion, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
         let file = self.detached(&self.whole().without_history()).encode(format)?;
         let version = HistoryVersion {
             number: 0, time: version.time, author: version.author, description: version.description,
@@ -460,7 +460,7 @@ impl EngineDocument {
         Ok(())
     }
 
-    pub(super) fn remove_version(&mut self, number: u32) -> bool {
+    pub(crate) fn remove_version(&mut self, number: u32) -> bool {
         let mut whole = self.whole().clone();
         if !whole.remove_version(number) {
             return false;
@@ -475,7 +475,7 @@ impl EngineDocument {
     }
 
     /// 저장할 때 자동 저장 is kept with every version. Whether it changed.
-    pub(super) fn set_version_auto_save(&mut self, on: bool) -> bool {
+    pub(crate) fn set_version_auto_save(&mut self, on: bool) -> bool {
         let mut whole = self.whole().clone();
         let mut versions = whole.history_versions();
         if versions.is_empty() || versions.iter().all(|version| version.auto_save == on) {
@@ -495,7 +495,7 @@ impl EngineDocument {
     }
 
     /// Version `number` as an HWP or HWPX file.
-    pub(super) fn version_bytes(&self, number: u32) -> Option<Vec<u8>> {
+    pub(crate) fn version_bytes(&self, number: u32) -> Option<Vec<u8>> {
         let file = self.whole().version_file(number)?;
         if matches!(::rhwp::parser::detect_format(&file), ::rhwp::parser::FileFormat::Hwp | ::rhwp::parser::FileFormat::Hwpx) {
             return Some(file);

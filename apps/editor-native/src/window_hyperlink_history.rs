@@ -373,7 +373,8 @@ pub(super) fn link_target(uri: &str, folder: Option<&Path>) -> LinkTarget {
 /// What Jueony says for a link it does not follow. Hangul 2024 (12-15) does not open a link to
 /// another kind of file (기존 파일) by itself either: 하이퍼링크 이동 (`HyperlinkJump`) says running
 /// an unchecked outside object or link is blocked for security, with 한 번 허용, 설정 변경 and
-/// 취소. Jueony has no 문서 보안 수준 and never runs the file.
+/// 취소. Jueony asks or opens as 문서 보안 설정 says (`open_linked_outside_file`); this is for links
+/// to programs and to nothing it can open.
 pub(super) fn unfollowed_link_notice(uri: &str) -> String {
     let file = uri.split_once('?').map_or(uri, |(file, _)| file).trim();
     if file.is_empty() {
@@ -484,6 +485,9 @@ impl WindowState {
         let folder = from.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         match link_target(&uri, folder.as_deref()) {
             LinkTarget::Web => {
+                if !self.security_allows(hwnd, crate::security_level::Act::WebLink, &uri) {
+                    return;
+                }
                 let opened = super::window_google_account::launch_default_browser(hwnd, &uri);
                 self.set_notice(hwnd, if opened { format!("{uri} 링크를 열었습니다.") } else { format!("{uri} 링크를 열 수 없습니다.") });
             }
@@ -496,7 +500,7 @@ impl WindowState {
                     Linked::Elsewhere | Linked::Failed => {}
                 }
             }
-            LinkTarget::Other => self.set_notice(hwnd, unfollowed_link_notice(&uri)),
+            LinkTarget::Other => self.open_linked_outside_file(hwnd, &uri, folder.as_deref()),
         }
     }
 

@@ -16,6 +16,9 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 #[path = "contracts_queries.rs"]
 mod queries;
 pub(crate) use queries::*;
+#[path = "contracts_security.rs"]
+mod security;
+pub(crate) use security::*;
 // The verified file port's errors and receipts.
 #[path = "contracts_file.rs"]
 mod file;

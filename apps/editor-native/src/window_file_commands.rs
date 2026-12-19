@@ -25,6 +25,14 @@ impl WindowState {
             invalidate(hwnd);
             return;
         }
+        if matches!(command, FileCommand::Print(_) | FileCommand::PrintFit | FileCommand::PrintOrdered(_) | FileCommand::PrintPreview)
+            && !self.preview.borrow().print_allowed()
+        {
+            return self.set_notice(hwnd, "인쇄를 제한한 배포용 문서입니다.");
+        }
+        if command == FileCommand::ExportPdf && self.preview.borrow().protection().distribution.is_some() {
+            return self.set_notice(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");
+        }
         if !self.begin_file_prompt(hwnd) {
             return;
         }

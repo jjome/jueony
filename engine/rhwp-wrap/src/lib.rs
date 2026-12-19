@@ -40,6 +40,7 @@ pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget,
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::DocumentSummary;
+pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.

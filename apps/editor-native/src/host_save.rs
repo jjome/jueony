@@ -125,6 +125,7 @@ impl Host {
         &mut self, version: DocumentVersion,
         follow_up: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>, Option<[u8; 32]>) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
+        self.sync_write_record(version);
         let document = self.documents.get(&version.document)
             .ok_or(FileError::Document(DocumentError::DocumentNotFound))?;
         if document.version() != version {
@@ -132,7 +133,8 @@ impl Host {
         }
         let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
         let editing = &self.editing;
-        save_to_binding(file, version, |format| editing.encode(document, format), follow_up)
+        let security = self.security.get(&version.document);
+        save_to_binding(file, version, |format| super::security::encode_secured(editing, document, format, security), follow_up)
     }
 
     /// Saves the exact revision to a new file and binds the document to it only after the
@@ -141,6 +143,7 @@ impl Host {
         &mut self, version: DocumentVersion, path: PathBuf,
         follow_up: impl FnOnce(&SaveReceipt, &[u8], Option<[u8; 32]>) -> R,
     ) -> Result<(SaveReceipt, R), FileError> {
+        self.sync_write_record(version);
         let document = self.current_document(version).map_err(FileError::Document)?;
         #[cfg(windows)]
         if document.content_read_only() {
@@ -148,7 +151,9 @@ impl Host {
         }
         let editing = &self.editing;
         let (binding, receipt, result) =
-            save_to_new_file(path, version, |format| editing.encode(document, format), follow_up)?;
+            save_to_new_file(path, version, |format| {
+                super::security::encode_secured(editing, document, format, self.security.get(&version.document))
+            }, follow_up)?;
         self.files.insert(version.document, binding);
         Ok((receipt, result))
     }
@@ -173,7 +178,11 @@ impl Host {
     pub(crate) fn prepare_bound_history_restore(
         &self, version: DocumentVersion, profile: &std::path::Path, bytes: &[u8],
     ) -> Result<PreparedHistoryRestore, FileError> {
-        let policy = self.current_document(version).map_err(FileError::Document)?.edit_policy.clone();
+        let current = self.current_document(version).map_err(FileError::Document)?;
+        if current.content_read_only() {
+            return Err(FileError::Document(DocumentError::ProtectedDocument));
+        }
+        let policy = current.edit_policy.clone();
         if let Some((bound_profile, path)) = &policy {
             let matches_profile = bound_profile.as_ref().and_then(|directory| directory.canonicalize().ok())
                 .is_some_and(|directory| directory == profile);
@@ -184,7 +193,7 @@ impl Host {
         self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.validate_format(bytes)?;
         let id = super::allocate_document_id().map_err(FileError::Document)?;
         // The selected snapshot's bytes stand in for encoding: they must open as a document first.
-        let mut restored = self.editing.open(id, bytes).map_err(FileError::Document)?;
+        let mut restored = self.open_restored(version, id, bytes).map_err(FileError::Document)?;
         restored.edit_policy = policy;
         Ok(PreparedHistoryRestore { version, id, restored, bytes: bytes.to_vec() })
     }
@@ -202,6 +211,7 @@ impl Host {
         self.documents.remove(&version.document);
         self.documents.insert(id, restored);
         self.files.insert(id, file);
+        self.restore_security(version, id, &receipt);
         Ok((receipt, stamp))
     }
 }

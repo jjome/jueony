@@ -33,6 +33,8 @@ pub mod final_two_line_approval;
 #[path = "workspace_history_restore.rs"]
 pub mod workspace_history_restore;
 
+#[path = "jueony_security.rs"]
+mod security;
 #[path = "jueony_recipe_extension.rs"]
 mod recipe_extension;
 #[path = "jueony_cell_looks.rs"]

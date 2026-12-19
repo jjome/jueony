@@ -1,6 +1,6 @@
 //! Hangul 2024's 스크립트 매크로 정의 (Alt+Shift+H) and 매크로 실행 (Alt+Shift+L) dialogs, laid out
-//! from Hangul's own: the 22 slots with name, kind and shortcut. Jueony's macros are keyboard
-//! macros, so the kind reads 키 and 코드 편집 stays greyed.
+//! from Hangul's own: the 22 slots with name, kind and shortcut. A recorded macro's kind reads 키,
+//! one whose code was changed 스크립트.
 
 use std::cell::{Cell, RefCell};
 
@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field, off};
+use crate::hangul_dialog::{self as hd, Control, Kind, Layout, SPIN, c, field};
 use crate::keyboard_macro::{MAX_REPEAT, MacroSlot, slot_shortcut};
 
 const OK: u16 = IDOK.0 as u16;
@@ -25,6 +25,7 @@ const DESCRIPTION: u16 = 2503;
 const TIMES: u16 = 2504;
 const SHOWN: u16 = 2505;
 const DELETE: u16 = 2506;
+const CODE: u16 = 2507;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 /// LBN_SELCHANGE and LBN_DBLCLK.
 const CHANGED: u16 = 1;
@@ -51,7 +52,7 @@ static RUN_LAYOUT: Layout = Layout { width: 518, height: 649, controls: &RUN_CON
 static RUN_CONTROLS: [Control; 15] = [
     c(OK, Kind::DefaultButton, [425, 11, 80, 28], "실행(&D)"),
     c(CANCEL, Kind::Button, [425, 45, 80, 28], "취소"),
-    off(0, Kind::Button, [425, 93, 80, 28], "코드 편집(&C)"),
+    c(CODE, Kind::Button, [425, 93, 80, 28], "코드 편집(&C)"),
     c(0, Kind::Label, [29, 24, 368, 24], "실행할 매크로를 선택하세요."),
     c(0, Kind::Label, [40, 54, 150, 22], "매크로 이름"),
     c(0, Kind::Label, [210, 54, 70, 22], "종류"),
@@ -82,6 +83,8 @@ pub(crate) enum MacroChoice {
     Run { slot: usize, times: u32 },
     /// 지우기: empty this slot.
     Delete { slot: usize },
+    /// 코드 편집: show this slot's macro as a script.
+    EditCode { slot: usize },
 }
 
 /// 스크립트 매크로 정의.
@@ -111,7 +114,11 @@ fn show(owner: HWND, slots: Vec<MacroSlot>, run: bool) -> Option<MacroChoice> {
 
 /// A list row: name, kind and shortcut in three columns.
 pub(crate) fn row(index: usize, slot: &MacroSlot) -> String {
-    let kind = if slot.is_empty() { "" } else { "키" };
+    let kind = match (slot.is_empty(), &slot.script) {
+        (true, _) => "",
+        (_, Some(_)) => "스크립트",
+        _ => "키",
+    };
     format!("{}\t{kind}\t{}", slot.name, slot_shortcut(index))
 }
 
@@ -147,6 +154,7 @@ fn show_selected(window: HWND, state: &State) {
         set_text(window, SHOWN, &slot.description);
         enable(window, OK, !slot.is_empty());
         enable(window, DELETE, !slot.is_empty());
+        enable(window, CODE, !slot.is_empty());
     } else {
         let name = if slot.name.is_empty() { format!("매크로 {}", index + 1) } else { slot.name.clone() };
         set_text(window, NAME, &name);
@@ -208,6 +216,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             *state.chosen.borrow_mut() = Some(MacroChoice::Delete { slot });
             let _ = unsafe { EndDialog(window, OK as isize) };
         }
+        (CODE, 0) if state.run && state.slots.get(slot).is_some_and(|slot| !slot.is_empty()) => {
+            *state.chosen.borrow_mut() = Some(MacroChoice::EditCode { slot });
+            let _ = unsafe { EndDialog(window, OK as isize) };
+        }
         (LIST, CHANGED) => {
             if let Ok(list) = unsafe { GetDlgItem(Some(window), i32::from(LIST)) } {
                 if let Ok(index) = usize::try_from(unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0) {
@@ -229,7 +241,7 @@ mod tests {
     #[test]
     fn rows_show_name_kind_and_shortcut() {
         assert_eq!(row(0, &MacroSlot::default()), "\t\tAlt+1");
-        let slot = MacroSlot { name: "인사".to_owned(), description: String::new(), keys: vec![MacroKey::default()] };
+        let slot = MacroSlot { name: "인사".to_owned(), description: String::new(), keys: vec![MacroKey::default()], script: None };
         assert_eq!(row(12, &slot), "인사\t키\tAlt+Shift+2");
     }
 }

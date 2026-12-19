@@ -120,6 +120,7 @@ impl Host {
 
         self.documents.remove(&version.document);
         self.files.remove(&version.document);
+        self.security.remove(&version.document);
 
         let remaining = scope.discard_plain_drafts(&plain).unwrap_or(plain.len());
         if remaining != 0 || scope.finish_conversion().is_err() {

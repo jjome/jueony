@@ -505,6 +505,11 @@ pub(crate) fn save_unprotected_copy(owner: HWND, format: DocumentFormat) -> Resu
     save_same_format_copy(owner, format, w!("암호 없는 별도 사본 저장"))
 }
 
+/// 배포용 문서로 저장: an unused HWP file name.
+pub(crate) fn save_distribution_copy(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    save_same_format_copy(owner, DocumentFormat::Hwp, w!("배포용 문서로 저장"))
+}
+
 pub(crate) fn save_hwp_sum_copy(owner: HWND, title: &str) -> Result<Option<PathBuf>, FileDialogError> {
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     save_same_format_copy(owner, DocumentFormat::Hwp, PCWSTR(title.as_ptr()))

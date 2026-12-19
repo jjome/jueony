@@ -1,0 +1,257 @@
+diff --git a/src/parser/crypto.rs b/src/parser/crypto.rs
+index cc05b2a..3715a47 100644
+--- a/src/parser/crypto.rs
++++ b/src/parser/crypto.rs
+@@ -100,6 +100,22 @@ fn decrypt_distribute_doc_data(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+     Ok(output)
+ }
+ 
++/// The 256 bytes of a distribution section's first record, unmasked: seed, password hash and limits.
++pub(crate) fn distribution_record(section_data: &[u8]) -> Result<Vec<u8>, CryptoError> {
++    let first = read_first_record(section_data).map_err(CryptoError::RecordError)?;
++    if first.tag_id != tags::HWPTAG_DISTRIBUTE_DOC_DATA {
++        return Err(CryptoError::NoDistributeData);
++    }
++    decrypt_distribute_doc_data(&first.data)
++}
++
++/// Masks a distribution record for writing; the mask is its own inverse.
++pub(crate) fn mask_distribution_record(record: &mut [u8; 256]) {
++    if let Ok(masked) = decrypt_distribute_doc_data(&record[..]) {
++        record.copy_from_slice(&masked);
++    }
++}
++
+ fn extract_aes_key(data: &[u8]) -> Result<[u8; 16], CryptoError> {
+     let offset = 4 + usize::from(
+         *data
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 6975573..af9cefb 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -224,6 +224,10 @@ fn serialize_hwp_inner(
+     }
+     let mut preview = supplement_preview(doc);
+     if opaque_preview { if let Some(p)=&mut preview { p.text=None; } }
++    // A document with a password never shows its body text or its first page outside the cipher.
++    if password.is_some() {
++        preview = Some(Preview { image: None, text: Some("암호가 설정된 문서입니다.".to_string()) });
++    }
+ 
+ 
+     // 6. CFB 컨테이너 조립
+@@ -232,6 +236,7 @@ fn serialize_hwp_inner(
+     super::numbering_extension_loss::record(doc, &mut content_loss);
+     let mut extra_streams = doc.extra_streams.clone();
+     extra_streams.retain(|(path, _)| path != crate::model::hyperlink_format::HWP_STREAM);
++    if password.is_some() { extra_streams.retain(|(path, _)| path != "/PrvText" && path != "/PrvImage"); }
+     if let Some(bytes) = crate::model::hyperlink_format::encode(doc) {
+         extra_streams.push((crate::model::hyperlink_format::HWP_STREAM.into(), bytes));
+     }
+diff --git a/src/serializer/distribution.rs b/src/serializer/distribution.rs
+new file mode 100644
+index 0000000..f297383
+--- /dev/null
++++ b/src/serializer/distribution.rs
+@@ -0,0 +1,189 @@
++//! 배포용 문서: the view-only HWP 5 container Hangul's 배포용 문서로 저장 makes, written from the
++//! bytes of an ordinary HWP document, and the checks a reader needs.
++//!
++//! Each body section moves to `/ViewText/SectionN`: a DISTRIBUTE_DOC_DATA record of 256 bytes
++//! followed by the section's stream under AES-128 ECB. The record is masked with the MSVC random
++//! sequence of its first four bytes and holds, at 4 + (seed & 15), the 40 hexadecimal digits of
++//! the SHA-1 of the password in UTF-16LE (their first 16 bytes are the key) and then a word whose
++//! bit 0 forbids copying and bit 1 forbids printing. `/BodyText` keeps only a one-line notice.
++//!
++//! The published description does not say how the password's characters are encoded before the
++//! SHA-1. This writer hashes UTF-16LE; `password_matches` also accepts the hash of the UTF-8 bytes
++//! and of the Korean code page, so a correct password of another writer is recognised.
++
++use std::io::Write;
++
++use aes::cipher::{Block, BlockCipherEncrypt, KeyInit};
++use aes::Aes128;
++use sha1::{Digest, Sha1};
++
++use super::SerializeError;
++use crate::parser::cfb_reader::CfbReader;
++use crate::parser::crypto::distribution_record;
++
++const DISTRIBUTION_FLAG: u32 = 0x04;
++const PROTECTED_FLAGS: u32 = 0x02 | 0x04 | 0x10;
++const RECORD_BYTES: usize = 256;
++const HASH_BYTES: usize = 80;
++const NOTICE: &str = "배포용 문서입니다. 배포용 문서를 지원하는 프로그램에서 열어 보세요.";
++
++/// What a distribution document forbids besides editing, and the hash its password must match.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct DistributionInfo {
++    password_hash: String,
++    pub no_copy: bool,
++    pub no_print: bool,
++}
++
++impl DistributionInfo {
++    /// Whether `password` is the one the document was saved with.
++    pub fn password_matches(&self, password: &str) -> bool {
++        if password.is_empty() || self.password_hash.len() != HASH_BYTES / 2 {
++            return false;
++        }
++        let wide: Vec<u8> = password.encode_utf16().flat_map(u16::to_le_bytes).collect();
++        let (korean, _, lossy) = encoding_rs::EUC_KR.encode(password);
++        let mut hashes = vec![sha1_hex(&wide), sha1_hex(password.as_bytes())];
++        if !lossy {
++            hashes.push(sha1_hex(&korean));
++        }
++        hashes.iter().any(|hash| hash.eq_ignore_ascii_case(&self.password_hash))
++    }
++}
++
++fn sha1_hex(bytes: &[u8]) -> String {
++    Sha1::digest(bytes).iter().map(|byte| format!("{byte:02X}")).collect()
++}
++
++fn failed(message: &str) -> SerializeError {
++    SerializeError::CryptoError(message.to_string())
++}
++
++/// The restrictions of a distribution document, or None for any other file.
++pub fn distribution_info(bytes: &[u8]) -> Option<DistributionInfo> {
++    let mut source = CfbReader::open(bytes).ok()?;
++    let header = source.read_file_header().ok()?;
++    let flags = u32::from_le_bytes(header.get(36..40)?.try_into().ok()?);
++    if flags & DISTRIBUTION_FLAG == 0 {
++        return None;
++    }
++    let section = source.read_stream_raw("/ViewText/Section0").ok()?;
++    let record = distribution_record(&section).ok()?;
++    let offset = 4 + usize::from(record[0] & 0x0f);
++    let units: Vec<u16> = record.get(offset..offset + HASH_BYTES)?.chunks_exact(2)
++        .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
++    let word = record.get(offset + HASH_BYTES..offset + HASH_BYTES + 2)?;
++    let options = u16::from_le_bytes([word[0], word[1]]);
++    Some(DistributionInfo {
++        password_hash: String::from_utf16_lossy(&units),
++        no_copy: options & 1 != 0,
++        no_print: options & 2 != 0,
++    })
++}
++
++/// Writes the distribution document of the ordinary HWP document `plain`.
++pub fn encode_distribution_document(
++    plain: &[u8], password: &str, no_copy: bool, no_print: bool,
++) -> Result<Vec<u8>, SerializeError> {
++    if password.is_empty() {
++        return Err(failed("empty distribution password"));
++    }
++    let mut source = CfbReader::open(plain).map_err(|error| SerializeError::CfbError(error.to_string()))?;
++    let mut header = source.read_file_header().map_err(|error| SerializeError::CfbError(error.to_string()))?;
++    if header.len() < 40 {
++        return Err(failed("short file header"));
++    }
++    let flags = u32::from_le_bytes([header[36], header[37], header[38], header[39]]);
++    if flags & PROTECTED_FLAGS != 0 {
++        return Err(failed("already protected document"));
++    }
++    let compressed = flags & 1 != 0;
++    let version = u32::from_le_bytes([header[32], header[33], header[34], header[35]]);
++    header[36..40].copy_from_slice(&(flags | DISTRIBUTION_FLAG).to_le_bytes());
++
++    let notice = notice_section(version, compressed)?;
++    let wide: Vec<u8> = password.encode_utf16().flat_map(u16::to_le_bytes).collect();
++    let hash: Vec<u8> = sha1_hex(&wide).encode_utf16().flat_map(u16::to_le_bytes).collect();
++    let mut streams: Vec<(String, Vec<u8>)> = vec![("/FileHeader".to_string(), header)];
++    let mut sections = 0;
++    for path in source.list_streams() {
++        if path == "/FileHeader" || path == "/PrvImage" || path.starts_with("/ViewText/") {
++            continue;
++        }
++        if path == "/PrvText" {
++            streams.push((path, NOTICE.encode_utf16().flat_map(u16::to_le_bytes).collect()));
++            continue;
++        }
++        let data = source.read_stream_raw(&path).map_err(|error| SerializeError::CfbError(error.to_string()))?;
++        match path.strip_prefix("/BodyText/") {
++            Some(name) => {
++                streams.push((format!("/ViewText/{name}"), protect_section(&data, &hash, no_copy, no_print)?));
++                streams.push((path, notice.clone()));
++                sections += 1;
++            }
++            None => streams.push((path, data)),
++        }
++    }
++    if sections == 0 {
++        return Err(failed("no body section"));
++    }
++    let named: Vec<(&str, &[u8])> = streams.iter().map(|(path, data)| (path.as_str(), data.as_slice())).collect();
++    let bytes = super::mini_cfb::build_cfb(&named).map_err(SerializeError::CfbError)?;
++    // The written file must be readable and must name its own password and limits.
++    let read = distribution_info(&bytes).ok_or_else(|| failed("unreadable distribution document"))?;
++    if !read.password_matches(password) || (read.no_copy, read.no_print) != (no_copy, no_print)
++        || crate::parser::parse_document(&bytes).is_err()
++    {
++        return Err(failed("distribution document check failed"));
++    }
++    Ok(bytes)
++}
++
++fn protect_section(data: &[u8], hash: &[u8], no_copy: bool, no_print: bool) -> Result<Vec<u8>, SerializeError> {
++    let mut seed = [0_u8; 4];
++    getrandom::fill(&mut seed).map_err(|error| SerializeError::CryptoError(error.to_string()))?;
++    let mut record = [0_u8; RECORD_BYTES];
++    record[..4].copy_from_slice(&seed);
++    let offset = 4 + usize::from(seed[0] & 0x0f);
++    record[offset..offset + HASH_BYTES].copy_from_slice(hash);
++    let options = u16::from(no_copy) | u16::from(no_print) << 1;
++    record[offset + HASH_BYTES..offset + HASH_BYTES + 2].copy_from_slice(&options.to_le_bytes());
++    crate::parser::crypto::mask_distribution_record(&mut record);
++
++    let tag = u32::from(crate::parser::tags::HWPTAG_DISTRIBUTE_DOC_DATA) | (RECORD_BYTES as u32) << 20;
++    let mut output = Vec::with_capacity(data.len() + RECORD_BYTES + 20);
++    output.extend_from_slice(&tag.to_le_bytes());
++    output.extend_from_slice(&record);
++    let cipher = Aes128::new_from_slice(&hash[..16]).map_err(|_| failed("distribution key"))?;
++    for chunk in data.chunks(16) {
++        let mut block = Block::<Aes128>::default();
++        block[..chunk.len()].copy_from_slice(chunk);
++        cipher.encrypt_block(&mut block);
++        output.extend_from_slice(&block);
++    }
++    Ok(output)
++}
++
++/// The body other programs see: one line saying what the file is, in the document's first shapes.
++fn notice_section(version: u32, compressed: bool) -> Result<Vec<u8>, SerializeError> {
++    let mut core = crate::DocumentCore::new_empty();
++    core.create_blank_document_native().map_err(|error| failed(&error.to_string()))?;
++    core.insert_text_native(0, 0, 0, NOTICE).map_err(|error| failed(&error.to_string()))?;
++    let mut section = core.document().sections.first().cloned().ok_or_else(|| failed("blank document"))?;
++    section.raw_stream = None;
++    section.paragraphs.truncate(1);
++    for paragraph in &mut section.paragraphs {
++        paragraph.para_shape_id = 0;
++        paragraph.style_id = 0;
++        for run in &mut paragraph.char_shapes {
++            run.char_shape_id = 0;
++        }
++    }
++    let bytes = super::body_text::serialize_section_for_version(&section, version);
++    if !compressed {
++        return Ok(bytes);
++    }
++    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
++    encoder.write_all(&bytes).map_err(|error| SerializeError::CompressError(error.to_string()))?;
++    encoder.finish().map_err(|error| SerializeError::CompressError(error.to_string()))
++}
+diff --git a/src/serializer/mod.rs b/src/serializer/mod.rs
+index b43ac2f..cc761e5 100644
+--- a/src/serializer/mod.rs
++++ b/src/serializer/mod.rs
+@@ -7,6 +7,7 @@ pub mod body_text;
+ pub mod byte_writer;
+ pub mod cfb_writer;
+ pub(crate) mod char_shape;
++pub mod distribution;
+ pub mod content_loss;
+ pub mod control;
+ pub mod doc_info;

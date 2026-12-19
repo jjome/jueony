@@ -41,7 +41,9 @@ impl WindowState {
         }
         let first_save = self.preview.borrow().file_path().is_none();
         // Hangul 2024 fills an empty 문서 요약 날짜 with the moment it saves and an empty 제목 with the first body text (12-17).
-        if matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
+        // The summary of a protected file can be read without its password, so no body text goes there.
+        let protected = self.preview.borrow().protection().open_password;
+        if !protected && matches!(self.preview.borrow_mut().fill_empty_summary(&crate::document_info_dialog::now_summary_date()), Ok(true)) {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
         }
         // 미리 보기 이미지 저장: page 1's thumbnail goes into the file this save writes.
@@ -160,7 +162,13 @@ impl WindowState {
                 }
                 if first_save && crate::phrases::preference(crate::phrases::NEW_SAVE_PASSWORD) {
                     // 새 문서를 저장할 때 문서 암호 설정: the first save goes on to 문서 암호 설정.
-                    self.protect_original(hwnd);
+                    // After this save's own prompt ends.
+                    let _ = unsafe {
+                        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            Some(hwnd), windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
+                            WPARAM(MenuCommand::ProtectOriginal as usize), LPARAM(0),
+                        )
+                    };
                 }
                 true
             }

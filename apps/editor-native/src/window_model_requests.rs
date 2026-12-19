@@ -36,6 +36,9 @@ impl WindowState {
     }
 
     pub(super) fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
+        if !self.preview.try_borrow().is_ok_and(|preview| preview.copy_allowed()) {
+            return self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
+        }
         let reading = command.is_document_read();
         if self.file_prompt.get() {
             return;

@@ -97,7 +97,7 @@ static PROTECT_CONTROLS: [Control; 27] = [
     field(MASK_TEXT, [164, 327, 36, 18], ""),
     c(STATUS, Kind::Status, [210, 326, 266, 20], ""),
     c(0, Kind::Status, [16, 360, 460, 40],
-        "보호한 정보는 이 문서를 연 동안 [개인 정보 보호 해제]로 되돌릴 수 있으며, 문서를 저장하고 닫으면 되돌릴 수 없습니다."),
+        "보호한 정보는 암호화해 문서에 저장합니다. [개인 정보 보호 해제]에서 설정한 암호를 입력하면 되돌릴 수 있습니다."),
 ];
 
 /// What a button asks the document to do.

@@ -170,7 +170,7 @@ unsafe extern "system" fn probe_modal(dialog: HWND, context: LPARAM) -> windows:
     }
     probe.observation.class = true;
     let title = match probe.step {
-        Step::Password(_) | Step::ChangePassword | Step::UnprotectedCopy => "보호 문서 정보".to_owned(),
+        Step::Password(_) | Step::ChangePassword | Step::UnprotectedCopy => "문서 암호".to_owned(),
         Step::Preview { number, .. } => format!("{number}쪽 텍스트 미리보기"),
         Step::CopyReplacement { .. } => "보호 문서의 사본 편집".to_owned(),
         Step::OriginalApproval { change_password: false, .. } => "보호 원본 저장 확인".to_owned(),

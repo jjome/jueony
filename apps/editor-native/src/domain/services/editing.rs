@@ -40,6 +40,8 @@ mod character_style_definition;
 mod gallery_before_save;
 #[path = "cell_looks_edits.rs"]
 mod cell_looks_edits;
+#[path = "security_edits.rs"]
+mod security_edits;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;
@@ -76,6 +78,12 @@ impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
     pub(crate) fn seal_content(&mut self) {
         self.content_read_only = true;
+    }
+
+    /// Undoes `seal_content` once the document's 쓰기 암호 was given.
+    #[cfg(windows)]
+    pub(crate) fn unseal_content(&mut self) {
+        self.content_read_only = false;
     }
 
     #[cfg(windows)]

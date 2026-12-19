@@ -102,6 +102,23 @@ impl AutoRecovery {
         }
     }
 
+    /// Removes the draft published for the document, waiting for one still being written. The next
+    /// due draft is a new one.
+    pub(crate) fn discard_published(&mut self) {
+        if let Some(job) = self.sent.take() {
+            let version = job.version;
+            if let Ok(Ok(id)) = job.worker.join() {
+                self.published = Some((version, id));
+            }
+        }
+        let Some((_, id)) = self.published.take() else { return };
+        if let Ok(Some(directory)) = self.location.existing() {
+            if let Ok(store) = DraftRecovery::open(&directory) {
+                let _ = store.discard(&id);
+            }
+        }
+    }
+
     pub(crate) fn for_another_document(&self) -> Self {
         Self::with_activation(self.location.clone(), self.activation)
     }

@@ -275,6 +275,16 @@ pub(crate) enum MenuCommand {
     SavePasswordCopy = 1851,
     // R05: 열린 평문 원본을 같은 경로의 암호 원본으로 바꾼다.
     ProtectOriginal = 1854,
+    /// 보안 › 문서 암호 변경/해제 of the open document.
+    ChangeDocumentPassword = 11600,
+    /// 배포용 문서로 저장, 배포용 문서 편집 and 배포용 문서 암호 변경/해제.
+    SaveDistribution = 11601,
+    EditDistribution = 11602,
+    ChangeDistributionPassword = 11603,
+    /// 문서 보안 설정: the 보안 수준 of opened documents.
+    DocumentSecurityLevel = 11604,
+    /// 쓰기 암호 입력: a document opened read-only for want of its 쓰기 암호 becomes editable.
+    UnlockWriting = 11609,
     // R05: 원본을 확인할 수 없어 멈춘 암호 전환 기록을 보고 버리거나 둔다.
     ResolveInterruptedConversions = 1855,
     ImportPdfCopy = 1802,
@@ -612,6 +622,8 @@ pub(crate) enum MenuCommand {
     IndexMark = 2450,
     /// Hangul's 보안 tab: 개인 정보 찾아서 보호, 보호 해제 and 보호 암호 변경.
     PrivacyProtect = 2451,
+    /// 선택 글자 보호.
+    PrivacyProtectSelection = 11605,
     PrivacyRelease = 2452,
     PrivacyPasswordChange = 2453,
     /// 낱말 사전 (Hangul: 한컴 사전).
@@ -830,6 +842,12 @@ pub(crate) enum MenuCommand {
     RunKeyMacro = 2503,
     /// 스크립트 매크로 중지 (Alt+Shift+X): end the macro being recorded.
     StopKeyMacro = 2504,
+    /// 스크립트 매크로 일시 중지, and going on again.
+    PauseKeyMacro = 11606,
+    /// 스크립트 매크로 보안 설정.
+    MacroSecurityLevel = 11607,
+    /// The scripts the open document carries.
+    DocumentMacros = 11608,
     /// 새 문서 (Alt+N): a blank document in a new Jueony window, as Hangul opens one.
     NewWindow = 2510,
     /// 문서 정보 (Ctrl+Q,I · Ctrl+Q,D): 일반, 문서 요약 and 문서 통계.
@@ -1067,7 +1085,13 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DocumentInfo, w!("문서 정보…\tCtrl+Q,I")),
         (MenuCommand::CompatibleDocument, w!("호환 문서…\tCtrl+N,D")),
         (MenuCommand::SavePasswordCopy, w!("암호 사본 저장…")),
-        (MenuCommand::ProtectOriginal, w!("원본에 암호 걸기…")),
+        (MenuCommand::ProtectOriginal, w!("문서 암호 설정(&W)...")),
+        (MenuCommand::ChangeDocumentPassword, w!("문서 암호 변경/해제(&R)...")),
+        (MenuCommand::UnlockWriting, w!("쓰기 암호 입력(&K)...")),
+        (MenuCommand::SaveDistribution, w!("배포용 문서로 저장(&B)...")),
+        (MenuCommand::EditDistribution, w!("배포용 문서 편집(&I)...")),
+        (MenuCommand::ChangeDistributionPassword, w!("배포용 문서 암호 변경/해제(&H)...")),
+        (MenuCommand::DocumentSecurityLevel, w!("문서 보안 설정(&S)...")),
         (MenuCommand::ImportDocxCopy, w!("Word 문서를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfCopy, w!("PDF를 HWPX 텍스트 사본으로 가져오기…")),
         (MenuCommand::ImportPdfOcrCopy, w!("스캔 PDF 한 쪽을 OCR로 가져오기…")),
@@ -1463,6 +1487,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DefineKeyMacro, w!("스크립트 매크로 정의(&D)...\tAlt+Shift+H")),
         (MenuCommand::RunKeyMacro, w!("매크로 실행(&R)...\tAlt+Shift+L")),
         (MenuCommand::StopKeyMacro, w!("스크립트 매크로 중지(&S)\tAlt+Shift+X")),
+        (MenuCommand::PauseKeyMacro, w!("스크립트 매크로 일시 중지(&P)")),
+        (MenuCommand::DocumentMacros, w!("문서에 든 매크로(&M)...")),
+        (MenuCommand::MacroSecurityLevel, w!("스크립트 매크로 보안 설정(&U)...")),
         (MenuCommand::ToggleHanjaReading, w!("한자 발음 표시(&H)")),
         (MenuCommand::InputHelperPhrases, w!("상용구(&Q)...")),
         (MenuCommand::InputHelperOverlap, w!("글자 겹치기(&W)...")),
@@ -1483,6 +1510,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::IndexMake, w!("색인 만들기(&M)...")),
         (MenuCommand::IndexMark, w!("색인 표시(&I)...	Ctrl+K,I")),
         (MenuCommand::PrivacyProtect, w!("개인 정보 찾아서 보호(&P)...")),
+        (MenuCommand::PrivacyProtectSelection, w!("선택 글자 보호(&T)...")),
         (MenuCommand::PrivacyRelease, w!("개인 정보 보호 해제(&R)...")),
         (MenuCommand::PrivacyPasswordChange, w!("개인 정보 보호 암호 변경(&C)...")),
         (MenuCommand::WordDictionary, w!("낱말 사전(&D)...")),

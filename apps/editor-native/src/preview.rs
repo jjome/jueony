@@ -144,8 +144,9 @@ mod equation_properties_test;
 mod text_box_story_draft;
 #[path = "preview/picture_pair_view.rs"]
 mod picture_pair_view;
-#[path = "preview/protected_conversion.rs"]
-mod protected_conversion;
+#[path = "preview/security.rs"]
+mod security;
+pub(crate) use security::FoundDetail;
 #[cfg(test)]
 #[path = "preview/agent_port_harness_test.rs"]
 mod agent_port_harness_test;
@@ -167,7 +168,7 @@ mod section_settings_test;
 #[cfg(test)]
 #[path = "preview/g070_agent_terminal_owner_test.rs"]
 mod g070_agent_terminal_owner_test;
-pub(crate) use protected_conversion::{ConvertedDrafts, ProtectedConversion};
+
 pub(crate) use picture_pair_view::MixedObjectOwner;
 #[path = "preview_agent_header_footer.rs"]
 mod agent_header_footer;
@@ -374,6 +375,8 @@ pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
+    /// Typed for the encrypted draft about to be restored; taken by the restore.
+    draft_password: Option<zeroize::Zeroizing<Vec<u8>>>,
     bookmark_history: bookmark_navigation::BookmarkHistory,
     caret: TextPosition,
     selection: BodySelection,
@@ -677,6 +680,7 @@ impl Preview {
             editor,
             version,
             saved_version: Some(version),
+            draft_password: None,
             bookmark_history: bookmark_navigation::BookmarkHistory::default(),
             caret: START,
             selection: BodySelection::default(),
@@ -6917,6 +6921,10 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn clipboard_with_tab_guard(
         &mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard, tab_unchanged: impl Fn() -> bool,
     ) {
+        if command != ClipboardCommand::Paste && !self.copy_allowed() {
+            return self.show_notice("복사를 제한한 배포용 문서입니다.");
+        }
+        crate::clipboard::set_copy_blocked(false);
         let result = match command {
             ClipboardCommand::Copy | ClipboardCommand::Cut =>
                 self.copy_or_cut(clipboard, command == ClipboardCommand::Cut, &tab_unchanged),
@@ -8239,7 +8247,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     }
 
     pub fn restore_untitled(&mut self, snapshot: &DraftSnapshot) -> Result<(), DocumentError> {
-        let version = snapshot.restore(&mut self.editor)?;
+        let version = self.restore_snapshot(snapshot)?;
         self.activate_document(version)?;
         self.saved_version = None;
         self.file = None;
@@ -8486,13 +8494,17 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             // Already saved in that format there.
             return Some(target);
         }
+        // A plain file beside a protected one would give its content away.
+        if self.protection().open_password && matches!(kind, 0 | 3) {
+            return None;
+        }
         if kind == 3 {
             return self.save_html_copy(&target).then_some(target);
         }
         let bytes = match kind {
             0 => self.editor.pdf_bytes(self.version, 0..self.page_count().ok()?).ok()?,
-            1 => self.editor.encode_document(self.version, DocumentFormat::Hwp).ok()?,
-            _ => self.editor.encode_document(self.version, DocumentFormat::Hwpx).ok()?,
+            1 => self.editor.encode_companion(self.version, DocumentFormat::Hwp).ok()?,
+            _ => self.editor.encode_companion(self.version, DocumentFormat::Hwpx).ok()?,
         };
         std::fs::write(&target, bytes).ok()?;
         Some(target)

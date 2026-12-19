@@ -56,6 +56,8 @@ mod recipe_engine_calls;
 mod text_format_calls;
 #[path = "engine_queries.rs"]
 mod engine_queries;
+#[path = "engine_security.rs"]
+mod engine_security;
 
 pub(crate) struct RhwpWrap;
 

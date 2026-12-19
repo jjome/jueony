@@ -144,6 +144,7 @@ mod cell_fill;
 mod table_picture_fill;
 mod page_border_fill;
 mod mail_merge;
+pub mod document_security;
 mod table_formula_at;
 pub(crate) mod cell_formula;
 mod table_in_cell;

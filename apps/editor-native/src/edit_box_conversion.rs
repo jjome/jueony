@@ -39,6 +39,7 @@ enum Item {
     Chinese,
     Overlap,
     HiddenComment,
+    Equation,
 }
 
 thread_local! {
@@ -47,6 +48,8 @@ thread_local! {
     static OVERLAP_ENTRY: std::cell::Cell<(bool, Option<(usize, usize)>)> = const { std::cell::Cell::new((false, None)) };
     /// The block (UTF-16 offsets, start first) 숨은 설명 was asked for from such a box.
     static COMMENT_REQUEST: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    /// Whether that request is for 수식 instead.
+    static EQUATION_REQUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Runs `show` (a 머리말/꼬리말 or 각주/미주 box) with 글자 겹치기 and 숨은 설명 in the box's context
@@ -56,6 +59,7 @@ thread_local! {
 /// text, start before end) or, for 숨은 설명, takes [`take_comment_request`].
 pub(crate) fn with_overlap_entry<T>(show: impl FnOnce() -> T) -> (T, Option<(usize, usize)>) {
     COMMENT_REQUEST.with(|request| request.set(None));
+    EQUATION_REQUEST.with(|request| request.set(false));
     let outer = OVERLAP_ENTRY.with(|entry| entry.replace((true, None)));
     let shown = show();
     let (_, asked) = OVERLAP_ENTRY.with(|entry| entry.replace(outer));
@@ -64,6 +68,10 @@ pub(crate) fn with_overlap_entry<T>(show: impl FnOnce() -> T) -> (T, Option<(usi
 
 /// The block (UTF-16 offsets in the box's text, start first; the caret when they are equal) the
 /// last box shown through [`with_overlap_entry`] asked 숨은 설명 for, taken once.
+pub(crate) fn take_equation_request() -> bool {
+    EQUATION_REQUEST.with(|request| request.take())
+}
+
 pub(crate) fn take_comment_request() -> Option<(usize, usize)> {
     COMMENT_REQUEST.with(|request| request.take())
 }
@@ -463,6 +471,7 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
         add(Item::Overlap, "글자 겹치기(&O)...", true);
         // 입력 > 주석 > 숨은 설명, which Hangul 2024 runs in a header or a note being edited (12-17).
         add(Item::HiddenComment, "숨은 설명(&M)", true);
+        add(Item::Equation, "수식(&Q)...", true);
     }
     // From the keyboard (-1, -1) the menu opens at the caret.
     let (mut x, mut y) = ((position.0 & 0xFFFF) as i16 as i32, ((position.0 >> 16) & 0xFFFF) as i16 as i32);
@@ -489,7 +498,8 @@ pub(crate) fn context_menu(edit: HWND, owner: HWND, position: LPARAM, busy: &std
             OVERLAP_ENTRY.with(|entry| entry.set((true, Some((start.min(end), start.max(end))))));
             let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0)) };
         }
-        Some(Item::HiddenComment) => {
+        Some(item @ (Item::HiddenComment | Item::Equation)) => {
+            EQUATION_REQUEST.with(|request| request.set(matches!(item, Item::Equation)));
             // The box applies what was typed; the comment goes in at its caret after it closed.
             COMMENT_REQUEST.with(|request| request.set(Some((start.min(end), start.max(end)))));
             let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(0)) };

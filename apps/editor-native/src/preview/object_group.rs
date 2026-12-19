@@ -45,7 +45,7 @@ impl Preview {
     }
 
     /// Chooses `owners` on the shown page as 개체 선택's box; how many were found.
-    fn choose_objects(&mut self, owners: &[BodyObjectAddress]) -> usize {
+    pub(super) fn choose_objects(&mut self, owners: &[BodyObjectAddress]) -> usize {
         let Some(index) = self.page().map(|page| page.index) else { return 0 };
         let objects = self.box_page_objects();
         let chosen: Vec<(BodyObjectAddress, PageRect)> = owners.iter()

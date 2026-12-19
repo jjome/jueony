@@ -2587,6 +2587,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    /// 수식 anywhere text goes, as one history entry; its control index.
+    pub(crate) fn insert_equation_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, place: &crate::CommentParagraph, byte: usize, script: &str,
+    ) -> Result<(DocumentVersion, usize), DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_change(document, |engine, document| engine.insert_equation_in(document, place, byte, script))
+    }
+
+    /// The equation at `path` changed or, with `None`, taken away, as one history entry.
+    pub(crate) fn set_equation_script(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, path: &crate::ObjectPath, script: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() { return Err(DocumentError::StaleVersion); }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_equation_script(document, path, script).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_clipboard_equation(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         format: crate::DocumentFormat, script: &str,

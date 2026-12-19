@@ -1922,6 +1922,26 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 수식 at `byte` of a body, cell, text box, 머리말/꼬리말, note or nested cell paragraph; its
+    /// control index.
+    fn insert_equation_in(&self, _document: &mut Self::Document, _place: &crate::CommentParagraph, _byte: usize, _script: &str) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// The equation at `path` takes `script`, or goes away with `None`. False when nothing changed.
+    fn set_equation_script(&self, _document: &mut Self::Document, _path: &crate::ObjectPath, _script: Option<&str>) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equation_script(&self, _document: &Self::Document, _path: &crate::ObjectPath) -> Option<String> {
+        None
+    }
+
+    /// The equations right at `byte` of a paragraph, in order.
+    fn equations_at(&self, _document: &Self::Document, _place: &crate::CommentParagraph, _byte: usize) -> Vec<crate::ObjectPath> {
+        Vec::new()
+    }
+
     fn insert_clipboard_equation(
         &self, _document: &mut Self::Document, _at: TextPosition, _format: DocumentFormat, _script: &str,
     ) -> Result<(), DocumentError> {

@@ -1500,6 +1500,115 @@ pub struct DocumentPage {
     pub paragraph_patterns: Vec<(PageRect, u8, [u8; 3])>,
     /// Direct body OLE objects drawn on the page, for choosing one with the pointer.
     pub ole_objects: Vec<PageOleObject>,
+    /// The page's objects, and what its drawing objects paint.
+    pub drawings: PageDrawings,
+}
+
+/// One step down from a paragraph: the control, its cell in the table's cell list (0 for a text
+/// box or note) and the paragraph in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectStep {
+    pub control: usize,
+    pub cell: usize,
+    pub paragraph: usize,
+}
+
+/// Where an object is, in the body or anywhere inside it: a body paragraph, the steps down
+/// through cells, text boxes and notes, and the object's control in the paragraph reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectPath {
+    pub anchor: Paragraph,
+    pub steps: Vec<ObjectStep>,
+    pub control: usize,
+}
+
+impl ObjectPath {
+    pub fn body(owner: BodyObjectAddress) -> Self {
+        Self { anchor: owner.anchor, steps: Vec::new(), control: owner.control }
+    }
+
+    /// The object's address when it is directly in the body.
+    pub fn body_owner(&self) -> Option<BodyObjectAddress> {
+        self.steps.is_empty().then_some(BodyObjectAddress { anchor: self.anchor, control: self.control })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageObjectKind {
+    Table,
+    Picture,
+    Equation,
+    Chart,
+    Ole,
+    Group,
+    TextArt,
+    TextBox,
+    Rectangle,
+    /// 타원, 직선, 호, 다각형, 곡선 or 연결선.
+    Shape,
+    Form,
+}
+
+/// An object on a page, wherever it is, with the box it takes there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageObject {
+    pub path: ObjectPath,
+    pub kind: PageObjectKind,
+    pub bounds: PageRect,
+}
+
+/// A drawing object as painted, in page DIPs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageDrawing {
+    /// Its control when it is directly in the body.
+    pub owner: Option<BodyObjectAddress>,
+    /// 0 behind the text, 1 with it, 2 in front of it.
+    pub plane: u8,
+    pub clip: Option<PageRect>,
+    pub bounds: PageRect,
+    /// A picture, which 보기 > 그림 can hide.
+    pub picture: bool,
+    /// Painted from `DocumentPage::pictures` at this place in the order; `ink` is empty.
+    pub native: bool,
+    pub ink: std::sync::Arc<Vec<crate::InkCommand>>,
+}
+
+/// Pages compare equal whatever this holds: it only says again, for painting and choosing, what
+/// the page's document already has.
+impl PartialEq for PageDrawings {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PageDrawings {
+    /// In painting order.
+    pub items: Vec<PageDrawing>,
+    /// Every object of the page, an object in another after it.
+    pub objects: Vec<PageObject>,
+    /// Ranges of `DocumentPage::text` the drawings paint themselves (text in turned shapes).
+    pub own_text: Vec<(usize, usize)>,
+}
+
+impl PageDrawings {
+    /// Whether the body object `owner` is painted from `items`.
+    pub fn paints(&self, owner: BodyObjectAddress) -> bool {
+        self.items.iter().any(|item| item.owner == Some(owner))
+    }
+
+    /// Whether the page's text run `index` is painted by a drawing.
+    pub fn paints_run(&self, index: usize) -> bool {
+        self.own_text.iter().any(|&(from, to)| (from..to).contains(&index))
+    }
+
+    /// The innermost object at a page point that `wanted` takes.
+    pub fn object_at(&self, x: f64, y: f64, wanted: impl Fn(&PageObject) -> bool) -> Option<&PageObject> {
+        self.objects.iter().rev().filter(|object| {
+            let bounds = object.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height && wanted(object)
+        }).min_by(|a, b| (a.bounds.width * a.bounds.height).total_cmp(&(b.bounds.width * b.bounds.height)))
+    }
 }
 
 /// An OLE object's place on a page.

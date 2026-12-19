@@ -162,6 +162,13 @@ impl DrawPicture {
         self.destination
     }
 
+    pub(super) fn owner(&self) -> Option<BodyObjectAddress> {
+        self.owner.map(|owner| match owner {
+            PaintedPictureOwner::Inline(picture) => picture.owner,
+            PaintedPictureOwner::Floating(owner) => owner,
+        })
+    }
+
     pub(super) fn fully_visible_owner(&self, paper: D2D_RECT_F, viewport: D2D_RECT_F) -> Option<PaintedPictureOwner> {
         let bounds = self.destination;
         self.owner.filter(|_| {
@@ -251,6 +258,13 @@ fn decode(png: &[u8], max_side: u32, bitmap_left: usize, decode_left: &mut usize
 
 fn premultiply(value: u8, alpha: u8) -> u8 {
     ((u16::from(value) * u16::from(alpha) + 127) / 255) as u8
+}
+
+/// One PNG for the screen; `None` when it cannot be shown.
+pub(super) fn screen_bitmap(target: &ID2D1RenderTarget, png: &[u8]) -> Option<ID2D1Bitmap> {
+    let max_side = unsafe { target.GetMaximumBitmapSize() }.min(MAX_SIDE);
+    let mut decode_left = MAX_FRAME_DECODE_BYTES;
+    create_bitmap(target, &decode(png, max_side, MAX_FRAME_BITMAP_BYTES, &mut decode_left)?).ok()
 }
 
 fn create_bitmap(target: &ID2D1RenderTarget, decoded: &DecodedBitmap) -> Result<ID2D1Bitmap> {

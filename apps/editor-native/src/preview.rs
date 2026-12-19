@@ -27,6 +27,8 @@ mod presentation_settings;
 mod presentation_settings_test;
 #[path = "preview/ole_objects.rs"]
 mod ole_objects;
+#[path = "preview/selected_object.rs"]
+mod selected_object;
 pub(crate) use go_to::CellAggregate;
 pub(crate) use search_list::{ReferenceLead, SearchHit, contents_line};
 #[path = "preview/track_changes.rs"]
@@ -365,6 +367,8 @@ pub struct Preview {
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     /// The OLE object chosen with the pointer, and the caret that choice placed.
     ole_focus: Option<(DocumentVersion, u32, BodyObjectAddress, TextPosition)>,
+    /// An object in a cell, text box or note chosen with the pointer (`preview/selected_object.rs`).
+    object_focus: Option<(DocumentVersion, u32, jueony_editor_native::ObjectPath, TextPosition)>,
     painted_object_owners: std::cell::RefCell<Option<(DocumentVersion, u32, crate::render::PaintedObjectOwners)>>,
     rectangle_pair_focus: Option<(DocumentVersion, u32, usize, Option<usize>)>,
     rectangle_triple_focus: Option<(DocumentVersion, u32, Vec<usize>)>,
@@ -651,6 +655,7 @@ impl Preview {
             pending_mixed_object_restore: std::cell::Cell::new(None),
             equation_focus: None,
             ole_focus: None,
+            object_focus: None,
             painted_object_owners: std::cell::RefCell::new(None),
             rectangle_pair_focus: None,
             rectangle_triple_focus: None,
@@ -4344,6 +4349,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.text_box_focus = None;
         self.equation_focus = None;
         self.ole_focus = None;
+        self.object_focus = None;
         self.picture_focus = None;
         self.clear_picture_pair_focus();
     }
@@ -4402,6 +4408,8 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if self.choose_inner_object_at(x, y) {
             PointerPosition::Picture
         } else if let Some((page, owner)) = self.page().and_then(|page| {
             // Rotated boxes are hit inside their rotated frame and stay read-only for F2 input.

@@ -349,7 +349,7 @@ impl WindowState {
             return;
         }
         // 두 번 누르기 on an OLE object opens it in its program, as in Hangul.
-        if self.double_click_ole_object(hwnd) {
+        if self.double_click_ole_object(hwnd) || self.double_click_equation(hwnd) {
             return;
         }
         // 두 번 누르기 on a 덧말 opens 덧말 고치기, as in Hangul.

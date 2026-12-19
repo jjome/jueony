@@ -30,7 +30,7 @@ impl WindowState {
         let capture = self.preview.try_borrow().ok().and_then(|preview| {
             let (page, equation) = self.visible_context_equation(hwnd, screen, &preview)?;
             if keyboard_owner.is_some_and(|owner| owner != equation.owner) { return None; }
-            let editable = page == 0 && !preview.has_ordered_object_selection()
+            let editable = !preview.has_ordered_object_selection()
                 && preview.selected_equation() == Some(equation);
             Some((page, equation.clone(), preview.body_formatting_target(), editable))
         });
@@ -147,129 +147,6 @@ impl WindowState {
             return None;
         }
         Some((page.index, equation))
-    }
-
-    pub(super) fn change_selected_equation(&self, hwnd: HWND, delete: bool) {
-        let capture = |preview: &Preview| {
-            let equation = preview.selected_equation()?;
-            if preview.page()?.index != 0 || preview.has_ordered_object_selection()
-                || !preview.has_painted_equation(equation.owner)
-            {
-                return None;
-            }
-            let source = preview.file_path().map(|_| preview.view_source()).transpose().ok()?;
-            Some((preview.document_version(), preview.preferred_format(), equation.clone(), source))
-        };
-        if !self.active_document_allows_cell_edit() || self.tsf_is_composing() {
-            return self.set_notice(hwnd, "현재 문서의 수식을 편집할 수 없습니다.");
-        }
-        let Some(target) = capture(&self.preview.borrow()) else {
-            return self.set_notice(hwnd, "편집할 본문 수식 하나를 선택하세요.");
-        };
-        let Some(workspace) = self.model_workspace_environment() else {
-            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
-        };
-        let tab = self.active_document_tab();
-        let epoch = self.manual_model_tab_epoch.get();
-        let original = &target.2.script;
-        let script = if delete {
-            None
-        } else {
-            // Hangul edits a chosen equation in 수식 편집기 too.
-            match crate::equation_editor::edit(hwnd, original) {
-                Some(script) if script == *original => return,
-                Some(script) if script.len() <= 4096 && !script.chars().any(char::is_control) => Some(script),
-                Some(_) => return self.set_notice(hwnd, "4096바이트 안의 수식 스크립트를 입력하세요."),
-                None => return,
-            }
-        };
-        let is_current = || {
-            if unsafe { GetFocus() } != hwnd || self.active_document_tab() != tab
-                || self.manual_model_tab_epoch.get() != epoch || self.tsf_is_composing()
-                || self.model_workspace_environment().as_ref() != Some(&workspace)
-                || !self.active_document_allows_cell_edit()
-            {
-                return false;
-            }
-            // A modal focus transition clears the paint receipt. Validate the newly painted owner.
-            invalidate(hwnd);
-            let _ = unsafe { UpdateWindow(hwnd) };
-            self.manual_model_tab_epoch.get() == epoch
-                && capture(&self.preview.borrow()).as_ref() == Some(&target)
-        };
-        if !is_current() {
-            return self.set_notice(hwnd, "선택한 수식이나 원본이 바뀌었습니다.");
-        }
-        let message = match script.as_deref() {
-            Some(script) => format!("선택한 수식을 바꿀까요?\n\n기존: {original}\n변경: {script}"),
-            None => format!("선택한 수식을 삭제할까요?\n\n{original}"),
-        };
-        let question: Vec<_> = message.encode_utf16().chain([0]).collect();
-        let answer = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("수식 변경 확인"),
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
-        };
-        if answer != IDYES {
-            return;
-        }
-        if !is_current() {
-            return self.set_notice(hwnd, "선택한 수식이나 원본이 바뀌었습니다.");
-        }
-        let (version, format, equation, _) = target;
-        let result = self.preview.borrow_mut().apply_selected_equation_script(version, format, &equation, script.as_deref());
-        match result {
-            Ok(true) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "다른 내용과 배치를 보존하는 변경만 적용할 수 있습니다."),
-        }
-    }
-
-    pub(super) fn insert_equation(&self, hwnd: HWND) {
-        if !self.active_document_allows_cell_edit() || self.tsf_is_composing()
-            || self.rectangle_caret.get().is_some() || self.group_text_highlight.borrow().is_some()
-        {
-            return self.set_notice(hwnd, "현재 편집 상태에서는 수식을 넣을 수 없습니다.");
-        }
-        let capture = |preview: &Preview| {
-            let target = preview.equation_menu_insertion().ok()?;
-            let source = match preview.file_path() {
-                Some(path) if !std::fs::metadata(path).ok()?.permissions().readonly() => {
-                    Some(preview.view_source().ok()?)
-                }
-                Some(_) => return None,
-                None => None,
-            };
-            Some((target, preview.preferred_format(), source))
-        };
-        let Some(target) = capture(&self.preview.borrow()) else {
-            return self.set_notice(hwnd, "편집할 수 있는 본문 문단 끝에 캐럿을 놓으세요.");
-        };
-        let Some(workspace) = self.model_workspace_environment() else {
-            return self.set_notice(hwnd, "현재 업무를 확인할 수 없습니다.");
-        };
-        let tab = self.active_document_tab();
-        let epoch = self.manual_model_tab_epoch.get();
-        // Hangul's 수식 편집기; 넣기 (or Shift+Esc) with a script puts the equation in.
-        let Some(script) = crate::equation_editor::edit(hwnd, "") else { return };
-        if self.active_document_tab() != tab || self.manual_model_tab_epoch.get() != epoch
-            || self.model_workspace_environment().as_ref() != Some(&workspace)
-            || self.tsf_is_composing() || !self.active_document_allows_cell_edit()
-            || capture(&self.preview.borrow()).as_ref() != Some(&target)
-        {
-            return self.set_notice(hwnd, "수식을 넣을 문서나 위치가 바뀌었습니다.");
-        }
-        let ((version, at), format, _) = target;
-        let result = self.preview.borrow_mut().apply_equation_insertion(version, at, format, &script);
-        match result {
-            Ok(()) => {
-                self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.refresh_file_view(hwnd);
-            }
-            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 이 수식을 넣을 수 없습니다."),
-        }
     }
 
     pub(super) fn inspect_equation(&self, hwnd: HWND, equation: &PageEquation) {

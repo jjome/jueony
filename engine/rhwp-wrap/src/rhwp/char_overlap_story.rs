@@ -116,7 +116,7 @@ pub(super) fn origin_cell(table: &::rhwp::model::table::Table, row: u16, column:
 /// a cell of a table inside a table cell as in any cell, the caret after 닫기 right after it).
 pub(super) fn marks_only(paragraph: &Paragraph) -> bool {
     !paragraph.controls.is_empty()
-        && paragraph.controls.iter().all(|control| mark_of(control).is_some())
+        && paragraph.controls.iter().all(|control| mark_of(control).is_some() || matches!(control, Control::Equation(_)))
         && paragraph.field_ranges.is_empty()
         && super::sources::supports_ruby_cell_paragraph(paragraph)
 }
@@ -143,7 +143,7 @@ fn leading_note_number(paragraph: &Paragraph) -> bool {
 fn fixed_control(control: &Control) -> bool {
     match control {
         Control::AutoNumber(_) | Control::NewNumber(_) | Control::PageNumberPos(_) | Control::Bookmark(_)
-        | Control::IndexMark(_) | Control::PageNumCtrl(_) | Control::PageHide(_) => true,
+        | Control::IndexMark(_) | Control::PageNumCtrl(_) | Control::PageHide(_) | Control::Equation(_) => true,
         Control::Field(field) => field.field_type != ::rhwp::model::control::FieldType::Hyperlink,
         _ => false,
     }
@@ -154,7 +154,7 @@ fn fixed_control(control: &Control) -> bool {
 /// beside them, and it holds nothing else the caret could not pass.
 fn marked_only(paragraph: &Paragraph, note: bool) -> bool {
     let skip = usize::from(note && leading_note_number(paragraph));
-    paragraph.controls[skip..].iter().any(|control| mark_of(control).is_some()) && shown_in_box(paragraph, note)
+    paragraph.controls[skip..].iter().any(|control| mark_of(control).is_some() || matches!(control, Control::Equation(_))) && shown_in_box(paragraph, note)
 }
 
 /// [`marked_only`] but for its marks: a paragraph whose controls past a note's number are marks

@@ -28,6 +28,7 @@ pub use rhwp::control_codes::CONTROL_CODE_KINDS;
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
+pub use rhwp::{DocumentDifference, KeptVersion, TrackedChange, TrackingChoice, TrackingSession, TrackingView};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
@@ -6147,6 +6148,89 @@ impl Document {
     /// Restore a checkpoint without consuming it.
     pub fn restore_checkpoint(&mut self, checkpoint: &DocumentCheckpoint) -> Result<(), CheckpointError> {
         self.inner.restore_checkpoint(&checkpoint.inner)
+    }
+
+    /// 변경 내용 추적: whether edits are recorded.
+    pub fn tracking_on(&self) -> bool {
+        self.inner.tracking_on()
+    }
+
+    pub fn set_tracking(&mut self, on: bool) {
+        self.inner.set_tracking(on);
+    }
+
+    pub fn has_tracked_changes(&self) -> bool {
+        self.inner.has_tracked_changes()
+    }
+
+    /// Carries tracked changes over the edit made since `checkpoint` and records it while
+    /// tracking is on. On an error the document is as it was at the checkpoint.
+    pub fn record_tracked_edit(
+        &mut self, checkpoint: &DocumentCheckpoint, session: &TrackingSession,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.record_tracked_edit(&checkpoint.inner, session)
+    }
+
+    pub fn tracking_view(&self) -> TrackingView {
+        self.inner.tracking_view()
+    }
+
+    /// Shows the document with a part of its changes left out. Not an edit: what is saved stays.
+    pub fn set_tracking_view(&mut self, view: TrackingView) -> Result<(), EditDocumentError> {
+        self.inner.set_tracking_view(view)
+    }
+
+    /// 변경 내용 보호.
+    pub fn tracking_protected(&self) -> bool {
+        self.inner.tracking_protected()
+    }
+
+    pub fn tracking_password_matches(&self, password: &str) -> bool {
+        self.inner.tracking_password_matches(password)
+    }
+
+    pub fn set_tracking_password(&mut self, password: Option<&str>) -> Result<(), EditDocumentError> {
+        self.inner.set_tracking_password(password)
+    }
+
+    /// 변경 내용 적용 (`apply`) or 적용 안 함. Whether anything changed.
+    pub fn resolve_tracked(&mut self, choice: &TrackingChoice, apply: bool) -> Result<bool, EditDocumentError> {
+        self.inner.resolve_tracked(choice, apply)
+    }
+
+    pub fn tracked_changes(&self) -> Vec<TrackedChange> {
+        self.inner.tracked_changes()
+    }
+
+    /// 문서 비교: every difference from this document to `newer`.
+    pub fn differences_to(&self, newer: &Document) -> Vec<DocumentDifference> {
+        self.inner.differences_to(&newer.inner)
+    }
+
+    /// Page, left, top, right and height of the lines characters `start..end` at `place` cover.
+    pub fn place_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<(u32, f64, f64, f64, f64)> {
+        self.inner.place_boxes(place, start, end)
+    }
+
+    /// 문서 이력: the versions kept in the document, oldest first.
+    pub fn kept_versions(&self) -> Vec<KeptVersion> {
+        self.inner.kept_versions()
+    }
+
+    pub fn keep_version(&mut self, version: KeptVersion, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
+        self.inner.keep_version(version, format)
+    }
+
+    pub fn remove_version(&mut self, number: u32) -> bool {
+        self.inner.remove_version(number)
+    }
+
+    pub fn set_version_auto_save(&mut self, on: bool) -> bool {
+        self.inner.set_version_auto_save(on)
+    }
+
+    pub fn version_bytes(&self, number: u32) -> Option<Vec<u8>> {
+        self.inner.version_bytes(number)
     }
 
     /// Immediately release the snapshot and invalidate its token.

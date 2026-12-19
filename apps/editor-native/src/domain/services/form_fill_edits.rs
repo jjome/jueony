@@ -95,6 +95,7 @@ impl<E: DocumentReads + DocumentApprovals> Editing<E> {
             self.engine.restore(&mut document.document, &previous)?;
             return Ok(Err(FormReadBackRefused));
         }
+        self.engine.record_tracked_edit(&mut document.document, &previous)?;
         document.history.record_edit(previous);
         document.version = next;
         Ok(Ok(next))

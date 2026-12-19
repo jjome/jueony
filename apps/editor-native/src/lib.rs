@@ -71,6 +71,7 @@ pub mod search;
 mod model;
 #[path = "domain/text_change.rs"]
 mod text_change;
+pub mod tracked_changes;
 pub use text_change::{StoryPosition, TextChange};
 #[cfg(windows)]
 pub mod model_runtime;

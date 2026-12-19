@@ -2011,6 +2011,15 @@ impl Host {
         Ok(self.editing.body_proof_marks(self.current_document(version)?, paragraph))
     }
 
+    pub(crate) fn tracking_document(&mut self, version: DocumentVersion) -> Result<(&Editing<RhwpWrap>, &mut EngineDocument), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        Ok((&self.editing, doc))
+    }
+
+    pub(crate) fn tracked_document(&self, version: DocumentVersion) -> Result<(&Editing<RhwpWrap>, &EngineDocument), DocumentError> {
+        Ok((&self.editing, self.current_document(version)?))
+    }
+
     pub(crate) fn form_marks(&self, version: DocumentVersion, page: u32) -> Result<Vec<([f32; 4], u8, String, bool)>, DocumentError> {
         Ok(self.editing.form_marks(self.current_document(version)?, page))
     }

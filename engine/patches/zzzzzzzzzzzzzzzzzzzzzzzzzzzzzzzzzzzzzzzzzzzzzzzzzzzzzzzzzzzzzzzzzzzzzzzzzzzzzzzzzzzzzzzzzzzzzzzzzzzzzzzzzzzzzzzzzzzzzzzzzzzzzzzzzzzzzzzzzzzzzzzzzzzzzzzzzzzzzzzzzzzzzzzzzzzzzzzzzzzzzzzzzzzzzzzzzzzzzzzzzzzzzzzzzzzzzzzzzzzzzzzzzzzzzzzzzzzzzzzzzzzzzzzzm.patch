@@ -2132,10 +2132,10 @@ index 000000000..193dd5fca
 +}
 diff --git b/src/model/doc_history.rs b/src/model/doc_history.rs
 new file mode 100644
-index 000000000..0a47d63dc
+index 000000000..75688edde
 --- /dev/null
 +++ b/src/model/doc_history.rs
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,426 @@
 +//! [Jueony -zzzzzzm] 문서 이력: the versions a document keeps inside itself.
 +//!
 +//! HWP keeps one raw-deflated stream per version, `DocHistory/VersionLog<n>`: records of a byte
@@ -2427,6 +2427,84 @@ index 000000000..0a47d63dc
 +        } else {
 +            self.extra_streams.extend(other.extra_streams);
 +        }
++    }
++
++    /// The document as HWPML 2.91, when everything in it can be written that way.
++    fn as_hml(&self) -> Option<String> {
++        let metadata = crate::parser::HmlImportMetadata {
++            hwpml_version: None,
++            sub_version: Some("10.0.0.0".to_owned()),
++            style: Some("embed".to_owned()),
++            encoding: crate::parser::hml::HmlEncoding::Utf8,
++            resource_count: 0,
++            warnings: Vec::new(),
++            preserved_fragments: Vec::new(),
++        };
++        let bytes = crate::serializer::hml::serialize_hml(self, &metadata).ok()?;
++        String::from_utf8(bytes).ok()
++    }
++
++    /// The HWPML of each of `versions` (oldest first), worked back from the newest.
++    fn version_hmls(&self, versions: &[HistoryVersion]) -> Vec<Option<String>> {
++        let mut found = vec![None; versions.len()];
++        let mut newer = self.history_last_document();
++        for index in (0..versions.len()).rev() {
++            if index + 1 < versions.len() {
++                newer = match (&newer, &versions[index].difference) {
++                    (Some(newer), Some(difference)) => super::hml_diff::apply(newer, difference),
++                    _ => None,
++                };
++            }
++            found[index].clone_from(&newer);
++        }
++        found
++    }
++
++    /// Keeps `version` as the newest one, as the document is now.
++    pub fn keep_version(&mut self, mut version: HistoryVersion) {
++        let mut versions = self.history_versions();
++        let hml = self.without_history().as_hml();
++        if let Some(previous) = versions.last_mut() {
++            previous.difference = match (&hml, self.history_last_document()) {
++                (Some(hml), Some(last)) => super::hml_diff::difference(hml, &last),
++                _ => None,
++            };
++        }
++        version.number = versions.last().map_or(1, |last| last.number + 1);
++        version.difference = None;
++        for other in &mut versions {
++            other.auto_save = version.auto_save;
++        }
++        versions.push(version);
++        self.set_history_versions(&versions, hml.as_deref());
++    }
++
++    /// Takes version `number` away. The others keep theirs.
++    pub fn remove_version(&mut self, number: u32) -> bool {
++        let mut versions = self.history_versions();
++        let Some(index) = versions.iter().position(|version| version.number == number) else { return false };
++        let mut hmls = self.version_hmls(&versions);
++        versions.remove(index);
++        hmls.remove(index);
++        for index in 0..versions.len() {
++            versions[index].difference = match (hmls.get(index + 1).and_then(Option::as_deref), hmls[index].as_deref()) {
++                (Some(newer), Some(older)) => super::hml_diff::difference(newer, older),
++                _ => None,
++            };
++        }
++        let last = hmls.last().cloned().flatten();
++        self.set_history_versions(&versions, last.as_deref());
++        true
++    }
++
++    /// Version `number` as a file: the one kept whole, or HWPML worked out from the differences.
++    pub fn version_file(&self, number: u32) -> Option<Vec<u8>> {
++        let versions = self.history_versions();
++        let index = versions.iter().position(|version| version.number == number)?;
++        if let Some(file) = &versions[index].file {
++            return Some(file.clone());
++        }
++        self.version_hmls(&versions)[index].clone().map(String::into_bytes)
 +    }
 +
 +    /// The document without its history, as a version keeps it.

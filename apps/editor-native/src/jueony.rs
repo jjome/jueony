@@ -35,6 +35,9 @@ pub mod workspace_history_restore;
 
 #[path = "jueony_recipe_extension.rs"]
 mod recipe_extension;
+// 변경 내용 추적, 문서 비교 and the versions kept in a document.
+#[path = "jueony_tracking.rs"]
+mod tracking;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
 // N012: public API for a named character style's stored link.

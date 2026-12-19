@@ -1,0 +1,352 @@
+diff --git a/src/model/compatible_document.rs b/src/model/compatible_document.rs
+index 89234a8..c40863a 100644
+--- a/src/model/compatible_document.rs
++++ b/src/model/compatible_document.rs
+@@ -196,6 +196,20 @@ pub struct LayoutSwitches {
+     /// (Hangul 2024, 12-18: spacing 2000 under a 10000 rectangle, lines at 14708 and 17708 in MS
+     /// Word, 12708 and 15708 in the MS Word set less this switch).
+     pub prev_spacing_beneath_object: bool,
++    /// `doNotHoldAnchorOfTable` (word 3 bit 6; MS Word): a 자리 차지 table that does not fit at the
++    /// page bottom stays on its page (running into the bottom margin) and only its anchor line
++    /// goes to the next page. Without it the table goes to the next page: with its anchor line
++    /// below it when it is kept with its anchor (개체와 조판 부호를 같은 쪽에) or may be split, else
++    /// alone, the anchor line staying on the earlier page (Hangul 2024, 12-18: a 10000 table after
++    /// 20 lines of 2708, the anchor line at 0 on the next page in MS Word and at 10566 in the MS
++    /// Word set less this switch; in a 한글 문서 the table alone at the top of the next page).
++    pub table_anchor_not_held: bool,
++    /// [Jueony] Not a file switch: an MS 워드 호환 문서 (target 2) less `doNotHoldAnchorOfTable`
++    /// sends a page-end 자리 차지 table that is not kept with its anchor to the next page with its
++    /// anchor line below it, where a 한글 문서 sends the table alone (Hangul 2024, 12-18). The
++    /// switch behind it is not known; 한글 2007 and 훈민정음 were not measured and follow the 한글
++    /// 문서.
++    pub anchor_line_follows_table: bool,
+     /// [Jueony] Not a file switch: the section has a 글자 격자 and the document lays characters in
+     /// whole cells (no `char_spacing_on_grid`), so a line may break after any character (set by
+     /// `ResolvedStyleSet::for_section`).
+@@ -241,6 +255,8 @@ impl CompatibleDocument {
+             char_spacing_on_grid: self.layout[2] & (1 << 1) != 0,
+             overlap_needs_both: self.layout[3] & (1 << 3) != 0,
+             prev_spacing_beneath_object: self.layout[1] & (1 << 6) != 0,
++            table_anchor_not_held: self.layout[3] & (1 << 6) != 0,
++            anchor_line_follows_table: self.target == 2,
+             char_cells: false,
+         }
+     }
+@@ -513,4 +529,17 @@ mod tests {
+         let less = CompatibleDocument { target: 2, layout: [word[0], word[1] & !(1 << 6), word[2], word[3], word[4]] };
+         assert!(!less.switches().prev_spacing_beneath_object && less.switches().line_height_to_font);
+     }
++
++    #[test]
++    fn only_the_word_set_lets_a_table_leave_its_anchor() {
++        assert!(CompatibleDocument::of_target(2).switches().table_anchor_not_held);
++        assert!(!CompatibleDocument::of_target(1).switches().table_anchor_not_held);
++        assert!(!CompatibleDocument::of_target(3).switches().table_anchor_not_held);
++        let word = HANGUL_LAYOUT[2];
++        let less = CompatibleDocument { target: 2, layout: [word[0], word[1], word[2], word[3] & !(1 << 6), word[4]] };
++        assert!(!less.switches().table_anchor_not_held && less.switches().objects_reach_page_margins);
++        assert!(less.switches().anchor_line_follows_table);
++        assert!(!CompatibleDocument::of_target(0).switches().anchor_line_follows_table);
++        assert!(!CompatibleDocument::of_target(3).switches().anchor_line_follows_table);
++    }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 21effa7..c818197 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -15058,9 +15058,10 @@ impl LayoutEngine {
+             // 재배정되면 이 쪽 items 에는 없다 — 저장-형상용 fallback 이 그걸 "미배치"로
+             // 오인해 이 쪽에 한 번 더 그리면 문구·로고가 두 쪽에 중복된다(셀 끝
+             // Enter 재현). 편집 세션은 PP 아이템 배정이 진실이므로 끈다.
++            // [Jueony] 다시 조판해 표 아래로 미는 앵커 글줄은 typeset 이 따로 PP 로 두지 않으므로
++            // 편집 세션(HWP)에서도 여기서 그린다(종전에는 아무도 그리지 않아 글이 사라졌다).
+             let host_text_below_table = !is_tac
+                 && !text_already_laid_out
+-                && !self.profile.get().session_edited()
+                 && host_text_runs_into_own_table(paragraphs, para_index, control_index, styles, self.dpi);
+             if !is_tac && !text_already_laid_out && !self.profile.get().session_edited() && !host_text_below_table {
+                 let host_is_not_square =
+diff --git a/src/renderer/typeset/section/entry.rs b/src/renderer/typeset/section/entry.rs
+index 5a12cf8..504bb08 100644
+--- a/src/renderer/typeset/section/entry.rs
++++ b/src/renderer/typeset/section/entry.rs
+@@ -263,6 +263,11 @@ impl TypesetEngine {
+                 st.continue_parallel_column_on_next_page();
+             } else {
+                 st.force_new_page();
++                // [Jueony] 표만 넘긴 쪽 끝 자리 차지 표가 연 쪽은 그 표의 것이다(한글 2024 대조
++                // 12-18: 표만 든 쪽 뒤에 쪽 나누기 문단의 새 쪽).
++                if force_page_break && st.page_starts_with_unheld_table() {
++                    st.force_new_page();
++                }
+             }
+             // [Task #702] 쪽나누기 + 새 ColumnDef = 새 페이지에서 col 정의 적용
+             if has_diff_col_def {
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+index 926da10..8f23c5c 100644
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -253,6 +253,18 @@ impl TypesetState {
+     pub(in crate::renderer::typeset) fn mark_pre_emitted_host(&mut self, index: usize) {
+         self.data.pre_emitted_host_paras.insert(index);
+     }
++    /// [Jueony] 표만 다음 쪽으로 넘긴 쪽 끝 자리 차지 표를 기억한다(12-18).
++    pub(in crate::renderer::typeset) fn note_unheld_page_end_table(&mut self, para_index: usize, control_index: usize) {
++        self.data.unheld_page_end_tables.insert((para_index, control_index));
++    }
++    /// [Jueony] 이 쪽 맨 위에 표만 넘겨 온 쪽 끝 자리 차지 표가 있다(12-18): 한글 2024는 그 쪽을
++    /// 표에 주고 쪽 나누기 문단을 다음 새 쪽에서 시작한다.
++    pub(in crate::renderer::typeset) fn page_starts_with_unheld_table(&self) -> bool {
++        self.data.current_items.is_empty()
++            && self.data.page_start_stored_frames.iter().any(|frame| {
++                self.data.unheld_page_end_tables.contains(&(frame.para_index, frame.control_index))
++            })
++    }
+     /// 큰 나누지 않음 표와 같은 문단의 작은 표·그림을 앵커 자리에 이미 두었다(한글 2024 대조
+     /// 12-15·12-17). 문단의 개체 순회가 다시 놓지 않는다.
+     pub(in crate::renderer::typeset) fn mark_unsplit_anchor_companion(
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+index 6f3fa02..5f25a4c 100644
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -204,6 +204,9 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// [Task #1755] 이월 전 쪽에 host 텍스트 줄을 PartialParagraph 로 pre-emit 한 문단 —
+     /// layout 의 마지막 fragment 뒤 host 렌더 억제 신호(PaginationResult 로 전달).
+     pub(in crate::renderer::typeset) pre_emitted_host_paras: std::collections::HashSet<usize>,
++    /// [Jueony] 앵커 줄을 앞 쪽에 두고 표만 다음 쪽 맨 위로 넘긴 쪽 끝 자리 차지 표(문단, 개체;
++    /// 한글 2024 대조 12-18). 그 표가 연 쪽에서 쪽 나누기 문단은 다음 새 쪽으로 간다.
++    pub(in crate::renderer::typeset) unheld_page_end_tables: std::collections::HashSet<(usize, usize)>,
+     /// 큰 나누지 않음 표와 같은 문단에서 앵커 자리에 이미 둔 작은 표·그림(문단, 개체).
+     pub(in crate::renderer::typeset) unsplit_anchor_companions:
+         std::collections::HashSet<(usize, usize)>,
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+index c2299b3..0f5eb1f 100644
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -82,6 +82,7 @@ impl TypesetState {
+                 prefilled_paras: std::collections::HashSet::new(),
+                 prefilled_line_prefixes: std::collections::HashMap::new(),
+                 pre_emitted_host_paras: std::collections::HashSet::new(),
++                unheld_page_end_tables: std::collections::HashSet::new(),
+                 unsplit_anchor_companions: std::collections::HashSet::new(),
+                 stale_ladder_after_oversized_table: None,
+                 page_break_before_next_paragraph: false,
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+index ae9384f..f76aac9 100644
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -100,6 +100,11 @@ impl TypesetEngine {
+                 }
+             }
+         }
++        // [Jueony] 다시 조판한 쪽 끝 자리 차지 표: 한글 문서는 표만, MS 워드 호환 문서는 앵커
++        // 줄만 다음 쪽으로 보낸다(한글 2024 대조 12-18, `unheld_anchor`).
++        if self.place_page_end_table_apart_from_anchor(st, input) {
++            return None;
++        }
+         // 떠 있는 표의 호스트가 검증된 이월 상자 뒤에서 재개하면, 표의
+         // 통째 fit으로 앞쪽 글줄까지 이월하지 않는다. 일반 글줄 분할과
+         // 실제 표 출력이 같은 저장 원점을 소비하고 어울림 띠만 예약한다.
+diff --git a/src/renderer/typeset/table/block/unheld_anchor.rs b/src/renderer/typeset/table/block/unheld_anchor.rs
+new file mode 100644
+index 0000000..29cd10d
+--- /dev/null
++++ b/src/renderer/typeset/table/block/unheld_anchor.rs
+@@ -0,0 +1,185 @@
++//! [Jueony] 쪽 끝에 들지 않는 자리 차지 표와 앵커 줄 (다시 조판한 문단, 한글 2024 대조 12-18).
++//!
++//! 한글 문서: '개체와 조판 부호를 같은 쪽에' 두지 않는 나누지 않음 표는 표만 다음 쪽 맨 위로
++//! 가고(세로 오프셋 없이 바깥 위 여백 아래), 앵커 줄과 뒤 문단은 앞 쪽에 남는다. 다음 쪽의 뒤
++//! 글은 표 아래에서 잇고, 쪽 나누기 문단은 표만 든 쪽 뒤의 새 쪽에서 시작한다.
++//! MS 워드 호환 문서(`doNotHoldAnchorOfTable`): 표는 제 자리(본문 아래를 넘어 아래 여백 안)에
++//! 남고 앵커 줄만 다음 쪽 맨 위로 간다.
++//! 나머지(같은 쪽에 두는 표, 나눌 수 있는 표, 스위치를 뺀 MS 워드 묶음)는 종전처럼 표와 앵커
++//! 줄이 함께 다음 쪽으로 가 줄이 표 아래에 선다.
++
++use crate::renderer::typeset::{
++    hwpunit_to_px, is_para_topbottom_float, para_has_visible_text, signed_hwpunit, PageItem,
++    TypesetEngine, TypesetState,
++};
++
++use super::BlockTableInput;
++
++/// What to do with a page-end 자리 차지 table that does not fit.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(in crate::renderer::typeset) enum PageEndTableMove {
++    /// The table alone goes to the top of the next page; the anchor line stays (한글 문서).
++    TableAlone,
++    /// The table stays where it is; the anchor line goes to the next page (MS Word).
++    AnchorLineAlone,
++}
++
++/// The move Hangul 2024 makes for a 자리 차지 table that does not fit at the page bottom, or
++/// `None` for the table going to the next page with its anchor line below it.
++pub(in crate::renderer::typeset) fn page_end_table_move(
++    switches: &crate::model::compatible_document::LayoutSwitches,
++    kept_with_anchor: bool,
++    splittable: bool,
++) -> Option<PageEndTableMove> {
++    if splittable {
++        None
++    } else if switches.table_anchor_not_held {
++        Some(PageEndTableMove::AnchorLineAlone)
++    } else if kept_with_anchor || switches.anchor_line_follows_table {
++        None
++    } else {
++        Some(PageEndTableMove::TableAlone)
++    }
++}
++
++impl TypesetEngine {
++    /// A 자리 차지 table of a paragraph laid out again that does not fit at the page bottom
++    /// (single column, a text anchor, the table its paragraph's only one, no caption or notes):
++    /// Hangul's move (`None` for the table with its anchor line below it), its vertical offset,
++    /// outer top and frame height (px).
++    fn page_end_table_case(
++        &self,
++        st: &TypesetState,
++        input: BlockTableInput<'_>,
++    ) -> Option<(Option<PageEndTableMove>, f64, f64, f64)> {
++        let BlockTableInput { para, table, ft, styles, para_start_height, .. } = input;
++        let common = &table.common;
++        let relaid = para
++            .line_segs
++            .first()
++            .is_none_or(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0);
++        if !relaid
++            || st.col_count != 1
++            || st.in_parallel_columns()
++            || st.current_items.is_empty()
++            || !is_para_topbottom_float(common)
++            || !common.flow_with_text
++            || common.vert_align != crate::model::shape::VertAlign::Top
++            || table.caption.is_some()
++            || !ft.table_footnotes.is_empty()
++            || !para_has_visible_text(para)
++            || para.controls.iter().filter(|control| matches!(control, crate::model::control::Control::Table(_))).count() != 1
++            || styles.hwp3_variant
++        {
++            return None;
++        }
++        let offset = hwpunit_to_px(signed_hwpunit(common.vertical_offset), self.dpi);
++        let outer_top = hwpunit_to_px(i32::from(table.outer_margin_top), self.dpi);
++        let frame = outer_top
++            + hwpunit_to_px(signed_hwpunit(common.height), self.dpi)
++            + hwpunit_to_px(i32::from(table.outer_margin_bottom), self.dpi);
++        if offset < 0.0
++            || para_start_height + offset + frame <= st.available_height()
++            || frame > st.base_available_height()
++        {
++            return None;
++        }
++        let how = page_end_table_move(
++            &styles.layout_switches,
++            common.prevent_page_break != 0,
++            table.page_break != crate::model::table::TablePageBreak::None,
++        );
++        Some((how, offset, outer_top, frame))
++    }
++
++    /// Places a page-end 자리 차지 table of a paragraph laid out again as Hangul does when it
++    /// does not keep its anchor line below it. `true` when the table (and its anchor text) is
++    /// placed.
++    pub(super) fn place_page_end_table_apart_from_anchor(
++        &self,
++        st: &mut TypesetState,
++        input: BlockTableInput<'_>,
++    ) -> bool {
++        let BlockTableInput { para_idx, ctrl_idx, para, styles, para_start_height, composed_all, .. } = input;
++        let Some((how, offset, outer_top, frame)) = self.page_end_table_case(st, input) else {
++            return false;
++        };
++        let Some(how) = how else {
++            return false;
++        };
++        let col_w = st
++            .layout
++            .column_areas
++            .get(st.current_column as usize)
++            .map(|area| area.width)
++            .unwrap_or(st.layout.body_area.width);
++        let host = self.format_paragraph(para, composed_all.get(para_idx), styles, Some(col_w));
++        let lines = host.line_heights.len();
++        if lines == 0 {
++            return false;
++        }
++        let host_height = host.line_advances_sum(0..lines);
++        let placement = |anchor_y: f64, top: f64| crate::renderer::float_placement::ParagraphFloatPlacement {
++            flow: crate::renderer::float_placement::ParagraphFloatFlow::NextLine,
++            anchor_y,
++            stored_host_origin: None,
++            stored_successor_line_origin: None,
++            table_left: None,
++            table_top: top,
++            occupied_bottom: top - outer_top + frame,
++        };
++        match how {
++            PageEndTableMove::TableAlone => {
++                if st.current_height + host.height_for_fit.min(host_height) > st.available_height() {
++                    return false;
++                }
++                st.append_item(PageItem::PartialParagraph { para_index: para_idx, start_line: 0, end_line: lines });
++                st.advance_flow_by(host_height);
++                st.mark_pre_emitted_host(para_idx);
++                st.defer_stored_frame(crate::renderer::typeset::DeferredStoredFrameControl {
++                    kind: crate::renderer::typeset::DeferredStoredFrameKind::Table,
++                    para_index: para_idx,
++                    control_index: ctrl_idx,
++                    placement: placement(0.0, outer_top),
++                });
++                st.note_unheld_page_end_table(para_idx, ctrl_idx);
++            }
++            PageEndTableMove::AnchorLineAlone => {
++                // 표는 앵커 문단 자리에서 세로 오프셋만큼 아래(앵커 줄은 다음 쪽이라 비켜 가지 않음).
++                st.record_paragraph_float_placement(
++                    (para_idx, ctrl_idx),
++                    placement(para_start_height, para_start_height + offset + outer_top),
++                );
++                st.append_item(PageItem::Table { para_index: para_idx, control_index: ctrl_idx });
++                st.mark_pre_emitted_host(para_idx);
++                st.force_new_page();
++                st.append_item(PageItem::PartialParagraph { para_index: para_idx, start_line: 0, end_line: lines });
++                st.advance_flow_by(host_height);
++            }
++        }
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{page_end_table_move, PageEndTableMove};
++    use crate::model::compatible_document::CompatibleDocument;
++
++    #[test]
++    fn hangul_moves_the_table_or_the_anchor_line_as_measured() {
++        // 한글 문서: 같은 쪽에 두지 않는 나누지 않음 표만 홀로 간다.
++        let hangul = CompatibleDocument::of_target(0).switches();
++        assert_eq!(page_end_table_move(&hangul, false, false), Some(PageEndTableMove::TableAlone));
++        assert_eq!(page_end_table_move(&hangul, true, false), None);
++        assert_eq!(page_end_table_move(&hangul, false, true), None);
++        // MS 워드(`doNotHoldAnchorOfTable`): 표는 남고 앵커 줄만 간다(같은 쪽 표시와 관계없음).
++        let word = CompatibleDocument::of_target(2).switches();
++        assert_eq!(page_end_table_move(&word, false, false), Some(PageEndTableMove::AnchorLineAlone));
++        assert_eq!(page_end_table_move(&word, true, false), Some(PageEndTableMove::AnchorLineAlone));
++        assert_eq!(page_end_table_move(&word, false, true), None);
++        // 스위치를 뺀 MS 워드 묶음: 표와 앵커 줄이 함께 간다.
++        let less = crate::model::compatible_document::LayoutSwitches { table_anchor_not_held: false, ..word };
++        assert_eq!(page_end_table_move(&less, false, false), None);
++    }
++}
+diff --git a/src/renderer/typeset/table/block.rs b/src/renderer/typeset/table/block.rs
+index 7fd0bd3..693fd1c 100644
+--- a/src/renderer/typeset/table/block.rs
++++ b/src/renderer/typeset/table/block.rs
+@@ -14,6 +14,7 @@ mod prepare;
+ mod current_plain_row_footprint160;
+ mod current_merged_row_footprint171;
+ mod whole_fit;
++mod unheld_anchor;
+ 
+ #[derive(Clone, Copy)]
+ struct BlockTableInput<'a> {

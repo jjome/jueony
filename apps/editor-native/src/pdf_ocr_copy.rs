@@ -12,7 +12,7 @@ use windows::{
 
 #[allow(dead_code)]
 #[path = "print_raster.rs"]
-mod raster;
+pub(crate) mod raster;
 
 const RASTER_DPI: u32 = 144;
 pub(crate) const MAX_OCR_PDF_BYTES: usize = 16 * 1024 * 1024;

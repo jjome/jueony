@@ -1839,6 +1839,16 @@ impl Jueony {
         self.host.export_html(version, title)
     }
 
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    pub fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
+        self.host.conversion_hwpx(version)
+    }
+
+    /// `part` of the document in `bytes` (HWP, HWPX, HWPML or Hangul 97) as a file of its own.
+    pub fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        self.host.document_copy(bytes, part, format)
+    }
+
     /// 개체 설명문 of a body picture, table or drawing object; none when it has none.
     pub fn body_object_description(&self, version: DocumentVersion, object: crate::BodyObjectAddress) -> Option<String> {
         self.host.body_object_description(version, object)

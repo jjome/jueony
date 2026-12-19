@@ -119,6 +119,12 @@ pub mod docx_copy;
 pub mod pdf_copy;
 #[cfg(windows)]
 pub mod pdf_ocr_copy;
+// 다른 이름으로 저장하기's other formats, 블록 저장, 모바일 최적화 문서, PDF·그림 변환.
+#[cfg(windows)]
+pub mod office_formats;
+#[path = "office_formats/copy_part.rs"]
+mod copy_part;
+pub use copy_part::CopyPart;
 mod recovery;
 #[cfg(windows)]
 mod protected_page;

@@ -1374,6 +1374,16 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    fn conversion_hwpx(&self, _document: &Self::Document) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// `part` of the document in `bytes` (HWP, HWPX, HWPML or Hangul 97) as a file of its own.
+    fn document_copy(&self, _bytes: &[u8], _part: &crate::CopyPart, _format: DocumentFormat) -> Option<Vec<u8>> {
+        None
+    }
+
     /// 개체 설명문 of a body picture, table or drawing object.
     fn body_object_description(&self, _document: &Self::Document, _object: crate::BodyObjectAddress) -> Option<String> {
         None

@@ -4277,6 +4277,26 @@ impl DocumentEngine for RhwpWrap {
         document.export_html(title)
     }
 
+    fn conversion_hwpx(&self, document: &Document) -> Option<Vec<u8>> {
+        document.conversion_hwpx()
+    }
+
+    fn document_copy(&self, bytes: &[u8], part: &crate::CopyPart, format: DocumentFormat) -> Option<Vec<u8>> {
+        use crate::CopyPart;
+        let part = match part.clone() {
+            CopyPart::Whole => rhwp_wrap::CopyPart::Whole,
+            CopyPart::Text { from, to } => rhwp_wrap::CopyPart::Text { from: engine_position(from), to: engine_position(to) },
+            CopyPart::CellText { paragraph, bytes } => rhwp_wrap::CopyPart::CellText { paragraph: engine_cell(paragraph), bytes },
+            CopyPart::Cells { table, rows, columns } => rhwp_wrap::CopyPart::Cells { table: engine_table(table), rows, columns },
+            CopyPart::Object(object) => rhwp_wrap::CopyPart::Object(engine_body_object(object)),
+            CopyPart::Phone { width, height, margin } => rhwp_wrap::CopyPart::Phone { width, height, margin },
+        };
+        rhwp_wrap::document_copy(bytes, &part, match format {
+            DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+            DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+        })
+    }
+
     fn body_object_description(&self, document: &Document, object: crate::BodyObjectAddress) -> Option<String> {
         document.body_object_description(engine_body_object(object))
     }

@@ -89,6 +89,11 @@ impl WindowState {
                 }
             }
             Some((format, version)) => match file_dialog::save_new_document(hwnd, format) {
+                // Other programs' formats: a copy; the document keeps its own file.
+                Ok(Some(path)) if file_dialog::office_formats::chosen_format(&path).is_some() => {
+                    let Some(format) = file_dialog::office_formats::chosen_format(&path) else { return false };
+                    return self.save_office_copy(hwnd, &path, format);
+                }
                 // 텍스트 문서 (*.txt): the body text; the document keeps its own file.
                 Ok(Some(path)) if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("txt")) => {
                     let written = self.preview.borrow().save_text_copy(&path, crate::phrases::text_save_code());

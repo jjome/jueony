@@ -807,12 +807,13 @@ impl WindowState {
         use MenuCommand as M;
         const ENTRIES: &[FileEntry] = &[
             Item("새 문서(&N)", M::NewWindow), Item("문서마당(&T)...", M::DocumentMadang), Item("문서 시작 도우미(&G)...", M::StartAssistant),
-            Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ImportPdfCopy),
+            Item("불러오기(&O)...", M::Open), Item("PDF를 오피스 문서로 변환하기(&D)...", M::ConvertPdf),
             // 호환 문서 sits where Hangul's 파일 command list has it, before XML 문서.
-            Item("그림을 오피스 문서로 변환하기(&H)...", M::ImportPdfOcrCopy), Item("호환 문서(&U)...", M::CompatibleDocument),
+            Item("그림을 오피스 문서로 변환하기(&H)...", M::ConvertPictures), Item("호환 문서(&U)...", M::CompatibleDocument),
             GreySub("XML 문서(&M)"), Separator,
-            Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs),
-            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings), List("모바일 최적화 문서로 저장하기(&B)...", LIST_MOBILE_SAVE), Separator,
+            Item("저장하기(&S)", M::Save), Item("다른 이름으로 저장하기(&A)...", M::SaveAs), Item("블록 저장(&R)...", M::SaveBlock),
+            Item("PDF로 저장하기(&F)...", M::ExportPdf), Item("그림으로 저장하기...", M::SavePagesAsPictures), Item("저장 설정...", M::SaveSettings),
+            Item("모바일 최적화 문서로 저장하기(&B)...", M::SavePhoneCopy), Item("한글 97 문서로 저장하기(&7)...", M::SaveHangul97), Separator,
             Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&N)...", M::DocumentLink), GreySub("DAISY 문서(&W)"), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             GreySub("점자로 바꾸기(&L)"),
@@ -1072,11 +1073,6 @@ impl WindowState {
                         Err(_) => self.set_notice(owner, "이 문단의 첫 글자는 장식할 수 없습니다. 글자로 시작하는 본문 문단에 캐럿을 두세요."),
                     }
                 }
-            }
-            LIST_MOBILE_SAVE => {
-                // There is no separate mobile form here; the document is saved under a new name.
-                self.set_notice(owner, "모바일용 변환은 따로 없어 다른 이름으로 저장하기를 엽니다.");
-                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(owner), 0x0111, windows::Win32::Foundation::WPARAM(MenuCommand::SaveAs as usize), windows::Win32::Foundation::LPARAM(0)) };
             }
             LIST_COM_ADDINS => self.set_notice(owner, "COM 추가 기능은 지원하지 않아 설정할 것이 없습니다."),
             LIST_OLE => self.update_ole_links(owner),
@@ -1700,10 +1696,10 @@ fn file_menu_icon(command: MenuCommand) -> Option<crate::hangul_chrome::icons::I
     Some(match command {
         MenuCommand::New | MenuCommand::NewWindow => Icon::New,
         MenuCommand::Open => Icon::Open,
-        MenuCommand::ImportPdfCopy | MenuCommand::ExportPdf => Icon::PdfDocument,
-        MenuCommand::ImportPdfOcrCopy => Icon::PictureDocument,
+        MenuCommand::ImportPdfCopy | MenuCommand::ConvertPdf | MenuCommand::ExportPdf => Icon::PdfDocument,
+        MenuCommand::ImportPdfOcrCopy | MenuCommand::ConvertPictures => Icon::PictureDocument,
         MenuCommand::Save => Icon::Save,
-        MenuCommand::SaveAs => Icon::SaveAs,
+        MenuCommand::SaveAs | MenuCommand::SaveBlock | MenuCommand::SaveHangul97 | MenuCommand::SavePhoneCopy => Icon::SaveAs,
         MenuCommand::CurrentDocumentHistory | MenuCommand::DocumentInfo => Icon::Info,
         MenuCommand::PageSetup => Icon::EditPaper,
         MenuCommand::PrintPreview => Icon::Preview,
@@ -1774,7 +1770,6 @@ pub(super) const LIST_RUBY: usize = 0xE118;
 const LIST_CCL: usize = 0xE119;
 const LIST_KOGL: usize = 0xE11B;
 const LIST_DROP_CAP: usize = 0xE11C;
-const LIST_MOBILE_SAVE: usize = 0xE11D;
 const LIST_COM_ADDINS: usize = 0xE11E;
 const LIST_OLE: usize = 0xE11F;
 /// 서식 › 문단 번호·글머리표 적용/해제: toggled straight away, as Hangul's Ctrl+Shift+Insert and Ctrl+Shift+Delete.

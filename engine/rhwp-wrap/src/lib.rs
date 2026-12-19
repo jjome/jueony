@@ -42,6 +42,7 @@ pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::{DocumentFont, DocumentPictureFile};
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
+pub use rhwp::{CopyPart, document_copy};
 pub use rhwp::cell_formula::{FORMULA_FORMATS, WRONG_FORMULA, valid_formula_format};
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
@@ -5220,6 +5221,11 @@ impl Document {
     /// page cannot be drawn.
     pub fn export_html(&self, title: &str) -> Option<String> {
         self.inner.export_html(title)
+    }
+
+    /// The document as HWPX for a copy in another format, also when HWPX cannot hold all of it.
+    pub fn conversion_hwpx(&self) -> Option<Vec<u8>> {
+        self.inner.conversion_hwpx()
     }
 
     /// 개체 설명문: the description a body picture, table or drawing object carries; none when

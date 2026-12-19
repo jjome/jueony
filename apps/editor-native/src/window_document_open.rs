@@ -20,14 +20,14 @@ impl WindowState {
             self.set_notice(hwnd, "파일 선택 중 현재 문서가 바뀌었습니다. 파일을 다시 선택하세요.");
             return;
         }
+        // Other programs' documents and Hangul 97's open as a new one.
+        if self.open_office_document(hwnd, &path) {
+            return;
+        }
         if path.extension().is_some_and(|extension| {
             ["txt", "htm", "html"].iter().any(|wanted| extension.eq_ignore_ascii_case(wanted))
         }) {
             return self.open_text_document(hwnd, &path);
-        }
-        // A Word document picked under 모든 오피스 문서 goes through the reviewed DOCX copy.
-        if path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx")) {
-            return self.import_docx_copy_from(hwnd, Some(path));
         }
         use jueony_editor_native::PreparedFileOpen;
         let chosen = path.clone();
@@ -194,6 +194,9 @@ impl WindowState {
     }
 
     pub(super) fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        if self.open_office_document(hwnd, &path) {
+            return;
+        }
         self.paint_picture_pair_before_view_persist(hwnd);
         let result = self.document_file_session().open(path.clone(), self.document_viewport(hwnd));
         if result == Err(FileError::Document(jueony_editor_native::DocumentError::ProtectedDocument)) {

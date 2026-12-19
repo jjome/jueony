@@ -224,6 +224,8 @@ pub(crate) mod clip_piece;
 mod span_format;
 #[path = "preview/text_direction.rs"]
 mod text_direction;
+#[path = "preview/office_formats.rs"]
+mod office_formats;
 #[path = "preview/cell_block_span.rs"]
 mod cell_block_span;
 #[path = "preview/hangul_editing.rs"]

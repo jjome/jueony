@@ -85,9 +85,9 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
     }
     // 텍스트 문서 open as a new document; DOCX only when 모든 오피스 문서 표시 lists it.
     if crate::phrases::preference(crate::phrases::ALL_OFFICE) {
-        return selected_path_or(&dialog, owner, &["txt", "htm", "html", "docx"]);
+        return selected_path_or(&dialog, owner, office_formats::OPENED);
     }
-    selected_path_or(&dialog, owner, &["txt", "htm", "html"])
+    selected_path_or(&dialog, owner, office_formats::OPENED)
 }
 
 pub(crate) fn open_work_import(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -231,8 +231,8 @@ fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
     // DOCX included (it comes in as a reviewed HWPX copy).
     if crate::phrases::preference(crate::phrases::ALL_OFFICE) {
         filters.push(COMDLG_FILTERSPEC {
-            pszName: w!("모든 오피스 문서 (*.hwp; *.hwpx; *.docx; *.txt; *.htm; *.html)"),
-            pszSpec: w!("*.hwp;*.hwpx;*.docx;*.txt;*.htm;*.html"),
+            pszName: w!("모든 오피스 문서 (*.hwp; *.hwpx; *.docx; *.doc; *.rtf; *.odt; *.hml; *.txt; *.htm; *.html)"),
+            pszSpec: w!("*.hwp;*.hwpx;*.docx;*.doc;*.rtf;*.odt;*.hml;*.txt;*.htm;*.html"),
         });
     }
     filters.extend([
@@ -241,6 +241,7 @@ fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
         COMDLG_FILTERSPEC { pszName: w!("텍스트 문서 (*.txt)"), pszSpec: w!("*.txt") },
         COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm; *.html)"), pszSpec: w!("*.htm;*.html") },
     ]);
+    office_formats::push_open_types(&mut filters);
     configured_input_dialog("불러오기", &filters)
 }
 
@@ -457,7 +458,7 @@ pub(crate) fn save_new_document(
     let dialog = configured_save_dialog(format)?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     modal_test::select_test_document_format(&dialog, format);
-    let selected = show_new_document_dialog(&dialog, owner)?;
+    let selected = office_formats::show_save_as(&dialog, owner)?;
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if selected.is_some() && let Some(after_selection) = modal_test::AFTER_DOCUMENT_SAVE_SELECTION.take() {
         modal_test::contained("after document save selection", (), after_selection);
@@ -539,14 +540,21 @@ fn save_same_format_copy(
     show_new_document_dialog(&dialog, owner)
 }
 
+pub(crate) mod office_formats;
+
 fn show_new_document_dialog(dialog: &IFileSaveDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    show_new_document_dialog_with(dialog, owner, &[])
+}
+
+/// As [`show_new_document_dialog`], also taking the extensions in `more`.
+fn show_new_document_dialog_with(dialog: &IFileSaveDialog, owner: HWND, more: &[&str]) -> Result<Option<PathBuf>, FileDialogError> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = modal_test::FORM_SAVE_REQUEST.take() {
         return modal_test::drive_form_save(dialog, owner, &path, cancel).map(new_destination).transpose();
     }
     // 인터넷 문서 (*.htm) when 환경 설정 adds it to the types.
     let other: &[&str] = if crate::phrases::preference(crate::phrases::HTML_TYPE) { &["txt", "htm", "html"] } else { &["txt"] };
-    selected_path_or(dialog, owner, other)?.map(new_destination).transpose()
+    selected_path_or(dialog, owner, &[other, more].concat())?.map(new_destination).transpose()
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
@@ -560,6 +568,7 @@ fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, Fil
     if crate::phrases::preference(crate::phrases::HTML_TYPE) {
         filters.push(COMDLG_FILTERSPEC { pszName: w!("인터넷 문서 (*.htm)"), pszSpec: w!("*.htm;*.html") });
     }
+    office_formats::push_save_types(&mut filters);
     let (index, extension) = match format {
         DocumentFormat::Hwp => (1, w!("hwp")),
         DocumentFormat::Hwpx => (2, w!("hwpx")),

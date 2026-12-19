@@ -120,6 +120,8 @@ pub use cell_properties::{CellDiagonal, CellFill, CellLook, CellSettings, CellsA
 mod object_caption;
 pub use object_caption::{CaptionEdit, CaptionPlace};
 pub use document_insert::DocumentInsertOptions;
+mod document_copies;
+pub use document_copies::{CopyPart, document_copy};
 mod table_border;
 pub use table_border::TableBorder;
 pub use cell_fill::TableGradient;

@@ -188,7 +188,7 @@ impl EngineDocument {
     }
 }
 
-fn supports_form_section(document: &super::EngineModel, section: &Section) -> bool {
+fn supports_form_section(document: &super::EngineModel, _: &Section) -> bool {
     !document.header.encrypted && !document.header.distribution && !document.provenance.hwp3_lineage
 }
 

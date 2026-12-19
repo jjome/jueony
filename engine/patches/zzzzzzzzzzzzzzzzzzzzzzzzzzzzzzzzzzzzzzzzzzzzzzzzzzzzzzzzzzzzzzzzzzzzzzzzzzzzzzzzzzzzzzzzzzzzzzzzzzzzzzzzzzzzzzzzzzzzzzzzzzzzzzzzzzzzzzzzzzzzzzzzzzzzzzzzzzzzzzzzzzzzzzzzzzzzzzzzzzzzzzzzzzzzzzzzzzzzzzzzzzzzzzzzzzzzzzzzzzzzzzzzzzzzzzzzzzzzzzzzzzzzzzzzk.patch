@@ -400,6 +400,18 @@ index 706fbe9..0f4342c 100644
          // 커서 좌표를 렌더 트리에서 찾기 ([#2021] 힌트 페이지 우선 탐색)
          // [#4128] 바깥 표 셀 기준으로 후보를 좁힌다. depth 1 이면 char_offset 까지,
          // 중첩 표(depth > 1)면 바깥 셀 행/블록 겹침 수준까지만.
+diff --git a/src/document_core/queries/font_metric_coverage.rs b/src/document_core/queries/font_metric_coverage.rs
+index e5d92d9..f5c4ee2 100644
+--- a/src/document_core/queries/font_metric_coverage.rs
++++ b/src/document_core/queries/font_metric_coverage.rs
+@@ -444,6 +444,7 @@ fn classify_decision(
+         | "figureSpace"
+         | "hwpPuaFiller"
+         | "inlineObjectPlaceholder"
++        | "verticalUpright"
+         | "tabAdvance" => {
+             if decision.character_match != "notApplicable" || metric_entry.is_some() {
+                 return Err(coverage_error(format!(
 diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
 index 3a1f8c1..8feca92 100644
 --- a/src/document_core/queries/mod.rs

@@ -1,6 +1,6 @@
 //! 글자 방향: 가로쓰기 and 세로쓰기 (영문 눕힘, 영문 세움) of sections, table cells and text boxes.
 
-use ::rhwp::document_core::DocumentCore;
+use ::rhwp::DocumentCore;
 use ::rhwp::model::control::Control;
 
 use super::{EngineDocument, body_paragraph, caret_cell};

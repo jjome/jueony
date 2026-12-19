@@ -92,7 +92,7 @@ impl Preview {
                 self.page = Some(document_page(&self.editor, self.version, page_index).ok()?);
             }
             let rect = fragment.bounds;
-            let start = BodyCaretRect { page_index, x: rect.x, y: rect.y, height: rect.height };
+            let start = BodyCaretRect { page_index, x: rect.x, y: rect.y, height: rect.height, turned: false };
             Some([start, BodyCaretRect { x: rect.x + rect.width, ..start }])
         });
         self.cancel_pending_input();

@@ -2792,6 +2792,22 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// 글자 방향 of a target and whether its headers and footers are vertical with it; the first
+    /// of several sections or cells answers for them.
+    fn text_direction(
+        &self, _: &Self::Document, _: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Writes the target in a 글자 방향. Returns whether anything changed and the start of the
+    /// section made for it, if one was.
+    fn set_text_direction(
+        &self, _: &mut Self::Document, _: &crate::TextDirectionTarget, _: crate::TextDirection, _vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// 구역 설정의 '선택된 문자열': 블록 `start..end`만의 구역을 만들어 쓰고 그 구역의 처음을 돌려준다.
     fn set_selected_text_section_settings(
         &self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: crate::SectionSettings,

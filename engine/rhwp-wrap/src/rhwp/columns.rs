@@ -39,9 +39,6 @@ impl EngineDocument {
         if current == (count, gap) && same {
             return Ok(false);
         }
-        if section.section_def.text_direction != 0 {
-            return Err(unsupported);
-        }
         let mut expected = copy_section_model(section);
         let Control::ColumnDef(columns) = &mut expected.paragraphs[0].controls[owner] else {
             return Err(unsupported);
@@ -103,9 +100,6 @@ impl EngineDocument {
         }
         if line.is_some() && count < 2 {
             return Err(PageSetupError::InvalidGeometry);
-        }
-        if section.section_def.text_direction != 0 {
-            return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
@@ -182,9 +176,6 @@ impl EngineDocument {
         }
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
-        }
-        if section.section_def.text_direction != 0 {
-            return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
@@ -266,9 +257,6 @@ impl EngineDocument {
         }
         if count < 2 {
             return Err(PageSetupError::InvalidGeometry);
-        }
-        if section.section_def.text_direction != 0 {
-            return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| PageSetupError::InvalidGeometry)?;
         let mut expected = copy_section_model(section);
@@ -385,9 +373,6 @@ impl EngineDocument {
             && have.iter().zip(&scaled).all(|(have, want)| have.0.0.abs_diff(want.0.0) <= tolerance && have.1.0.abs_diff(want.1.0) <= tolerance);
         if !current.same_width && column_dimensions(current, count, gap, body).is_ok_and(|have| close(&have)) {
             return Ok(false);
-        }
-        if section.section_def.text_direction != 0 {
-            return Err(unsupported);
         }
         let spacing = i16::try_from(gap.0).map_err(|_| geometry)?;
         let mut expected = copy_section_model(section);

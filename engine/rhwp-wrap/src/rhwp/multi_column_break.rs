@@ -80,7 +80,7 @@ impl EngineDocument {
         let section_index = at.paragraph.section;
         let section = &self.core.document().sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(setup) || section.section_def.text_direction != 0 {
+        if !super::page_setup::valid_geometry(setup) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         // 한 단이면 간격은 뜻이 없다. 단 사이 간격을 합친 폭이 본문 폭을 넘으면 거절한다.

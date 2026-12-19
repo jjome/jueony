@@ -188,9 +188,8 @@ impl EngineDocument {
     }
 }
 
-fn supports_form_section(document: &super::EngineModel, section: &Section) -> bool {
+fn supports_form_section(document: &super::EngineModel, _: &Section) -> bool {
     !document.header.encrypted && !document.header.distribution && !document.provenance.hwp3_lineage
-        && section.section_def.text_direction == 0
 }
 
 fn form_style(paragraph: &Paragraph, info: &::rhwp::model::document::DocInfo) -> Option<[u8; 32]> {

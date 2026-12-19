@@ -58,6 +58,29 @@ pub struct NestedCellAddress {
     pub path: Vec<CellPathStep>,
 }
 
+/// 글자 방향.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextDirection {
+    /// 가로쓰기.
+    Horizontal,
+    /// 세로쓰기, 영문 눕힘.
+    RotatedLatin,
+    /// 세로쓰기, 영문 세움.
+    UprightLatin,
+}
+
+/// 글자 방향 설정's 적용 범위.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SectionDirectionScope {
+    /// The sections from the first to the last, both included.
+    Sections(usize, usize),
+    Document,
+    /// 새 구역으로: split at the position, and the part after it.
+    NewSection(TextPosition),
+    /// 선택된 문자열: the block as a section of its own.
+    SelectedText(TextPosition, TextPosition),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NestedVerticalCaption {
     Top,
@@ -1672,6 +1695,16 @@ pub struct CaretRect {
     pub x: f64,
     pub y: f64,
     pub height: f64,
+    /// A caret of vertical text: a level bar from (`x`, `y`) `height` long, lines following one
+    /// another from right to left.
+    pub turned: bool,
+}
+
+impl CaretRect {
+    /// The right and bottom ends of the bar.
+    pub(crate) fn end(self) -> (f64, f64) {
+        if self.turned { (self.x + self.height, self.y) } else { (self.x, self.y + self.height) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2063,6 +2096,9 @@ pub struct RunEffects {
     pub lines: Vec<RunStroke>,
     /// 강조점.
     pub marks: Vec<RunMark>,
+    /// A character of vertical text, whose `bounds` are its place in the column: 1 upright, 2
+    /// lying on its side (turned a quarter to the right). Its middle is the place's middle.
+    pub vertical: u8,
 }
 
 /// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.
@@ -6533,6 +6569,44 @@ impl Document {
         &mut self, start: TextPosition, end: TextPosition, settings: SectionSettings,
     ) -> Result<TextPosition, EditDocumentError> {
         self.inner.set_selected_text_section_settings(start, end, settings)
+    }
+
+    /// 쪽 › 글자 방향 of a section, and whether its headers and footers are vertical with it.
+    pub fn section_text_direction(&self, section: usize) -> Option<(TextDirection, bool)> {
+        self.inner.section_text_direction(section)
+    }
+
+    /// 글자 방향 설정: writes the sections `scope` names in `direction`. Returns whether anything
+    /// changed and the start of the section made for it, if one was.
+    pub fn set_sections_text_direction(
+        &mut self, scope: SectionDirectionScope, direction: TextDirection, vertical_headers: bool,
+    ) -> Result<(bool, Option<TextPosition>), EditDocumentError> {
+        self.inner.set_sections_text_direction(scope, direction, vertical_headers)
+    }
+
+    /// 셀 글자 방향 of the cell at the end of `address`.
+    pub fn cell_text_direction(&self, address: &NestedCellAddress) -> Result<TextDirection, EditDocumentError> {
+        self.inner.cell_text_direction(address)
+    }
+
+    pub fn set_cells_text_direction(
+        &mut self, cells: &[NestedCellAddress], direction: TextDirection,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_cells_text_direction(cells, direction)
+    }
+
+    /// 글상자 글자 방향: `path` goes (control, cell, paragraph) through the tables holding the box,
+    /// and ends at the box's control with cell and paragraph 0.
+    pub fn text_box_text_direction(
+        &self, anchor: BodyParagraph, path: &[(usize, usize, usize)],
+    ) -> Result<TextDirection, EditDocumentError> {
+        self.inner.text_box_text_direction(anchor, path)
+    }
+
+    pub fn set_text_box_text_direction(
+        &mut self, anchor: BodyParagraph, path: &[(usize, usize, usize)], direction: TextDirection,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.set_text_box_text_direction(anchor, path, direction)
     }
 
     /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.

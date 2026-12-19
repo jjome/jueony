@@ -142,8 +142,9 @@ fn contains_point(bounds: Rect, x: f64, y: f64) -> bool {
 pub(super) fn caret_in_region(caret: CaretRect, bounds: Rect) -> bool {
     // The native response rounds each coordinate independently to 0.1 DIP.
     let tolerance = 0.11;
-    caret.x >= bounds.x - tolerance && caret.x <= bounds.x + bounds.width + tolerance
-        && caret.y >= bounds.y - tolerance && caret.y + caret.height <= bounds.y + bounds.height + tolerance
+    let (right, bottom) = caret.end();
+    caret.x >= bounds.x - tolerance && right <= bounds.x + bounds.width + tolerance
+        && caret.y >= bounds.y - tolerance && bottom <= bounds.y + bounds.height + tolerance
 }
 
 pub(super) fn parse_cell_caret(encoded: &str) -> Option<CaretRect> {

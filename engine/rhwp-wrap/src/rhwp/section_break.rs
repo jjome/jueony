@@ -18,10 +18,6 @@ impl EngineDocument {
     fn section_break_offset(&self, at: TextPosition) -> Result<usize, EditDocumentError> {
         let paragraph = super::body_paragraph(&self.core, at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
         let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
-        let section = &self.core.document().sections[at.paragraph.section];
-        if section.section_def.text_direction != 0 {
-            return Err(EditDocumentError::UnsupportedContent);
-        }
         Ok(split_offset(paragraph, prefix.chars().count()))
     }
 

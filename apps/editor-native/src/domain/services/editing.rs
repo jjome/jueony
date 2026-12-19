@@ -751,6 +751,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn text_direction(
+        &self, document: &EngineDocument<E>, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.engine.text_direction(&document.document, target)
+    }
+
+    /// 글자 방향 in one undo step; also the start of the section made for it, if one was.
+    pub(crate) fn set_text_direction(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, target: &crate::TextDirectionTarget,
+        direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.set_text_direction(document, target, direction, vertical_headers).map(|(changed, caret)| (caret, changed))
+        })
+    }
+
     /// 구역 설정의 '선택된 문자열'을 한 번의 되돌리기 단계로 쓴다. 캐럿은 새 구역의 처음이다.
     pub(crate) fn set_selected_text_section_settings(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, start: TextPosition, end: TextPosition,

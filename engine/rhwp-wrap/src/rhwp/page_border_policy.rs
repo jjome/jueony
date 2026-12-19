@@ -57,7 +57,7 @@ impl EngineDocument {
             (false, true) => PageBorderPages::ExceptFirst,
             (true, true) => return Err(unsupported),
         };
-        if definition.extra_page_border_fills.len() > 2 || definition.text_direction != 0
+        if definition.extra_page_border_fills.len() > 2
             || !definition.extra_child_records.is_empty() || !definition.master_pages.is_empty()
             || section.paragraphs.iter().any(|p| {
                 has_unmapped_annotations(p) || !p.field_ranges.is_empty() || p.controls.iter().any(|control| match control {

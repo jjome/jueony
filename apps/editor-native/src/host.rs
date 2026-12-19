@@ -669,6 +669,19 @@ impl Host {
         self.editing.set_selected_sections_settings(document, version, first, last, settings)
     }
 
+    pub(crate) fn text_direction(
+        &self, version: DocumentVersion, target: &crate::TextDirectionTarget,
+    ) -> Result<(crate::TextDirection, bool), DocumentError> {
+        self.editing.text_direction(self.current_document(version)?, target)
+    }
+
+    pub(crate) fn set_text_direction(
+        &mut self, version: DocumentVersion, target: &crate::TextDirectionTarget, direction: crate::TextDirection, vertical_headers: bool,
+    ) -> Result<(DocumentVersion, Option<TextPosition>), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_text_direction(document, version, target, direction, vertical_headers)
+    }
+
     pub(crate) fn set_selected_text_section_settings(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, settings: crate::SectionSettings,
     ) -> Result<EditReceipt, DocumentError> {

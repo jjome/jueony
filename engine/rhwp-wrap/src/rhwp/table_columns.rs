@@ -523,7 +523,7 @@ fn has_disjoint_column_grid(table: &Table, columns: u16) -> bool {
                     && paragraph.column_type == ::rhwp::model::paragraph::ColumnBreakType::None))
     }) && table.cells.iter().all(|cell| {
         !cell.cell_protect() && !cell.editable_in_form() && !cell.is_header && cell.field_name.is_none()
-            && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+            && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
             && cell.paragraphs.iter().all(|paragraph| paragraph.controls.is_empty()
                 && !has_unmapped_annotations(paragraph) && !paragraph.text.chars().any(char::is_control))
     })

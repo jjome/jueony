@@ -301,7 +301,7 @@ fn supports_page_edit(section: &Section) -> bool {
             _ => None,
         })
     });
-    section.section_def.text_direction == 0 && matches!(owners.next(), Some((0, _))) && owners.next().is_none()
+    matches!(owners.next(), Some((0, _))) && owners.next().is_none()
 }
 
 /// Columns with widths of their own in HWPUNIT (HWPX) keep their shares of the new body width.

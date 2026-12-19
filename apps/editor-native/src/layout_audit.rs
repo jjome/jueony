@@ -574,7 +574,7 @@ pub mod projected_cells {
                 let bounds = run_bounds?;
                 let _ = edges(bounds)?;
                 Some(crate::PageCaretRect {
-                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height,
+                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height, turned: false,
                 })
             })?;
             (caret.page_index == issue.page_index).then_some((path, location, caret))

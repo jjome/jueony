@@ -70,9 +70,6 @@ impl EngineDocument {
             .ok_or(EditDocumentError::InvalidRange)?;
         let mut sections = Vec::with_capacity(source.len());
         for (offset, section) in source.iter().enumerate() {
-            if section.section_def.text_direction != 0 {
-                return Err(EditDocumentError::UnsupportedContent);
-            }
             let section_index = first.section + offset;
             let from = if section_index == first.section { first.paragraph } else { 0 };
             let to = if section_index == last.section {
@@ -235,7 +232,7 @@ pub(super) fn owned_direct_story_runs(
         if !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
             || run.section_index != Some(owner.anchor.section) || run.para_index != Some(0)
             || entry.control_index != owner.control || entry.cell_index != 0 || entry.cell_para_index != 0
-            || entry.text_direction != 0 || run.char_start != Some(next)
+            || run.char_start != Some(next)
         {
             return None;
         }
@@ -295,13 +292,16 @@ pub(super) fn empty_direct_story_caret(
                     matches!(context.path.as_slice(), [entry] if context.in_textbox
                         && context.parent_para_index == owner.anchor.paragraph
                         && entry.control_index == owner.control && entry.cell_index == 0
-                        && entry.cell_para_index == 0 && entry.text_direction == 0)
+                        && entry.cell_para_index == 0)
                 }) && run.section_index == Some(owner.anchor.section) && run.char_start == Some(0);
                 // Any run with text means the page shows something other than an empty story.
                 if !run.display_or_text().is_empty() {
                     return None;
                 }
-                if owned && empty_run.is_none() && run.rotation == 0.0 && !run.is_vertical {
+                if owned && empty_run.is_none() && run.is_vertical {
+                    // 세로 글상자: a level bar as wide as the column.
+                    empty_run = Some(crate::Rect { x: node.bbox.x, y: node.bbox.y, width: node.bbox.width, height: 0.0 });
+                } else if owned && empty_run.is_none() && run.rotation == 0.0 {
                     let size = run.style.font_size;
                     empty_run = Some(crate::Rect {
                         x: node.bbox.x, y: node.bbox.y + run.baseline - size * 0.8, width: 0.0, height: size,
@@ -318,7 +318,7 @@ pub(super) fn empty_direct_story_caret(
     })?;
     // A low box may cut the caret off below, but its top stays inside the box.
     let (right, bottom) = (outer.x + outer.width, outer.y + outer.height);
-    ([caret.x, caret.y, caret.height, right, bottom].into_iter().all(f64::is_finite) && caret.height > 0.0
+    ([caret.x, caret.y, caret.height, right, bottom].into_iter().all(f64::is_finite) && (caret.height > 0.0 || caret.width > 0.0)
         && outer.x <= caret.x && caret.x < right && outer.y <= caret.y && caret.y < bottom)
         .then_some(caret)
 }
@@ -342,7 +342,7 @@ fn page_fragments(
         };
         pending.extend(node.children.iter().rev().map(|child| (child, body)));
         let RenderNodeType::TextRun(run) = &node.node_type else { continue };
-        if run.is_vertical || run.rotation != 0.0 || run.display_or_text().is_empty() {
+        if run.rotation != 0.0 && !run.is_vertical || run.display_or_text().is_empty() {
             continue;
         }
         let index = run_index;
@@ -351,7 +351,8 @@ fn page_fragments(
         let Some(run_start) = run.char_start else { continue };
         let from = span.start.max(run_start);
         let to = span.end.min(run_start + run.text.chars().count());
-        if from >= to || run.display_or_text() != run.text {
+        // 기호 대체 shows another character in vertical text, still one for one.
+        if from >= to || run.display_or_text() != run.text && !run.is_vertical {
             continue;
         }
         let boundary = |scalar: usize| run.text.chars().take(scalar - run_start)
@@ -389,7 +390,6 @@ fn g091_direct_rectangle_story_runs_match_owned_canvas_projection() {
             if body || !context.in_textbox || context.parent_para_index != owner.anchor.paragraph
                 || run.section_index != Some(owner.anchor.section) || run.para_index != Some(0)
                 || entry.control_index != control || entry.cell_index != 0 || entry.cell_para_index != 0
-                || entry.text_direction != 0
             {
                 return None;
             }

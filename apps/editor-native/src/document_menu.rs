@@ -761,6 +761,12 @@ pub(crate) enum MenuCommand {
     HeaderFooterDialog = 2531,
     /// 구역 설정 (Ctrl+N,G): 캐럿이 있는 구역의 시작 번호·간격·감추기.
     SectionSettings = 2532,
+    /// 글자 방향: 가로쓰기, 세로쓰기(영문 눕힘), 세로쓰기(영문 세움) of the cells, the text box or the
+    /// section the caret is in, and the window with 적용 범위.
+    TextDirectionHorizontal = 11000,
+    TextDirectionRotatedLatin = 11001,
+    TextDirectionUprightLatin = 11002,
+    TextDirectionSettings = 11003,
     /// 문단 번호 모양 (Ctrl+K,N): 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다.
     NumberBulletDialog = 2533,
     /// 전체 화면 (Ctrl+G,Z): the title row, menu row and toolbox give way to the document; the
@@ -903,6 +909,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionSettings, w!("구역 설정...\tCtrl+N,G")),
+        (MenuCommand::TextDirectionHorizontal, w!("글자 방향: 가로쓰기")),
+        (MenuCommand::TextDirectionRotatedLatin, w!("글자 방향: 세로쓰기(영문 눕힘)")),
+        (MenuCommand::TextDirectionUprightLatin, w!("글자 방향: 세로쓰기(영문 세움)")),
+        (MenuCommand::TextDirectionSettings, w!("글자 방향 설정(&C)...")),
         (MenuCommand::PageBorderDialog, w!("쪽 테두리/배경...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::PageNumberPlacement, w!("쪽 번호 위치...\tCtrl+N,P")),

@@ -40,6 +40,7 @@ mod object_ink;
 mod page_gradient;
 mod run_effects;
 pub(crate) mod story_backdrop;
+mod vertical_text;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -1480,10 +1481,16 @@ impl Surface {
                     .and_then(|((_, acp), story)| {
                         if let Some(caret) = selected_empty_caret {
                             let bounds = document_rect(caret, &page);
+                            if caret.height == 0.0 {
+                                return (acp == 0).then(|| vertical_text::caret_bounds(&paper, bounds.left, bounds.top, bounds.right - bounds.left)).flatten();
+                            }
                             return (acp == 0).then(|| caret_bounds(&paper, bounds.left, bounds.top, bounds.bottom - bounds.top)).flatten();
                         }
                         let (run, position, trailing) = rectangle_story_caret_run(document_page?, story, acp)?;
                         let span = spans.get(run)?;
+                        if let Some(place) = span.vertical {
+                            return vertical_text::caret_at(&paper, place, trailing);
+                        }
                         composition_hit(&span.layout, &paper, span.origin, position, trailing).ok().flatten()
                     })
                     .filter(|caret| {
@@ -1575,6 +1582,9 @@ fn page_body_caret(page: &Page, shown_page: u32, caret: &TextCaret) -> Option<Dr
     if source.page_index != shown_page || ![source.x, source.y, source.height].iter().all(|value| value.is_finite()) {
         return None;
     }
+    if source.turned {
+        return vertical_text::body_caret(page, &source).map(|bounds| DrawnCaret { position: caret.position, bounds });
+    }
     let x = page.left + source.x as f32 * page.zoom;
     let y = page.top + source.y as f32 * page.zoom;
     let height = source.height as f32 * page.zoom;
@@ -1592,6 +1602,9 @@ fn caret_bounds(paper: &D2D_RECT_F, x: f32, y: f32, height: f32) -> Option<D2D_R
 }
 
 fn selected_line(anchor: D2D_RECT_F, active: D2D_RECT_F) -> Option<D2D_RECT_F> {
+    if vertical_text::is_level(&anchor) && vertical_text::is_level(&active) {
+        return vertical_text::selected_column(anchor, active);
+    }
     if (active.top - anchor.top).abs() > 0.1 || active.left == anchor.left {
         return None;
     }
@@ -1612,6 +1625,9 @@ struct CompositionLayout {
 
 impl CompositionLayout {
     fn new(formats: &mut TextFormats, paper: &D2D_RECT_F, preedit: &LocatedPreedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
+        if vertical_text::is_level(&anchor) {
+            return vertical_text::composition(formats, paper, preedit, anchor);
+        }
         let text: Vec<_> = preedit.text.encode_utf16().collect();
         let origin = Vector2::new(anchor.left, anchor.top);
         let width = paper.right - origin.X;
@@ -1691,6 +1707,8 @@ struct TextSpan {
     width_ratio: f32,
     /// 강조점 over the run.
     marks: Vec<(IDWriteTextLayout, Vector2)>,
+    /// The place of a character of vertical text.
+    vertical: Option<vertical_text::Place>,
 }
 
 /// Isolated observation of the same TextSpan instances passed to DrawTextLayout.
@@ -1808,6 +1826,9 @@ impl TextSpan {
     }
 
     fn highlight(&self, utf16: std::ops::Range<u32>) -> Vec<D2D_RECT_F> {
+        if let Some(place) = self.vertical {
+            return vec![place.bounds];
+        }
         let length = utf16.end - utf16.start;
         let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); length as usize];
         let mut count = 0;
@@ -1869,7 +1890,9 @@ impl TextSpan {
                 page.top + (run.baseline_y + rise) as f32 * page.zoom - line[0].baseline,
             );
             let marks = run_effects::marks(formats, run, page)?;
-            Ok(Self { layout, origin, width_ratio, marks })
+            let placed = vertical_text::place(run, &layout, line[0].baseline, width_ratio, page)?;
+            let (vertical, origin) = placed.map_or((None, origin), |(place, origin)| (Some(place), origin));
+            Ok(Self { layout, origin, width_ratio, marks, vertical })
         }
     }
 }
@@ -2009,7 +2032,7 @@ mod tests {
     #[test]
     fn suppresses_body_carets_beyond_the_rendered_page() {
         let page = View::fit().page(800.0, 600.0, Sheet::A4);
-        let source = BodyCaretRect { page_index: 0, x: 25.0, y: 25.0, height: 16.0 };
+        let source = BodyCaretRect { page_index: 0, x: 25.0, y: 25.0, height: 16.0, turned: false };
         assert!(page_body_caret(&page, 0, &TextCaret { position: 0, source }).is_some());
         assert!(page_body_caret(&page, 1, &TextCaret { position: 0, source }).is_none());
         assert!(page_body_caret(&page, 0, &TextCaret {

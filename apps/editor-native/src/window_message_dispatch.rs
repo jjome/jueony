@@ -2,6 +2,9 @@ use super::*;
 
 impl Window {
     pub(super) fn dispatch_message(&self, message: &MSG) {
+        // In vertical text the arrow keys keep their places on the page.
+        let turned = self.state.turned_arrow(self.hwnd, message);
+        let message = turned.as_ref().unwrap_or(message);
         if self.state.route_shift_space(self.hwnd, message) {
             return;
         }

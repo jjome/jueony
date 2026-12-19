@@ -49,7 +49,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[section_index];
         let settings = self.section_page_setup(section_index).map_err(|_| UnsupportedContent)?;
-        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0 {
+        if !super::page_setup::valid_geometry(settings) {
             return Err(UnsupportedContent.into());
         }
         // 여러 단 구역에서도 한글 2024 는 표 만들기 창의 너비·높이·글자처럼 취급을 받는다(12-17).

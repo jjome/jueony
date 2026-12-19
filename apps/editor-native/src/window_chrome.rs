@@ -1169,7 +1169,7 @@ impl WindowState {
         ];
         const PAGE: &[FileEntry] = &[
             Item("편집 용지(&J)...", M::PageSetup), Sub("용지 방향(&V)", &[M::PagePortrait, M::PageLandscape]),
-            Sub("쪽 여백(&Y)", &[M::PageMarginsBasic, M::PageMarginsNarrow, M::PageMarginsNormal, M::PageMarginsWide, M::PageMarginsCustom]), List("글자 방향(&C)...", LIST_TEXT_DIRECTION),
+            Sub("쪽 여백(&Y)", &[M::PageMarginsBasic, M::PageMarginsNarrow, M::PageMarginsNormal, M::PageMarginsWide, M::PageMarginsCustom]), Item("글자 방향(&C)...", M::TextDirectionSettings),
             Item("쪽 테두리/배경(&B)...", M::PageBorderDialog), Item("바탕쪽(&F)...", M::MasterPageEdit),
             Sub("바탕쪽 편집(&Q)", &[M::MasterPageKinds, M::MasterKindBoth, M::MasterKindOdd, M::MasterKindEven, M::MasterKindLast, M::MasterKindPage,
                 M::MasterPreviousSection, M::MasterNextSection, M::MasterPrevious, M::MasterNext, M::MasterDelete, M::MasterDeleteSection, M::MasterDeleteAll,
@@ -1540,25 +1540,6 @@ impl WindowState {
     }
 
     /// Hangul's 안내선 menu: show or hide the drawing guides and the object-moving guides.
-    /// Hangul's 글자 방향 list. Sections here are written across the page, so 가로쓰기 is the
-    /// checked choice; the two 세로쓰기 layouts are shown greyed until the engine can lay them out.
-    fn chrome_text_direction_list(&self, source: HWND, anchor: POINT) {
-        use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, MF_GRAYED, TPM_NONOTIFY, TPM_RETURNCMD};
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let items = [("가로쓰기(&H)", MF_STRING | MF_CHECKED), ("세로쓰기 - 영문 눕힘(&V)", MF_STRING | MF_GRAYED),
-            ("세로쓰기 - 영문 세움(&U)", MF_STRING | MF_GRAYED)];
-        for (index, (label, flags)) in items.into_iter().enumerate() {
-            let text: Vec<u16> = label.encode_utf16().chain([0]).collect();
-            let _ = unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) };
-        }
-        let mut point = anchor;
-        let _ = unsafe { ClientToScreen(source, &mut point) };
-        let _ = unsafe {
-            TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, None, source, None)
-        };
-        let _ = unsafe { DestroyMenu(menu) };
-        self.refresh_chrome();
-    }
 
     fn chrome_guide_list(&self, owner: HWND, source: HWND, anchor: POINT) {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};

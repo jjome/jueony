@@ -43,7 +43,6 @@ impl EngineDocument {
         let original = &document.sections[index];
         let definition = &original.section_def;
         if !valid_geometry(self.section_page_setup(index)?)
-            || definition.text_direction != 0
             || original.paragraphs.iter().any(|paragraph| {
                 !supports_body_text_edit(paragraph) || has_unmapped_annotations(paragraph)
                     || paragraph.text.chars().any(|ch| ch.is_control() && ch != '\t')

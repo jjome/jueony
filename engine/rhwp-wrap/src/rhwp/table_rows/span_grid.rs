@@ -59,7 +59,7 @@ fn repeated_headings(table: &Table) -> Option<u16> {
 
 fn plain_cell(cell: &Cell) -> bool {
     !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none()
-        && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+        && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
         && cell.paragraphs.iter().all(|paragraph| {
             paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
                 && !paragraph.text.chars().any(char::is_control)

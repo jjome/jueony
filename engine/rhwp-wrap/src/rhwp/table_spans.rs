@@ -48,7 +48,7 @@ impl EngineDocument {
         let cell = table.cells.get(index).filter(|cell| (cell.row, cell.col) == (target.row, target.column)
             && ((cell.row_span == 1 && cell.col_span > 1) || vertical)
             && !cell.cell_protect() && !cell.is_header
-            && cell.field_name.is_none() && cell.text_direction == 0)
+            && cell.field_name.is_none())
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
         let shape = self.core.document().doc_info.para_shapes.get(usize::from(source.para_shape_id))

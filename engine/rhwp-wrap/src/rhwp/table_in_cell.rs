@@ -140,7 +140,7 @@ impl EngineDocument {
                 return Err(UnsupportedContent);
             }
             let (index, cell) = unmerged_cell(table, parent.row, parent.column)?;
-            if cell.cell_protect() || cell.field_name.is_some() || cell.text_direction != 0 {
+            if cell.cell_protect() || cell.field_name.is_some() {
                 return Err(UnsupportedContent);
             }
             let paragraph = cell.paragraphs.get(parent.paragraph).ok_or(ParagraphNotFound)?;

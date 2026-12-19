@@ -231,3 +231,28 @@ fn the_page_nested_cell_footnote_is_gone_to() {
     let (_, kind, place, at, _) = preview.nested_cell_note_for_edit().expect("the note's box opens there");
     assert_eq!((kind, place, at), (BodyNoteKind::Footnote, address, "가".len()));
 }
+
+/// Ctrl+N,N beside a 글자 겹치기 in a nested cell (`가[겹]나`) puts the note there from either side
+/// of it, as Hangul 2024 does (12-19); it was refused. One undo takes it away.
+#[test]
+fn a_note_goes_in_beside_a_nested_char_overlap() {
+    for front in [false, true] {
+        let mut preview = nested_caret();
+        preview.move_cell_view(-1, 0);
+        let ka = "가".len();
+        preview.insert_char_overlap("12", 1, -3, false).unwrap();
+        assert_eq!(preview.nested_overlap_side(), Some(true), "{front}: the caret is after the 글자 겹치기");
+        if front {
+            preview.move_cell_view(-1, 0);
+            assert_eq!(preview.nested_overlap_side(), Some(false), "in front of it");
+        }
+        let (address, _) = preview.nested_overlap_caret().expect("the nested caret");
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        assert_eq!(preview.editor.nested_cell_notes(preview.version, &address).unwrap(), [(ka, BodyNoteKind::Footnote)], "{front}");
+        assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap().len(), 1, "{front}");
+        assert_eq!(preview.editor.nested_cell_text(preview.version, &address), Ok("가나"), "{front}");
+        preview.restore_history(false);
+        assert!(preview.editor.nested_cell_notes(preview.version, &address).unwrap().is_empty(), "{front}");
+        assert_eq!(preview.editor.nested_cell_char_overlaps(preview.version, &address).unwrap().len(), 1, "{front}");
+    }
+}

@@ -210,3 +210,31 @@ fn a_cell_block_begun_behind_a_mark_leaves_it() {
         assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [(ka, BodyNoteKind::Footnote)], "{behind} {typed}");
     }
 }
+
+/// Enter over a cell block begun on a note mark's back side (Shift+→ after the mark in
+/// `가[각주]나다`) takes the block away and splits where it began, the mark staying in the first
+/// paragraph as in a nested cell (12-19); begun in front of the mark it takes the note. One undo.
+#[test]
+fn enter_over_a_cell_block_begun_behind_a_mark_leaves_it() {
+    let ka = "가".len();
+    for behind in [true, false] {
+        let (mut preview, cell) = cell_with_caret((0, 0));
+        preview.move_horizontal(Direction::Left, false);
+        preview.add_note(BodyNoteKind::Footnote).unwrap();
+        if behind {
+            preview.move_horizontal(Direction::Right, false);
+            assert_eq!(preview.caret_ruby_side(), Some(true));
+        }
+        preview.move_horizontal(Direction::Right, true);
+        assert!(preview.committed_unit(13), "{behind}");
+        let next = CellParagraph { paragraph: 1, ..cell };
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가"), "{behind}");
+        assert_eq!(preview.editor.cell_paragraph(preview.version, next), Ok(""), "{behind}");
+        let kept = if behind { vec![(ka, BodyNoteKind::Footnote)] } else { vec![] };
+        assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), kept, "{behind}");
+        assert!(preview.editor.cell_notes(preview.version, next).unwrap().is_empty(), "{behind}");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("가나"), "{behind}");
+        assert_eq!(preview.editor.cell_notes(preview.version, cell).unwrap(), [(ka, BodyNoteKind::Footnote)], "{behind}");
+    }
+}

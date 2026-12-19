@@ -265,17 +265,29 @@ impl EngineDocument {
     pub(crate) fn add_nested_cell_note(
         &mut self, address: &NestedCellAddress, at: usize, kind: BodyNoteKind,
     ) -> Result<usize, EditDocumentError> {
+        self.add_nested_cell_note_beside(address, at, kind, true)
+    }
+
+    /// [`Self::add_nested_cell_note`] with the caret on the back (`after_overlap`) or front side of
+    /// a 글자 겹치기 standing at `at`: Hangul 2024 (12-19, a private COM instance over `가[겹]나` in
+    /// a nested cell) puts the note after the 글자 겹치기 from its back side and in front of it from
+    /// its front side; a paragraph holding one takes notes anywhere else too.
+    pub(crate) fn add_nested_cell_note_beside(
+        &mut self, address: &NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
+    ) -> Result<usize, EditDocumentError> {
         let (paragraph, path) = super::nested_cell::resolve_with(&self.core, address, true)?;
         let scalar = scalar_at(paragraph, at)?;
         if paragraph.controls.iter().zip(paragraph.control_text_positions())
-            .any(|(control, position)| position == scalar && (control.is_logical_inline() || matches!(control, Control::CharOverlap(_))))
+            .any(|(control, position)| position == scalar && control.is_logical_inline())
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let front = !after_overlap && paragraph.controls.iter().zip(paragraph.control_text_positions())
+            .any(|(control, position)| position == scalar && matches!(control, Control::CharOverlap(_)));
         let (text, count) = (paragraph.text.clone(), note_marks(paragraph).len());
         let BodyParagraph { section, paragraph: parent } = address.anchor;
         self.atomic_edit(|core| {
-            core.insert_note_in_cell_by_path_native(section, parent, &path, scalar, kind == BodyNoteKind::Endnote)
+            core.insert_note_in_cell_by_path_side_native(section, parent, &path, scalar, kind == BodyNoteKind::Endnote, front)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let (paragraph, _) = super::nested_cell::resolve_with(core, address, true).map_err(|_| EditDocumentError::EditFailed)?;
             let marks = note_marks(paragraph);
@@ -951,11 +963,13 @@ mod tests {
         }
     }
 
-    /// A body table over two pages with a table in a cell of its first row and one in a cell of
-    /// its last row, each holding a footnote: Hangul 2024 draws a note at the foot of the page
-    /// holding its row, and the page's footnote views name each note's nested cell (12-18).
+    /// A body table over pages with a table in a cell of its first row and one in a cell of its
+    /// last row, each holding a footnote: Hangul 2024 draws both at the foot of the page where the
+    /// table ends (12-19, a private COM instance's own window caught with PrintWindow while each
+    /// note was edited: 130 rows over three pages, the notes of rows 1, 61 and 130 all on page 3),
+    /// and that page's footnote views name each note's nested cell.
     #[test]
-    fn nested_cell_footnotes_of_a_table_over_pages_go_to_their_rows_pages() {
+    fn nested_cell_footnotes_of_a_table_over_pages_go_where_it_ends() {
         let mut document = new_document(NewDocument::default()).unwrap();
         let body = BodyParagraph { section: 0, paragraph: 0 };
         let rows = 90;
@@ -975,13 +989,143 @@ mod tests {
         }
         let pages = document.view_page_count();
         assert!(pages >= 2, "the table goes over pages: {pages}");
-        let first = document.page_nested_cell_footnote_views(0).unwrap();
-        assert_eq!(first.iter().map(|view| (view.address.clone(), view.byte, view.number)).collect::<Vec<_>>(),
-            [(addresses[0].clone(), "가".len(), 1)], "the first row's note is drawn on the first page");
+        for page in 0..pages - 1 {
+            assert!(document.page_nested_cell_footnote_views(page).map_or(true, |views| views.is_empty()), "no note on page {page}");
+        }
         let last = document.page_nested_cell_footnote_views(pages - 1).unwrap();
-        assert_eq!(last.iter().map(|view| (view.address.clone(), view.number)).collect::<Vec<_>>(),
-            [(addresses[1].clone(), 2)], "the last row's note is drawn on the last page");
-        // The direct cell views of those pages read no nested note, and are not refused.
-        assert!(document.page_cell_footnote_views(0).unwrap().is_empty());
+        assert_eq!(last.iter().map(|view| (view.address.clone(), view.byte, view.number)).collect::<Vec<_>>(),
+            [(addresses[0].clone(), "가".len(), 1), (addresses[1].clone(), "가".len(), 2)], "both notes are drawn where the table ends");
+        // The direct cell views of that page read no nested note, and are not refused.
+        assert!(document.page_cell_footnote_views(pages - 1).unwrap().is_empty());
+    }
+
+    /// The same with footnotes in the table's own cells (12-19, Hangul 2024 as above).
+    #[test]
+    fn cell_footnotes_of_a_table_over_pages_go_where_it_ends() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        let rows = 90;
+        let table = document.insert_table_with_width(TextPosition { paragraph: body, byte: 0 }, rows, 1, PageLength(41954)).unwrap().table;
+        let mut cells = Vec::new();
+        for row in [0, rows - 1] {
+            let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+            document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "가").unwrap();
+            document.add_cell_footnote(CellTextPosition { paragraph: cell, byte: "가".len() }).unwrap();
+            cells.push(cell);
+        }
+        let pages = document.view_page_count();
+        assert!(pages >= 2, "the table goes over pages: {pages}");
+        assert!(document.page_cell_footnote_views(0).map_or(true, |views| views.is_empty()), "no note on the first page");
+        let last = document.page_cell_footnote_views(pages - 1).unwrap();
+        assert_eq!(last.iter().map(|view| (view.cell, view.number)).collect::<Vec<_>>(), [(cells[0], 1), (cells[1], 2)]);
+    }
+
+    /// A table whose last page part would reach down past a long footnote of one of its cells
+    /// (or of a table in one of its cells): that part is shortened to make room for the notes at
+    /// the foot, as Hangul 2024 draws the table's tail above its notes (12-19); before, the part
+    /// ran into the notes.
+    #[test]
+    fn the_last_page_part_of_a_table_makes_room_for_its_notes() {
+        use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+        fn texts(node: &RenderNode, out: &mut String) {
+            if let RenderNodeType::TextRun(run) = &node.node_type {
+                out.push_str(run.display_or_text());
+            }
+            for child in &node.children {
+                texts(child, out);
+            }
+        }
+        fn table_bottom(node: &RenderNode) -> f64 {
+            if matches!(node.node_type, RenderNodeType::FootnoteArea) {
+                return 0.0;
+            }
+            let own = if matches!(&node.node_type, RenderNodeType::Table(_)) { node.bbox.y + node.bbox.height } else { 0.0 };
+            node.children.iter().map(table_bottom).fold(own, f64::max)
+        }
+        let body = BodyParagraph { section: 0, paragraph: 0 };
+        // A row count whose last page part reaches low on its page.
+        let low_rows = (60..140).step_by(2).find(|&rows| {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            document.insert_table_with_width(TextPosition { paragraph: body, byte: 0 }, rows, 1, PageLength(41954)).unwrap();
+            let pages = document.view_page_count();
+            let tree = document.inner.core.build_page_render_tree(document.inner.core.page_count() - 1).unwrap();
+            pages >= 2 && table_bottom(&tree.root) > tree.root.bbox.height * 0.8
+        }).expect("a row count ending low on a page");
+        for nested in [false, true] {
+            let mut document = new_document(NewDocument::default()).unwrap();
+            let table = document.insert_table_with_width(TextPosition { paragraph: body, byte: 0 }, low_rows, 1, PageLength(41954)).unwrap().table;
+            let cell = CellParagraph { table, row: 3, column: 0, paragraph: 0 };
+            let long = "주석글 ".repeat(60);
+            if nested {
+                let inner = document.insert_table_in_cell(CellTextPosition { paragraph: cell, byte: 0 }, 1, 1).unwrap();
+                let outer = inner.parent;
+                let address = crate::NestedCellAddress { anchor: table.anchor, path: vec![
+                    crate::CellPathStep { control: table.control, row: outer.row, column: outer.column, paragraph: outer.paragraph },
+                    crate::CellPathStep { control: inner.control, row: 0, column: 0, paragraph: 0 },
+                ] };
+                document.type_nested_cell_text(&address, 0..0, "가").unwrap();
+                document.add_nested_cell_note(&address, "가".len(), BodyNoteKind::Footnote).unwrap();
+                let end = document.nested_cell_note_text(&address, "가".len()).unwrap().len();
+                document.replace_nested_cell_note_text(&address, "가".len(), end..end, &long).unwrap();
+            } else {
+                document.replace_cell_text(CellTextRange { paragraph: cell, bytes: 0..0 }, "가").unwrap();
+                let at = CellTextPosition { paragraph: cell, byte: "가".len() };
+                document.add_cell_footnote(at).unwrap();
+                let end = document.cell_note_text(at).unwrap().len();
+                document.replace_cell_note_text(at, end..end, &long).unwrap();
+            }
+            // Each page's note area (its top and whether it holds the note's text) and the bottom
+            // of the body table drawn on it, from the page's render tree.
+            let pages = document.inner.core.page_count();
+            let found = (0..pages).map(|page| {
+                let tree = document.inner.core.build_page_render_tree(page).unwrap();
+                fn area_of(node: &RenderNode) -> Option<&RenderNode> {
+                    if matches!(node.node_type, RenderNodeType::FootnoteArea) { return Some(node); }
+                    node.children.iter().find_map(area_of)
+                }
+                let area = area_of(&tree.root).map(|node| {
+                    let mut text = String::new();
+                    texts(node, &mut text);
+                    (node.bbox.y, node.bbox.y + node.bbox.height, text.contains('석'))
+                });
+                let views = if nested { document.page_nested_cell_footnote_views(page).map(|views| views.len()) } else { document.page_cell_footnote_views(page).map(|views| views.len()) };
+                (area, table_bottom(&tree.root), format!("{views:?}"))
+            }).collect::<Vec<_>>();
+            let held = found.iter().enumerate().filter(|(_, (area, _, _))| area.is_some_and(|(_, _, note)| note)).map(|(page, _)| page as u32).collect::<Vec<_>>();
+            assert_eq!(held, [pages - 1], "{nested}: the note is on the last page: {found:?}");
+            let (Some((note_top, _, _)), bottom, _) = found[pages as usize - 1].clone() else { unreachable!() };
+            assert!(bottom > 0.0, "{nested}: the table ends on the last page: {found:?}");
+            assert!(bottom <= note_top + 0.5, "{nested}: the table part ends above the notes: {found:?}");
+        }
+    }
+
+    /// A note goes into a nested cell paragraph that already holds a 글자 겹치기 (`가[겹]나`), at
+    /// its start and end and on either side of the 글자 겹치기, as Hangul 2024 puts it there (12-19,
+    /// saved HWPX: from the front side `가[주][겹]나`, from the back side `가[겹][주]나`).
+    #[test]
+    fn a_note_goes_into_a_nested_cell_paragraph_holding_a_char_overlap() {
+        let ka = "가".len();
+        for (at, after) in [(0, true), (ka, false), (ka, true), ("가나".len(), true)] {
+            let (mut document, address, _) = nested();
+            document.insert_nested_cell_char_overlap(&address, ka..ka, "12", 1, -3, false).unwrap();
+            assert_eq!(document.add_nested_cell_note_beside(&address, at, BodyNoteKind::Footnote, after), Ok(at), "{at} {after}");
+            let check = |opened: &crate::Document, label: &str| {
+                assert_eq!(opened.nested_cell_notes(&address), [(at, BodyNoteKind::Footnote)], "{at} {after} {label}");
+                assert_eq!(opened.nested_cell_char_overlaps(&address).len(), 1, "{at} {after} {label}");
+                assert_eq!(opened.nested_cell_text(&address), Ok("가나"), "{at} {after} {label}");
+                let (paragraph, _) = super::super::nested_cell::resolve_with(&opened.inner.core, &address, true).unwrap();
+                let order = paragraph.controls.iter().filter_map(|control| match control {
+                    ::rhwp::model::control::Control::Footnote(_) => Some('주'),
+                    ::rhwp::model::control::Control::CharOverlap(_) => Some('겹'),
+                    _ => None,
+                }).collect::<String>();
+                let expected = if at < ka || (at == ka && !after) { "주겹" } else { "겹주" };
+                assert_eq!(order, expected, "{at} {after} {label}");
+            };
+            check(&document, "open");
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&open_document(&document.encode(format).unwrap()).unwrap(), &format!("{format:?}"));
+            }
+        }
     }
 }

@@ -143,6 +143,15 @@ impl Preview {
         self.cell_block_after_mark = self.plain_cell_caret().filter(|_| after).map(|caret| (self.version, caret));
     }
 
+    /// Whether the cell block from `start` to `end` (one paragraph) was begun on the back side of
+    /// a 각주/미주 mark at its start: Enter over it then leaves the mark (12-19), as in a nested cell.
+    pub(super) fn cell_block_begun_behind_note(&self, start: CellTextPosition, end: CellTextPosition) -> bool {
+        let Some(cell) = self.cell_focus else { return false };
+        start.paragraph == end.paragraph && start.byte < end.byte
+            && cell.anchor == Some(start.byte) && cell.caret.paragraph == start.paragraph
+            && self.cell_block_after_mark == Some((self.version, start))
+    }
+
     /// Delete, BackSpace or typing over a cell block begun on a 각주/미주 mark's back side: the
     /// mark stays and the typed text goes after it (Hangul 2024, 12-18: a block from the mark's
     /// back side over the next letter went without the note). False for any other block.

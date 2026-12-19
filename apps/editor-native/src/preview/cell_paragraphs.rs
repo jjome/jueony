@@ -314,9 +314,14 @@ impl Preview {
             ordered(CellTextPosition { byte: anchor, ..caret }, caret)
         }));
         let (start, end) = block.unwrap_or((caret, caret));
-        let after_ruby = block.is_none() && self.caret_ruby_side() == Some(true);
+        let after_ruby = match block {
+            None => self.caret_ruby_side() == Some(true),
+            // A block begun on a note mark's back side leaves the mark (12-19).
+            Some(_) => self.cell_block_begun_behind_note(start, end),
+        };
         match self.editor.split_cell_paragraph(self.version, start, end, after_ruby) {
             Ok(receipt) => {
+                self.cell_block_after_mark = None;
                 self.publish_cell_caret(receipt.version, receipt.caret);
                 // The caret starts the new paragraph, before a 덧말 that went along.
                 self.keep_ruby_side(Some(false));

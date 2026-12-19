@@ -96,7 +96,9 @@ impl Preview {
         let Some((address, byte)) = self.nested_overlap_caret() else {
             return Some(Err(DocumentError::Unsupported));
         };
-        Some(self.editor.add_nested_cell_note(self.version, &address, byte, kind)
+        // Beside a 글자 겹치기 the note goes on the caret's side of it (Hangul 2024, 12-19).
+        let after_overlap = self.nested_overlap_side().unwrap_or(true);
+        Some(self.editor.add_nested_cell_note(self.version, &address, byte, kind, after_overlap)
             .and_then(|(version, byte)| self.place_nested_caret(version, byte, Some(false))))
     }
 

@@ -2741,9 +2741,9 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     /// as Hangul 2024 puts either there (12-18), as one undo step; gives the caret byte, in front
     /// of the new mark.
     pub fn add_nested_cell_note(
-        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind,
+        &mut self, version: DocumentVersion, address: &crate::NestedCellAddress, at: usize, kind: BodyNoteKind, after_overlap: bool,
     ) -> Result<(DocumentVersion, usize), DocumentError> {
-        self.host.add_nested_cell_note(version, address, at, kind)
+        self.host.add_nested_cell_note(version, address, at, kind, after_overlap)
     }
 
     /// Typing with the nested cell caret on the back side of the 각주/미주 mark at byte `at`: the

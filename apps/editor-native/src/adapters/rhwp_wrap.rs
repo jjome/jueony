@@ -5947,7 +5947,7 @@ mod tests {
         }
     }
 
-    /// 어울림 (Hangul 2024, 12-19 `-zzzzzf`): typing six more lines into the paragraph after the
+    /// 어울림 (Hangul 2024, 12-19 `-zzzzzp`): typing six more lines into the paragraph after the
     /// anchor of the left rectangle pushes the next paragraph below the rectangle, where its lines
     /// get the column's full width back (Jueony kept its first line beside the rectangle).
     #[test]

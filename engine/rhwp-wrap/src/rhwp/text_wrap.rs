@@ -119,7 +119,7 @@ mod tests {
         // Laid out again, every paragraph gets Hangul's pieces: lines whose box runs into the
         // object's box (with its margins, from its offset) break into the pieces beside it, a
         // piece narrower than 1440 (한글 문서) or 1 mm (MS 워드) taking no text.
-        // 12-19 `-zzzzzf`: the same for objects placed from the page or the paper (top with an
+        // 12-19 `-zzzzzp`: the same for objects placed from the page or the paper (top with an
         // offset, middle, bottom; across from the paper), two rectangles that may not overlap
         // (the later goes below the earlier, in one paragraph and in the next), and objects in
         // the second column of a 2-column section (from the column, the paper and the page).
@@ -198,7 +198,7 @@ mod tests {
                     wrong.push(format!("P{index}: saved {expected:?} drawn {drawn:?}"));
                 }
                 // Each row stands at its saved position under the body's top (the head paragraph's
-                // line), also after a table anchored in a paragraph with text (12-19 `-zzzzzf`:
+                // line), also after a table anchored in a paragraph with text (12-19 `-zzzzzp`:
                 // the second paragraph's second line was pushed down).
                 if !relaid {
                     let mut tops: Vec<i64> = (0..document.inner.core.page_count())
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn paragraphs_moving_into_or_out_of_a_band_are_laid_out_again() {
-        // 12-19 `-zzzzzf`: typing a long text into the paragraph after the anchor of the left
+        // 12-19 `-zzzzzp`: typing a long text into the paragraph after the anchor of the left
         // rectangle (paragraph 2) pushes the next paragraph out of the object's band, and
         // deleting most of it pulls the next paragraph into the band. The paragraphs after it
         // get the pieces laying the whole section out again gives them (Hangul 2024 lays them

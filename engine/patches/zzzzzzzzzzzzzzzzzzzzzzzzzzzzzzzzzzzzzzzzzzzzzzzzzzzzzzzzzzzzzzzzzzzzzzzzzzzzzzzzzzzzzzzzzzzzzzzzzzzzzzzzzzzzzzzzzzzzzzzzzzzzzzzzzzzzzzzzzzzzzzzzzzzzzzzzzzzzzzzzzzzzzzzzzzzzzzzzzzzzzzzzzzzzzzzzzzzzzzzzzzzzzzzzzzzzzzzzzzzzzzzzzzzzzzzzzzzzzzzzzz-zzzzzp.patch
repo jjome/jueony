@@ -15,7 +15,7 @@ diff --git a/src/document_core/commands/formatting.rs b/src/document_core/comman
          // [Jueony] 어울림 objects narrow the lines beside them (Hangul 2024, 12-19).
 -        let body_left = PageLayoutInfo::from_page_def(&page_def, &Self::find_initial_column_def(&section.paragraphs), dpi).body_area.x;
 -        crate::renderer::composer::wrap_paragraphs_around_square_floats(&mut section.paragraphs, &|_| true, first_wrap_width, body_left, &styles, dpi);
-+        // [Jueony -zzzzzf] objects placed from the page or the paper and later columns.
++        // [Jueony -zzzzzp] objects placed from the page or the paper and later columns.
 +        let wrap_page = crate::renderer::composer::SquareWrapPage::from_layout(
 +            &PageLayoutInfo::from_page_def(&page_def, &Self::find_initial_column_def(&section.paragraphs), dpi),
 +            dpi,
@@ -49,7 +49,7 @@ diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/comm
              &default_tab_styles,
              self.dpi,
          );
-+        // [Jueony -zzzzzf] When its row count changed, the paragraphs after it move into or out
++        // [Jueony -zzzzzp] When its row count changed, the paragraphs after it move into or out
 +        // of the band of an object above them: they are laid out again beside it, up to the
 +        // next paragraph holding 어울림 objects of its own (Hangul 2024 lays them out again).
 +        let paragraphs = &self.document.sections[section_idx].paragraphs;
@@ -99,7 +99,7 @@ diff --git a/src/renderer/composer/square_wrap.rs b/src/renderer/composer/square
  //! (MS 워드 호환 문서, which still puts one character into a 300 piece) takes no text. Lines
  //! below the object get the full width back.
 +//!
-+//! 12-19 `-zzzzzf` (Hangul 2024 laid out files with no saved lines again): an object placed
++//! 12-19 `-zzzzzp` (Hangul 2024 laid out files with no saved lines again): an object placed
 +//! from the page (the body) or the paper, at the top with an offset or aligned in the middle or
 +//! at the bottom, narrows the lines of its anchor's column whose box runs into it alike; in the
 +//! second column of a 2-column section the pieces are counted from that column (a paper-based
@@ -632,11 +632,11 @@ diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
          let mut tree = PageRenderTree::new(
              page_content.page_index,
              layout.page_width,
-@@ -17635,16 +17633,23 @@ impl LayoutEngine {
+@@ -17659,16 +17657,23 @@ impl LayoutEngine {
              let Some(para) = paragraphs.get(wp.para_index) else {
                  continue;
              };
-+            // [Jueony -zzzzzf] Only the lines drawn beside the table: a paragraph whose first
++            // [Jueony -zzzzzp] Only the lines drawn beside the table: a paragraph whose first
 +            // lines only stand in the band (`wrap_absorption::prefix`) goes on below them, its
 +            // next line after the last one's spacing. The rest of the paragraph pushed the flow
 +            // below its own last line (Hangul 2024, 12-19: the second line of the second

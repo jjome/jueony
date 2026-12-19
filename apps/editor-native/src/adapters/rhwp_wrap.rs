@@ -28,6 +28,8 @@ mod hwpx_rectangle_package;
 #[cfg(windows)]
 #[path = "protected_format.rs"]
 pub(crate) mod protected_format;
+#[path = "cell_looks.rs"]
+pub(crate) mod cell_looks;
 #[path = "engine_calls.rs"]
 pub(crate) mod engine_calls;
 // N012: character styles created or imported on a record of their own.
@@ -3418,6 +3420,22 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<bool, DocumentError> {
         let cells: Vec<_> = cells.iter().copied().map(engine_cell).collect();
         doc.copy_body_format_to_cells(engine_position(source), &cells, characters, paragraphs).map_err(edit_error)
+    }
+
+    fn cells_state(&self, doc: &Document, at: &crate::cell_looks::CellsRange) -> Result<cell_looks::CellsState, DocumentError> {
+        cell_looks::cells_state(doc, at)
+    }
+
+    fn edit_cells(&self, doc: &mut Document, at: &crate::cell_looks::CellsRange, edits: &[cell_looks::CellsEdit]) -> Result<bool, DocumentError> {
+        cell_looks::edit_cells(doc, at, edits)
+    }
+
+    fn caption_state(&self, doc: &Document, owner: BodyObjectAddress) -> Result<Option<(cell_looks::CaptionPlace, Vec<String>)>, DocumentError> {
+        cell_looks::caption_state(doc, owner)
+    }
+
+    fn edit_caption(&self, doc: &mut Document, owner: BodyObjectAddress, edit: &cell_looks::CaptionEdit) -> Result<bool, DocumentError> {
+        cell_looks::edit_caption(doc, owner, edit)
     }
 
     fn create_table_caption(&self, doc: &mut Document, table: TableAddress, text: &str) -> Result<(), DocumentError> {

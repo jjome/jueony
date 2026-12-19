@@ -1118,13 +1118,24 @@ impl WindowState {
             Sub("편집 화면 나누기(&B)", &[M::SplitNone, M::SplitHorizontal, M::SplitVertical, M::SplitBoth]), List("창 배열(&O)...", LIST_ARRANGE), List("창 목록(&F)...", LIST_WINDOWS), Separator,
             Tabs, Separator, Attach("기타 보기 명령", 2),
         ];
+        const BORDERS: &[M] = &[M::CellBorderAll, M::CellBorderOutside, M::CellBorderInside, M::CellBorderInsideHorizontal, M::CellBorderInsideVertical,
+            M::CellBorderTop, M::CellBorderBottom, M::CellBorderLeft, M::CellBorderRight, M::CellDiagonalDown, M::CellDiagonalUp, M::CellBorderNone,
+            M::CellLineKind, M::CellLineWidth, M::CellLineColour, M::CellLookEach, M::CellLookAsOne];
+        const FILLS: &[M] = &[M::CellFillDialog, M::CellFillColour, M::CellFillNone, M::CellShadeMore, M::CellShadeLess];
+        const ALIGNS: &[M] = &[M::CellAlignTopLeft, M::CellAlignTopCentre, M::CellAlignTopRight, M::CellAlignMiddleLeft, M::CellAlignMiddleCentre,
+            M::CellAlignMiddleRight, M::CellAlignBottomLeft, M::CellAlignBottomCentre, M::CellAlignBottomRight, M::CellVerticalTop, M::CellVerticalMiddle, M::CellVerticalBottom];
+        const MARGINS: &[M] = &[M::CellMarginNone, M::CellMarginNarrow, M::CellMarginNormal, M::CellMarginWide, M::CellMarginDialog, M::TableInnerMarginDialog,
+            M::TableMarginNone, M::TableMarginNarrow, M::TableMarginNormal, M::TableMarginWide, M::TableMarginDialog];
+        const CAPTIONS: &[M] = &[M::CaptionTop, M::CaptionBottom, M::CaptionLeftTop, M::CaptionLeftMiddle, M::CaptionLeftBottom, M::CaptionRightTop,
+            M::CaptionRightMiddle, M::CaptionRightBottom, M::CaptionNone, M::CaptionNumber, M::EditObjectCaption, M::EditFirstTableCaption];
         const INSERT: &[FileEntry] = &[
             Sub("도형(&G)", &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::ShapeRectangle, M::ShapeEllipse, M::ShapeLine, M::ShapeArc, M::ShapePolygon, M::ShapeCurve]), Sub("그림(&P)", &[M::InsertPng, M::ResizePicture, M::DeletePicture]),
             Sub("표(&T)", &[M::InsertTable, M::TableGallery, M::ConvertTabularText, M::ConvertTableToText, M::TableCellSize, M::TablePagination, M::TableFormula, M::CalculateTableCell,
                 M::InsertThousandsSeparators, M::RemoveThousandsSeparators]),
+            Item("표/셀 속성(&2)...", M::TableProperties), Sub("셀 테두리(&3)", BORDERS), Sub("셀 배경(&4)", FILLS), Sub("셀 정렬(&5)", ALIGNS), Sub("표·셀 여백(&6)", MARGINS),
             Sub("차트(&J)", &[M::InsertChart]), Item("글상자(&Q)", M::EditTextBox), GreySub("멀티미디어(&R)"),
             Item("수식(&S)...", M::InsertEquation), Sub("개체(&O)", &[M::InsertOleObject, M::EditOleObject, M::OleObjectProperties]),
-            Sub("캡션 넣기(&M)", &[M::EditObjectCaption, M::EditFirstTableCaption]), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
+            Sub("캡션 넣기(&M)", CAPTIONS), List("문단 띠(&L)", LIST_PARAGRAPH_BAND), Separator,
             Sub("입력 도우미(&N)", &[M::InputHelperPhrases, M::InputHelperOverlap, M::InputHelperLoanword, M::RomanizeSelection, M::InputHelperRomanRegister]),
             Sub("채우기(&I)", &[M::FillTableIntegers, M::FillTableCopies, M::FillTableDatesDaily, M::FillTableFormulas]),
             Sub("주석(&K)", &[M::AddFootnote, M::AddEndnote, M::EditFootnote, M::EditEndnote, M::NoteShape, M::InsertHiddenComment]),
@@ -1200,7 +1211,7 @@ impl WindowState {
     }
 
     /// Shows a list as a popup under `anchor` and returns the chosen index.
-    fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
+    pub(super) fn chrome_choice(&self, source: HWND, anchor: POINT, items: &[String], checked: Option<usize>) -> Option<usize> {
         use windows::Win32::UI::WindowsAndMessaging::{MF_CHECKED, TPM_NONOTIFY, TPM_RETURNCMD};
         let menu = unsafe { CreatePopupMenu() }.ok()?;
         for (index, item) in items.iter().enumerate() {

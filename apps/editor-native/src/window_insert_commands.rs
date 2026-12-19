@@ -76,7 +76,9 @@ impl WindowState {
                 // 표마당 picked in the dialog dresses the new table, whose first cell holds the caret.
                 if let Some(look) = look {
                     let mut preview = self.preview.borrow_mut();
-                    let dressed = preview.single_table_cell_target().map(|target| preview.apply_table_look(target, look));
+                    let dressed = preview.cells_target().map(|target| {
+                        preview.edit_cells(&target, &[jueony_editor_native::cell_looks::CellsEdit::Gallery(Box::new(look))])
+                    });
                     if !matches!(dressed, Some(Ok(_))) {
                         preview.show_notice("표는 만들었지만 표마당은 적용하지 못했습니다.");
                     }

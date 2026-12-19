@@ -35,6 +35,8 @@ pub mod workspace_history_restore;
 
 #[path = "jueony_recipe_extension.rs"]
 mod recipe_extension;
+#[path = "jueony_cell_looks.rs"]
+mod cell_looks;
 #[path = "jueony_form_fill.rs"]
 mod form_fill;
 // N012: public API for a named character style's stored link.

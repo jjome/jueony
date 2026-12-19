@@ -1,7 +1,8 @@
 //! Hangul 2024's 표/셀 속성 for a chosen table (P, L and C), laid out as Hangul measures it (670 x
-//! 715 with its title bar) with its five tabs: 기본, 여백/캡션, 테두리, 배경 and 표. Jueony changes
+//! 715 with its title bar) with its six tabs: 기본, 여백/캡션, 테두리, 배경, 표 and 셀. Jueony changes
 //! the 바깥 여백, a caption under the table, the cells' 면 색, 쪽 경계에서 나누는 방식, 제목 줄 자동
-//! 반복 and 모든 셀의 안 여백; the rest of Hangul's controls stay greyed until Jueony has them.
+//! 반복, 모든 셀의 안 여백, the caption's place and size and the 셀 tab. Hangul does not turn tables, so
+//! 개체 회전 and 기울이기 stay greyed.
 
 use std::cell::{Cell, RefCell};
 
@@ -20,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
+use jueony_editor_native::cell_looks::{CaptionEdit, CaptionPlace, CellSettings, CellsEdit, CellsState, TableBorder};
 use jueony_editor_native::{TablePageBreak, TablePagination};
 
 use crate::dialog_presets as presets;
@@ -32,7 +34,7 @@ const CANCEL: u16 = IDCANCEL.0 as u16;
 
 /// Each tab owns 200 control IDs from here: 4000 기본, 4200 여백/캡션, 4400 테두리, 4600 배경, 4800 표.
 const FIRST_TAB: u16 = 4000;
-pub(crate) const TABS: [&str; 5] = ["기본", "여백/캡션", "테두리", "배경", "표"];
+pub(crate) const TABS: [&str; 6] = ["기본", "여백/캡션", "테두리", "배경", "표", "셀"];
 
 // 기본
 const WIDTH: u16 = 4003;
@@ -67,10 +69,15 @@ const OUTER_LEFT: u16 = 4210;
 const OUTER_RIGHT: u16 = 4211;
 const OUTER_TOP: u16 = 4212;
 const OUTER_BOTTOM: u16 = 4213;
-/// The nine caption places, row by row; the centre is 캡션 없음 and only 아래 can be made.
+/// The nine caption places, row by row; the centre is 캡션 없음.
 const CAPTION_FIRST: u16 = 4230;
 const CAPTION_NONE: u16 = CAPTION_FIRST + 4;
 const CAPTION_BELOW: u16 = CAPTION_FIRST + 7;
+const CAPTION_SIZE: u16 = 4241;
+const CAPTION_GAP: u16 = 4243;
+const CAPTION_WIDE: u16 = 4244;
+/// The engine's caption place (0 위, 1 아래, 2–4 왼쪽, 5–7 오른쪽) of each of the nine buttons.
+const CAPTION_PLACES: [Option<u8>; 9] = [Some(2), Some(0), Some(5), Some(3), None, Some(6), Some(4), Some(1), Some(7)];
 // 테두리: 셀 간격, which also lets the table's own border show.
 const SPACING_ON: u16 = 4401;
 const SPACING: u16 = 4402;
@@ -190,6 +197,23 @@ const PAD_LEFT: u16 = 4820;
 const PAD_RIGHT: u16 = 4821;
 const PAD_TOP: u16 = 4822;
 const PAD_BOTTOM: u16 = 4823;
+/// 자동으로 나뉜 표의 경계선 설정 with its 종류, 굵기 and 색.
+const BREAK_LINE: u16 = 4814;
+const BREAK_KIND: u16 = 4831;
+const BREAK_WIDTH: u16 = 4833;
+const BREAK_COLOUR: u16 = 4835;
+// 셀
+const CELL_SIZE_ON: u16 = 5001;
+const CELL_WIDTH: u16 = 5003;
+const CELL_HEIGHT: u16 = 5005;
+const CELL_PADDING_ON: u16 = 5010;
+const CELL_PADDING: [u16; 4] = [5012, 5014, 5016, 5018];
+const CELL_SINGLE: u16 = 5021;
+const CELL_PROTECT: u16 = 5022;
+const CELL_HEADER: u16 = 5023;
+const CELL_VERTICAL: u16 = 5031;
+const CELL_FIELD: u16 = 5041;
+const CELL_EDITABLE: u16 = 5042;
 
 const fn off_field(id: u16, rect: [i32; 4], unit: &'static str) -> Control {
     Control { id, kind: Kind::Field, rect, text: "", enabled: false, unit }
@@ -202,7 +226,7 @@ static DECOR: [Decor; 2] = [
     Decor::Frame([16, 40, 549, 589]),
 ];
 
-static CONTROLS: [Control; 152] = {
+static CONTROLS: [Control; 190] = {
     let [settings_label, settings_combo, settings_button] = hd::settings_row(638, 668);
     [
         c(APPLY, Kind::DefaultButton, [576, 11, 80, 28], "설정(&D)"),
@@ -268,20 +292,20 @@ static CONTROLS: [Control; 152] = {
         field(OUTER_BOTTOM, [238, 112, 50, 18], "mm"),
         c(OUTER_BOTTOM + SPIN, Kind::Spin, [315, 108, 15, 25], ""),
         c(4205, Kind::Section, [29, 139, 521, 16], "캡션"),
-        off(CAPTION_FIRST, Kind::OwnerButton, [44, 164, 44, 44], "↖"),
-        off(CAPTION_FIRST + 1, Kind::OwnerButton, [94, 164, 44, 44], "↑"),
-        off(CAPTION_FIRST + 2, Kind::OwnerButton, [144, 164, 44, 44], "↗"),
-        off(CAPTION_FIRST + 3, Kind::OwnerButton, [44, 214, 44, 44], "←"),
+        c(CAPTION_FIRST, Kind::OwnerButton, [44, 164, 44, 44], "↖"),
+        c(CAPTION_FIRST + 1, Kind::OwnerButton, [94, 164, 44, 44], "↑"),
+        c(CAPTION_FIRST + 2, Kind::OwnerButton, [144, 164, 44, 44], "↗"),
+        c(CAPTION_FIRST + 3, Kind::OwnerButton, [44, 214, 44, 44], "←"),
         c(CAPTION_NONE, Kind::OwnerButton, [94, 214, 44, 44], "없음"),
-        off(CAPTION_FIRST + 5, Kind::OwnerButton, [144, 214, 44, 44], "→"),
-        off(CAPTION_FIRST + 6, Kind::OwnerButton, [44, 264, 44, 44], "↙"),
+        c(CAPTION_FIRST + 5, Kind::OwnerButton, [144, 214, 44, 44], "→"),
+        c(CAPTION_FIRST + 6, Kind::OwnerButton, [44, 264, 44, 44], "↙"),
         c(CAPTION_BELOW, Kind::OwnerButton, [94, 264, 44, 44], "↓"),
-        off(CAPTION_FIRST + 8, Kind::OwnerButton, [144, 264, 44, 44], "↘"),
+        c(CAPTION_FIRST + 8, Kind::OwnerButton, [144, 264, 44, 44], "↘"),
         c(4240, Kind::Label, [208, 164, 22, 24], "크기"),
-        off_field(4241, [287, 167, 70, 18], "mm"),
+        field(CAPTION_SIZE, [287, 167, 70, 18], "mm"),
         c(4242, Kind::Label, [208, 194, 74, 24], "개체와의 간격"),
-        off_field(4243, [287, 197, 70, 18], "mm"),
-        off(4244, Kind::Check, [208, 228, 170, 18], "여백 부분까지 너비 확대"),
+        field(CAPTION_GAP, [287, 197, 70, 18], "mm"),
+        c(CAPTION_WIDE, Kind::Check, [208, 228, 170, 18], "여백 부분까지 너비 확대"),
         off(4245, Kind::Check, [208, 252, 110, 18], "한 줄로 입력"),
         // 테두리: a whole table's own border needs 셀 간격, which Jueony cannot set yet.
         c(4400, Kind::Section, [29, 54, 521, 16], "테두리"),
@@ -346,7 +370,13 @@ static CONTROLS: [Control; 152] = {
         c(BREAK_CELL, Kind::OwnerButton, [130, 109, 80, 64], "셀 단위로\n나눔"),
         c(BREAK_NONE, Kind::OwnerButton, [216, 109, 80, 64], "나누지 않음"),
         c(REPEAT, Kind::Check, [44, 179, 140, 18], "제목 줄 자동 반복"),
-        off(4814, Kind::Check, [44, 203, 220, 18], "자동으로 나뉜 표의 경계선 설정"),
+        c(BREAK_LINE, Kind::Check, [44, 203, 220, 18], "자동으로 나뉜 표의 경계선 설정"),
+        c(4830, Kind::Label, [64, 227, 24, 24], "종류"),
+        c(BREAK_KIND, Kind::Combo, [92, 227, 127, 24], ""),
+        c(4832, Kind::Label, [64, 257, 24, 24], "굵기"),
+        c(BREAK_WIDTH, Kind::Combo, [92, 257, 127, 24], ""),
+        c(4834, Kind::Label, [64, 287, 24, 24], "색"),
+        c(BREAK_COLOUR, Kind::OwnerButton, [92, 287, 127, 24], "색"),
         c(4815, Kind::Section, [29, 317, 521, 16], "모든 셀의 안 여백"),
         c(4816, Kind::Label, [44, 342, 40, 24], "왼쪽"),
         field(PAD_LEFT, [88, 345, 50, 18], "mm"),
@@ -360,6 +390,39 @@ static CONTROLS: [Control; 152] = {
         c(4819, Kind::Label, [194, 372, 40, 24], "아래쪽"),
         field(PAD_BOTTOM, [238, 375, 50, 18], "mm"),
         c(PAD_BOTTOM + SPIN, Kind::Spin, [315, 371, 15, 25], ""),
+        // 셀: the cell block or the caret's cell.
+        c(5000, Kind::Section, [29, 54, 521, 16], "셀 크기"),
+        c(CELL_SIZE_ON, Kind::Check, [44, 79, 110, 18], "셀 크기 적용"),
+        c(5002, Kind::Label, [64, 103, 40, 24], "너비"),
+        field(CELL_WIDTH, [108, 106, 70, 18], "mm"),
+        c(5004, Kind::Label, [214, 103, 40, 24], "높이"),
+        field(CELL_HEIGHT, [258, 106, 70, 18], "mm"),
+        c(5006, Kind::Section, [29, 139, 521, 16], "안 여백"),
+        c(CELL_PADDING_ON, Kind::Check, [44, 164, 110, 18], "안 여백 지정"),
+        c(5011, Kind::Label, [64, 188, 40, 24], "왼쪽"),
+        field(CELL_PADDING[0], [108, 191, 50, 18], "mm"),
+        c(CELL_PADDING[0] + SPIN, Kind::Spin, [185, 187, 15, 25], ""),
+        c(5013, Kind::Label, [64, 218, 40, 24], "오른쪽"),
+        field(CELL_PADDING[1], [108, 221, 50, 18], "mm"),
+        c(CELL_PADDING[1] + SPIN, Kind::Spin, [185, 217, 15, 25], ""),
+        c(5015, Kind::Label, [214, 188, 40, 24], "위쪽"),
+        field(CELL_PADDING[2], [258, 191, 50, 18], "mm"),
+        c(CELL_PADDING[2] + SPIN, Kind::Spin, [335, 187, 15, 25], ""),
+        c(5017, Kind::Label, [214, 218, 40, 24], "아래쪽"),
+        field(CELL_PADDING[3], [258, 221, 50, 18], "mm"),
+        c(CELL_PADDING[3] + SPIN, Kind::Spin, [335, 217, 15, 25], ""),
+        c(5020, Kind::Section, [29, 254, 521, 16], "속성"),
+        c(CELL_SINGLE, Kind::Check, [44, 279, 110, 18], "한 줄로 입력"),
+        c(CELL_PROTECT, Kind::Check, [44, 303, 110, 18], "셀 보호"),
+        c(CELL_HEADER, Kind::Check, [44, 327, 110, 18], "제목 셀"),
+        c(5030, Kind::Section, [29, 356, 521, 16], "세로 정렬"),
+        c(CELL_VERTICAL, Kind::Radio, [44, 381, 60, 18], "위"),
+        c(CELL_VERTICAL + 1, Kind::Radio, [120, 381, 70, 18], "가운데"),
+        c(CELL_VERTICAL + 2, Kind::Radio, [210, 381, 60, 18], "아래"),
+        c(5035, Kind::Section, [29, 410, 521, 16], "필드"),
+        c(5040, Kind::Label, [44, 435, 60, 24], "필드 이름"),
+        field(CELL_FIELD, [108, 438, 260, 18], ""),
+        c(CELL_EDITABLE, Kind::Check, [44, 468, 190, 18], "양식 모드에서 편집 가능"),
         settings_label, settings_combo, settings_button,
     ]
 };
@@ -372,7 +435,9 @@ fn tab_of(id: u16) -> Option<usize> {
 
 struct Choices {
     tab: Cell<usize>,
-    caption: Cell<bool>,
+    /// The caption place (0 위 … 7 오른쪽 아래); `None` for 캡션 없음.
+    caption: Cell<Option<u8>>,
+    break_colour: Cell<[u8; 3]>,
     page_break: Cell<TablePageBreak>,
     fill: Cell<[u8; 3]>,
     /// 무늬 색 over the fill.
@@ -394,20 +459,37 @@ thread_local! {
     static DESCRIPTION: RefCell<Option<String>> = const { RefCell::new(None) };
     /// A picture file chosen with 그림 선택, not yet in the document.
     static PICTURE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    /// The caption and the cells the dialog opened on, and the edits 설정 makes of them.
+    static PARTS: RefCell<(Option<CaptionPlace>, Option<CellsState>)> = const { RefCell::new((None, None)) };
+    static PART_EDITS: RefCell<(Option<CaptionEdit>, Vec<CellsEdit>)> = const { RefCell::new((None, Vec::new())) };
+}
+
+/// What 설정 chose: the table's settings, and what changed of 개체 설명문, the picture, the caption
+/// and the cells.
+pub(crate) struct Edited {
+    pub(crate) properties: TableProperties,
+    pub(crate) description: Option<String>,
+    pub(crate) picture: Option<Vec<u8>>,
+    pub(crate) caption: Option<CaptionEdit>,
+    pub(crate) cells: Vec<CellsEdit>,
 }
 
 /// Shows 표/셀 속성 on `tab` (0 기본 for P, 2 테두리 for L, 3 배경 for C); returns the settings to
 /// apply with the new 개체 설명문 when it changed, or None when cancelled.
 /// Also gives back a picture file chosen for 그림, when 그림 stays ticked.
-#[allow(clippy::type_complexity)]
 pub(crate) fn edit(
-    owner: HWND, tab: usize, current: TableProperties, description: Option<String>,
-) -> Option<(TableProperties, Option<String>, Option<Vec<u8>>)> {
+    owner: HWND, tab: usize, current: TableProperties, description: Option<String>, caption: Option<CaptionPlace>, cells: Option<CellsState>,
+) -> Option<Edited> {
+    let break_colour = cells.as_ref().and_then(|cells| cells.break_line).map_or([0; 3], |line| line.color);
+    let caption_place = caption.map(|caption| caption.place);
+    PARTS.set((caption, cells));
+    PART_EDITS.set((None, Vec::new()));
     DESCRIPTION.set(description.clone());
     PICTURE.set(None);
     let choices = Choices {
         tab: Cell::new(tab.min(TABS.len() - 1)),
-        caption: Cell::new(current.caption),
+        caption: Cell::new(caption_place),
+        break_colour: Cell::new(break_colour),
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
         pattern_colour: Cell::new(current.pattern.map_or([0, 0, 0], |(_, colour)| colour)),
@@ -431,7 +513,11 @@ pub(crate) fn edit(
     let edited = DESCRIPTION.take();
     let changed = edited.filter(|text| Some(text) != description.as_ref());
     let picture = PICTURE.take();
-    RESULT.take().map(|chosen| (chosen, changed, picture.filter(|_| chosen.picture.is_some())))
+    PARTS.set((None, None));
+    let (caption, cells) = PART_EDITS.take();
+    RESULT.take().map(|chosen| Edited {
+        properties: chosen, description: changed, picture: picture.filter(|_| chosen.picture.is_some()), caption, cells,
+    })
 }
 
 /// A length in HWP units as the field shows it: millimetres to two places, as Hangul does.
@@ -454,7 +540,7 @@ fn set_text(window: HWND, id: u16, text: &str) {
 
 fn text(window: HWND, id: u16) -> String {
     let Ok(control) = (unsafe { GetDlgItem(Some(window), i32::from(id)) }) else { return String::new() };
-    let mut buffer = [0_u16; 64];
+    let mut buffer = [0_u16; 300];
     let length = unsafe { GetWindowTextW(control, &mut buffer) } as usize;
     String::from_utf16_lossy(&buffer[..length])
 }
@@ -483,14 +569,16 @@ const PRESETS: &str = "table-property";
 /// the placement it greys, a 유형 before the 형태 and fields it fills, 채우기 last since a 무늬 or a
 /// 유형 turns it on). The table's size, 개체 설명문 and picture belong to that table and are left out;
 /// the colours are kept by `preset_colours`.
-pub(crate) const KEPT: [presets::Kept; 56] = [
+pub(crate) const KEPT: [presets::Kept; 63] = [
     (SIZE_LOCK, "size_lock"), (TREAT, "treat_as_char"),
     (WRAP_FIRST, "wrap.square"), (WRAP_FIRST + 1, "wrap.top_and_bottom"), (WRAP_FIRST + 2, "wrap.in_front"), (WRAP_FIRST + 3, "wrap.behind"),
     (TEXT_FLOW, "text_flow"), (HORZ_RELATIVE, "horizontal.relative"), (HORZ_ALIGN, "horizontal.align"), (HORZ_OFFSET, "horizontal.offset"),
     (VERT_RELATIVE, "vertical.relative"), (VERT_ALIGN, "vertical.align"), (VERT_OFFSET, "vertical.offset"),
     (RESTRICT, "restrict_to_page"), (OVERLAP, "allow_overlap"), (KEEP, "keep_with_anchor"), (NUMBERING, "numbering"), (OBJECT_LOCK, "protect"),
     (OUTER_LEFT, "outer.left"), (OUTER_RIGHT, "outer.right"), (OUTER_TOP, "outer.top"), (OUTER_BOTTOM, "outer.bottom"),
-    (CAPTION_NONE, "caption.none"), (CAPTION_BELOW, "caption.below"),
+    (CAPTION_NONE, "caption.none"), (CAPTION_BELOW, "caption.below"), (CAPTION_FIRST, "caption.left_top"), (CAPTION_FIRST + 1, "caption.above"),
+    (CAPTION_FIRST + 2, "caption.right_top"), (CAPTION_FIRST + 3, "caption.left_middle"), (CAPTION_FIRST + 5, "caption.right_middle"),
+    (CAPTION_FIRST + 6, "caption.left_bottom"), (CAPTION_FIRST + 8, "caption.right_bottom"),
     (SPACING_ON, "spacing_on"), (SPACING, "spacing"), (BORDER_KIND, "border.kind"), (BORDER_WIDTH, "border.width"),
     (PATTERN_KIND, "pattern.kind"), (GRAD_PRESET, "gradient.type"),
     (4626, "gradient.shape.stripe"), (4627, "gradient.shape.circle"), (4628, "gradient.shape.square"), (4629, "gradient.shape.cone"),
@@ -542,8 +630,7 @@ fn apply_preset_values(window: HWND, values: &presets::Values, choices: &Choices
 
 fn selected(id: u16, choices: &Choices) -> bool {
     match id {
-        CAPTION_NONE => !choices.caption.get(),
-        CAPTION_BELOW => choices.caption.get(),
+        id if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) => choices.caption.get() == CAPTION_PLACES[usize::from(id - CAPTION_FIRST)],
         BREAK_ROW => choices.page_break.get() == TablePageBreak::Row,
         BREAK_CELL => choices.page_break.get() == TablePageBreak::Cell,
         BREAK_NONE => choices.page_break.get() == TablePageBreak::None,
@@ -567,7 +654,7 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
         let _ = DeleteObject(HGDIOBJ(white.0));
         if swatch(id) {
             let inner = RECT { left: item.rcItem.left + 3, top: item.rcItem.top + 3, right: item.rcItem.right - 3, bottom: item.rcItem.bottom - 3 };
-            let colour = if disabled { [225, 225, 225] } else if id == GRAD_START { choices.gradient_start.get() } else if id == GRAD_END { choices.gradient_end.get() } else if id == PATTERN { choices.pattern_colour.get() } else if id == BORDER_COLOUR { choices.border_colour.get() } else { choices.fill.get() };
+            let colour = if disabled { [225, 225, 225] } else if id == GRAD_START { choices.gradient_start.get() } else if id == GRAD_END { choices.gradient_end.get() } else if id == PATTERN { choices.pattern_colour.get() } else if id == BORDER_COLOUR { choices.border_colour.get() } else if id == BREAK_COLOUR { choices.break_colour.get() } else { choices.fill.get() };
             let fill = CreateSolidBrush(colour_ref(colour));
             FillRect(item.hDC, &inner, fill);
             let _ = DeleteObject(HGDIOBJ(fill.0));
@@ -599,7 +686,7 @@ fn draw(item: &DRAWITEMSTRUCT, choices: &Choices) {
 
 /// The buttons drawn as a colour swatch.
 fn swatch(id: u16) -> bool {
-    matches!(id, FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END)
+    matches!(id, FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END | BREAK_COLOUR)
 }
 
 /// A small picture of a 형태: grey steps as stripes, rings, nested squares or a fan.
@@ -648,6 +735,7 @@ fn fill_lengths(window: HWND, ids: [u16; 4], lengths: Option<[i16; 4]>) {
 }
 
 fn fill_fields(window: HWND, current: &TableProperties) {
+    PARTS.with_borrow(|(caption, cells)| fill_parts(window, *caption, cells.as_ref()));
     fill_lengths(window, OUTER, current.outer);
     fill_lengths(window, PADDING, current.padding);
     let _ = unsafe { CheckRadioButton(window, i32::from(FILL_NONE), i32::from(FILL_GRADIENT),
@@ -702,6 +790,157 @@ fn fill_fields(window: HWND, current: &TableProperties) {
             },
         }
     }
+}
+
+fn check(window: HWND, id: u16, on: bool) {
+    let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
+}
+
+fn is_checked(window: HWND, id: u16) -> bool {
+    (unsafe { IsDlgButtonChecked(window, i32::from(id)) }) == BST_CHECKED.0
+}
+
+fn enable(window: HWND, ids: &[u16], on: bool) {
+    for id in ids {
+        if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(*id)) } {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(control, on) };
+        }
+    }
+}
+
+/// 크기 is a side caption's; 간격 and 너비 확대 need a caption.
+fn enable_caption(window: HWND, place: Option<u8>) {
+    enable(window, &[4240, CAPTION_SIZE], place.is_some_and(|place| place >= 2));
+    enable(window, &[4242, CAPTION_GAP], place.is_some());
+    enable(window, &[CAPTION_WIDE], place.is_some_and(|place| place < 2));
+}
+
+fn enable_break_line(window: HWND) {
+    enable(window, &[4830, BREAK_KIND, 4832, BREAK_WIDTH, 4834, BREAK_COLOUR], is_checked(window, BREAK_LINE));
+}
+
+fn enable_cells(window: HWND) {
+    enable(window, &[5002, CELL_WIDTH, 5004, CELL_HEIGHT], is_checked(window, CELL_SIZE_ON));
+    for id in CELL_PADDING {
+        enable(window, &[id - 1, id, id + SPIN], is_checked(window, CELL_PADDING_ON));
+    }
+}
+
+/// The caption, 나뉜 표의 경계선 and 셀 tab controls.
+fn fill_parts(window: HWND, caption: Option<CaptionPlace>, cells: Option<&CellsState>) {
+    // Hangul's first 크기 and 간격: 30 mm and 3 mm.
+    let caption_or = caption.unwrap_or(CaptionPlace { place: 1, width: 8504, gap: 850, wide: false });
+    set_text(window, CAPTION_SIZE, &length_text(jueony_editor_native::PageLength(caption_or.width)));
+    set_text(window, CAPTION_GAP, &mm_text(caption_or.gap));
+    check(window, CAPTION_WIDE, caption_or.wide);
+    enable_caption(window, caption.map(|caption| caption.place));
+    let Some(cells) = cells else {
+        let first = FIRST_TAB + 1000;
+        for control in CONTROLS.iter().filter(|control| control.id >= first && control.id < first + 200) {
+            enable(window, &[control.id], false);
+        }
+        return enable(window, &[BREAK_LINE, 4830, BREAK_KIND, 4832, BREAK_WIDTH, 4834, BREAK_COLOUR], false);
+    };
+    let line = cells.break_line.unwrap_or(TableBorder { kind: 1, width: 1, color: [0; 3] });
+    check(window, BREAK_LINE, cells.break_line.is_some());
+    hd::fill_combo(window, BREAK_KIND, &BORDER_KINDS, usize::from(line.kind));
+    hd::fill_combo(window, BREAK_WIDTH, &BORDER_WIDTHS, usize::from(line.width));
+    enable_break_line(window);
+    enable(window, &[BREAK_LINE], cells.break_line_known);
+    let (width, height) = cells.size;
+    set_text(window, CELL_WIDTH, &length_text(jueony_editor_native::PageLength(width)));
+    set_text(window, CELL_HEIGHT, &length_text(jueony_editor_native::PageLength(height)));
+    let own = cells.settings.padding.flatten();
+    check(window, CELL_PADDING_ON, own.is_some());
+    for (id, length) in CELL_PADDING.into_iter().zip(own.or(cells.margins.inner).unwrap_or_default()) {
+        set_text(window, id, &mm_text(length));
+    }
+    let settings = &cells.settings;
+    for (id, on) in [(CELL_SINGLE, settings.single_line), (CELL_PROTECT, settings.protect), (CELL_HEADER, settings.header),
+        (CELL_EDITABLE, settings.editable_in_form)]
+    {
+        check(window, id, on.unwrap_or(false));
+    }
+    let vertical = u16::from(settings.vertical.unwrap_or(0).min(2));
+    let _ = unsafe { CheckRadioButton(window, i32::from(CELL_VERTICAL), i32::from(CELL_VERTICAL + 2), i32::from(CELL_VERTICAL + vertical)) };
+    set_text(window, CELL_FIELD, settings.field_name.as_deref().unwrap_or(""));
+    enable_cells(window);
+}
+
+/// What changed of the caption and the cells; the first field that does not read is named.
+fn read_parts(window: HWND, choices: &Choices) -> Result<(Option<CaptionEdit>, Vec<CellsEdit>), u16> {
+    PARTS.with_borrow(|(before, cells)| {
+        let caption = match (choices.caption.get(), before) {
+            (None, None) => None,
+            (None, Some(_)) => Some(CaptionEdit::Remove),
+            (Some(place), before) => {
+                let shown = before.unwrap_or(CaptionPlace { place, width: 8504, gap: 850, wide: false });
+                let width = length_in(window, CAPTION_SIZE, shown.width)?;
+                let gap = text(window, CAPTION_GAP);
+                // 개체와의 간격 may be negative, as in Hangul.
+                let gap = if gap.trim() == mm_text(shown.gap) {
+                    shown.gap
+                } else {
+                    let (sign, size) = gap.trim().strip_prefix('-').map_or((1, gap.trim()), |size| (-1, size));
+                    mm_units(size).ok_or(CAPTION_GAP)? * sign
+                };
+                let wanted = CaptionPlace { place, width, gap, wide: is_checked(window, CAPTION_WIDE) };
+                (Some(wanted) != *before).then_some(CaptionEdit::Setting(wanted))
+            }
+        };
+        let Some(state) = cells else { return Ok((caption, Vec::new())) };
+        let mut edits = Vec::new();
+        if state.break_line_known {
+            let choice = |id: u16| hd::combo_selection(window, id).and_then(|index| u8::try_from(index).ok()).unwrap_or(0);
+            let wanted = is_checked(window, BREAK_LINE)
+                .then(|| TableBorder { kind: choice(BREAK_KIND), width: choice(BREAK_WIDTH), color: choices.break_colour.get() });
+            if wanted != state.break_line {
+                edits.push(CellsEdit::BreakLine(wanted));
+            }
+        }
+        let mut settings = CellSettings::default();
+        if is_checked(window, CELL_SIZE_ON) {
+            let wanted = (length_in(window, CELL_WIDTH, state.size.0)?, length_in(window, CELL_HEIGHT, state.size.1)?);
+            settings.width = (wanted.0 != state.size.0 || state.several).then_some(wanted.0);
+            settings.height = (wanted.1 != state.size.1 || state.several).then_some(wanted.1);
+        }
+        let shown = state.settings.padding.flatten().or(state.margins.inner);
+        let padding = if is_checked(window, CELL_PADDING_ON) {
+            let mut lengths = [0; 4];
+            for (index, id) in CELL_PADDING.into_iter().enumerate() {
+                let typed = text(window, id);
+                let same = shown.map(|shown| shown[index]).filter(|&length| mm_text(length) == typed.trim());
+                lengths[index] = same.or_else(|| mm_units(&typed)).ok_or(id)?;
+            }
+            Some(lengths)
+        } else {
+            None
+        };
+        let now = &state.settings;
+        settings.padding = (Some(padding) != now.padding).then_some(padding);
+        let flag = |id: u16, now: Option<bool>| { let on = is_checked(window, id); (Some(on) != now).then_some(on) };
+        settings.single_line = flag(CELL_SINGLE, now.single_line);
+        settings.protect = flag(CELL_PROTECT, now.protect);
+        settings.header = flag(CELL_HEADER, now.header);
+        settings.editable_in_form = flag(CELL_EDITABLE, now.editable_in_form);
+        let vertical = (0..3).find(|step| is_checked(window, CELL_VERTICAL + step)).map(|step| step as u8);
+        settings.vertical = vertical.filter(|_| vertical != now.vertical);
+        let name = text(window, CELL_FIELD).trim().to_owned();
+        settings.field_name = (Some(&name) != now.field_name.as_ref()).then_some(name);
+        if settings != CellSettings::default() {
+            edits.push(CellsEdit::Settings(settings));
+        }
+        Ok((caption, edits))
+    })
+}
+
+/// A length field; one left as shown keeps its exact length.
+fn length_in(window: HWND, id: u16, shown: u32) -> Result<u32, u16> {
+    let typed = text(window, id);
+    if typed.trim() == length_text(jueony_editor_native::PageLength(shown)) {
+        return Ok(shown);
+    }
+    crate::page_setup_dialog::parse_mm(typed.trim().trim_end_matches("mm").trim()).map(|length| length.0).ok_or(id)
 }
 
 /// A table length in millimetres to two places, as Hangul shows 너비 and 높이.
@@ -827,7 +1066,8 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
         outer,
         padding,
         pagination: current.pagination.map(|_| TablePagination { page_break, header_rows, repeat_header: repeat }),
-        caption: choices.caption.get(),
+        // The caption and the cells go with `read_parts`.
+        caption: current.caption,
         fill: coloured.then(|| choices.fill.get()),
         pattern: hd::combo_selection(window, PATTERN_KIND).and_then(|kind| u8::try_from(kind).ok())
             .filter(|&kind| coloured && kind > 0).map(|kind| (kind, choices.pattern_colour.get())),
@@ -1010,7 +1250,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if message == WM_DRAWITEM {
         let item = unsafe { &*(parameter.0 as *const DRAWITEMSTRUCT) };
         let id = item.CtlID as u16;
-        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END)
+        if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) || (WRAP_FIRST..WRAP_FIRST + 4).contains(&id) || matches!(id, BREAK_ROW | BREAK_CELL | BREAK_NONE | FACE | PATTERN | BORDER_COLOUR | GRAD_START | GRAD_END | BREAK_COLOUR)
             || GRAD_SHAPES.iter().any(|(shape, _)| *shape == id)
         {
             CURRENT.with_borrow(|current| {
@@ -1086,8 +1326,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     CANCEL => {
                         let _ = unsafe { EndDialog(window, CANCEL as isize) };
                     }
-                    APPLY => match read(window, current, choices) {
-                        Ok(chosen) => {
+                    APPLY => match read(window, current, choices).and_then(|chosen| read_parts(window, choices).map(|parts| (chosen, parts))) {
+                        Ok((chosen, parts)) => {
+                            PART_EDITS.set(parts);
                             RESULT.set(Some(chosen));
                             let _ = unsafe { EndDialog(window, APPLY as isize) };
                         }
@@ -1102,13 +1343,19 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                             }
                         }
                     },
-                    CAPTION_NONE | CAPTION_BELOW => {
-                        // A caption once made is not taken away here: Jueony cannot remove one yet.
-                        if id == CAPTION_BELOW || !current.caption {
-                            choices.caption.set(id == CAPTION_BELOW);
-                            repaint(window, &[CAPTION_NONE, CAPTION_BELOW]);
+                    id if (CAPTION_FIRST..CAPTION_FIRST + 9).contains(&id) => {
+                        choices.caption.set(CAPTION_PLACES[usize::from(id - CAPTION_FIRST)]);
+                        repaint(window, &[0, 1, 2, 3, 4, 5, 6, 7, 8].map(|step| CAPTION_FIRST + step));
+                        enable_caption(window, choices.caption.get());
+                    }
+                    BREAK_LINE => enable_break_line(window),
+                    BREAK_COLOUR => {
+                        if let Some(colour) = pick_under(window, BREAK_COLOUR) {
+                            choices.break_colour.set(colour);
+                            repaint(window, &[BREAK_COLOUR]);
                         }
                     }
+                    CELL_SIZE_ON | CELL_PADDING_ON => enable_cells(window),
                     BREAK_ROW | BREAK_CELL | BREAK_NONE => {
                         choices.page_break.set(match id {
                             BREAK_ROW => TablePageBreak::Row,

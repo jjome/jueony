@@ -276,7 +276,10 @@ impl Preview {
     /// it reading Hangul's default, 표, 그림 or 수식 by the object's 번호 종류 and its number.
     pub(crate) fn insert_caption(&mut self) -> Result<(), DocumentError> {
         let object = self.caption_target().ok_or(DocumentError::Unsupported)?;
-        let version = self.editor.create_object_caption(self.version, object, "")?;
+        if self.editor.caption_state(self.version, object)?.is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        let version = self.editor.edit_caption(self.version, object, &jueony_editor_native::cell_looks::CaptionEdit::Place(1))?;
         self.cancel_pending_input();
         self.box_selection = None;
         self.clear_pointer_object_focus();

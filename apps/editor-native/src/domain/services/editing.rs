@@ -34,6 +34,8 @@ pub(crate) mod form_fill_edits;
 mod character_style_definition;
 #[path = "gallery_before_save.rs"]
 mod gallery_before_save;
+#[path = "cell_looks_edits.rs"]
+mod cell_looks_edits;
 // 문단 번호, 글머리표 and 개요 over a block as one edit.
 #[path = "paragraph_list_edits.rs"]
 mod paragraph_list_edits;

@@ -30,6 +30,8 @@ type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <Rhwp
 
 #[path = "host_recipe_extension.rs"]
 mod recipe_extension;
+#[path = "host_cell_looks.rs"]
+mod cell_looks;
 #[path = "host_form_fill.rs"]
 mod form_fill;
 // N012: stored character style link and definition edits.

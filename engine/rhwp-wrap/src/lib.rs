@@ -25,6 +25,7 @@ pub use rhwp::presentation::{
 mod rhwp;
 pub use rhwp::ReadBodySectionSpan;
 pub use rhwp::control_codes::CONTROL_CODE_KINDS;
+pub use rhwp::{CaptionEdit, CaptionPlace, CellDiagonal, CellFill, CellLook, CellSettings, CellsAt, CellsEdit, CellsState, GalleryPart, TableGallery, TableMargins};
 pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget, FlatTableForm, BodyOleObject, OleFrame, FormSourceParagraph, FieldInput, LocalMoment, date_code_text, ContentsMarks, MailMergeField, TableBorder, TableFlip, TableGradient, PageBorderEntry, PageBorderLine, PageBorderSetting, PageFill, PageFillPicture, TablePlacementState, TablePosition};
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::DocumentSummary;
@@ -4035,6 +4036,21 @@ impl Document {
         self.inner.create_table_caption(table, text)
     }
 
+    /// Where an object's caption stands; `None` without one.
+    pub fn caption_place(&self, object: BodyObjectAddress) -> Result<Option<CaptionPlace>, EditDocumentError> {
+        self.inner.caption_place(object)
+    }
+
+    /// The caption's paragraphs with their automatic numbers in them.
+    pub fn caption_lines(&self, object: BodyObjectAddress) -> Result<Vec<String>, EditDocumentError> {
+        self.inner.caption_lines(object)
+    }
+
+    /// Makes, moves, numbers, rewrites or takes away an object's caption; false when nothing changed.
+    pub fn edit_caption(&mut self, object: BodyObjectAddress, edit: &CaptionEdit) -> Result<bool, EditDocumentError> {
+        self.inner.edit_caption(object, edit)
+    }
+
     /// 캡션 넣기 on a body table, picture, equation or drawn shape that has no caption: one
     /// paragraph under it in the 캡션 style. An empty `text` reads as Hangul's default, 표, 그림
     /// or 수식 by the object's 번호 종류 and its number among captions of that kind.
@@ -5072,6 +5088,16 @@ impl Document {
     /// Makes a table a label sheet: borderless cells that write from the top; false when it already was one.
     pub fn make_label_table(&mut self, table: TableAddress) -> Result<bool, EditDocumentError> {
         self.inner.make_label_table(table)
+    }
+
+    /// What a rectangle of cells looks like and how it is set.
+    pub fn cells_state(&self, at: &CellsAt) -> Result<CellsState, EditDocumentError> {
+        self.inner.cells_state(at)
+    }
+
+    /// 셀 테두리/배경, 셀 속성, 셀 정렬, 여백 and 표마당 on a rectangle of cells; false when nothing changed.
+    pub fn edit_cells(&mut self, at: &CellsAt, edits: &[CellsEdit]) -> Result<bool, EditDocumentError> {
+        self.inner.edit_cells_together(at, edits)
     }
 
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.

@@ -81,8 +81,16 @@ impl Preview {
         let Some(page) = self.page() else { return 0 };
         let index = page.index;
         let area = (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
-        let chosen: Vec<(BodyObjectAddress, PageRect)> = self.box_page_objects().into_iter()
+        let mut chosen: Vec<(BodyObjectAddress, PageRect)> = self.box_page_objects().into_iter()
             .filter(|(_, bounds)| chosen_by_box(*bounds, area, partial)).collect();
+        // What is in a chosen table or box goes with it; inside one cell the objects there are chosen.
+        if chosen.iter().any(|(owner, _)| !owner.is_inner()) {
+            chosen.retain(|(owner, _)| !owner.is_inner());
+        } else {
+            let outer = |inner: PageRect, other: PageRect| inner != other && chosen_by_box(inner, (other.x, other.y, other.x + other.width, other.y + other.height), false);
+            let all = chosen.clone();
+            chosen.retain(|(_, bounds)| !all.iter().any(|(_, other)| outer(*bounds, *other)));
+        }
         let Some(&(last, _)) = chosen.last() else { return 0 };
         let caret = TextPosition { paragraph: last.anchor, byte: 0 };
         if self.set_pointer_selection(caret, caret).is_none() {
@@ -266,6 +274,7 @@ impl Preview {
                     _ => None,
                 }
             })
+            .or_else(|| self.chosen_inner_object())
             .or_else(|| self.cell_focus.map(|cell| {
                 let table = cell.caret.paragraph.table;
                 BodyObjectAddress { anchor: table.anchor, control: table.control }

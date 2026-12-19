@@ -1,6 +1,5 @@
 //! 캡션 on a body table, picture, equation or drawing object: its eight places, 캡션 없애기, 캡션
 //! 번호 넣기 as a number that counts by itself, 크기, 개체와의 간격 and 여백 부분까지 너비 확대.
-use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::table_caption_create::{CAPTION_FLAG, CAPTION_GAP, CAPTION_WIDTH, caption_slot, caption_slot_mut, numbering_kind};
 use super::*;
 use crate::{BodyObjectAddress, PageRange};
@@ -226,16 +225,14 @@ fn rewrite_line(paragraph: &mut Paragraph, wanted: &str) -> Result<bool, EditDoc
 impl EngineDocument {
     /// Where an object's caption stands; `None` for an object that has none.
     pub(crate) fn caption_place(&self, owner: BodyObjectAddress) -> Result<Option<CaptionPlace>, EditDocumentError> {
-        let control = body_paragraph(&self.core, owner.anchor).and_then(|host| host.controls.get(owner.control))
-            .ok_or(EditDocumentError::InvalidRange)?;
+        let control = super::inner_address::object_control(&self.core, owner).ok_or(EditDocumentError::InvalidRange)?;
         let (_, caption) = caption_slot(control).ok_or(EditDocumentError::UnsupportedContent)?;
         Ok(caption.map(place_of))
     }
 
     /// The caption's paragraphs with their numbers in them.
     pub(crate) fn caption_lines(&self, owner: BodyObjectAddress) -> Result<Vec<String>, EditDocumentError> {
-        let control = body_paragraph(&self.core, owner.anchor).and_then(|host| host.controls.get(owner.control))
-            .ok_or(EditDocumentError::InvalidRange)?;
+        let control = super::inner_address::object_control(&self.core, owner).ok_or(EditDocumentError::InvalidRange)?;
         let (_, caption) = caption_slot(control).ok_or(EditDocumentError::UnsupportedContent)?;
         let caption = caption.ok_or(EditDocumentError::UnsupportedContent)?;
         Ok(caption.paragraphs.iter().map(|paragraph| shown_line(paragraph).0).collect())
@@ -247,8 +244,7 @@ impl EngineDocument {
         let BodyParagraph { section, paragraph } = owner.anchor;
         let original = self.core.document();
         let source = original.sections.get(section).ok_or(InvalidRange)?;
-        let host = source.paragraphs.get(paragraph).ok_or(InvalidRange)?;
-        let (common, current) = host.controls.get(owner.control).and_then(caption_slot).ok_or(InvalidRange)?;
+        let (common, current) = super::inner_address::object_control(&self.core, owner).and_then(caption_slot).ok_or(InvalidRange)?;
         let before = current.map(place_of);
         let wanted = match edit {
             CaptionEdit::Place(place) => Some(CaptionPlace { place: *place, ..before.unwrap_or(CaptionPlace { width: CAPTION_WIDTH, gap: CAPTION_GAP, ..CaptionPlace::default() }) }),
@@ -264,9 +260,8 @@ impl EngineDocument {
         if (wanted.is_some() && wanted == before) || (*edit == CaptionEdit::Remove && before.is_none()) {
             return Ok(false);
         }
-        if !raw_section_can_rebuild(source, &copy_section_model(source)) {
-            return Err(UnsupportedContent);
-        }
+        // A file whose records the engine writes otherwise keeps them but for what changes here.
+        let kept = super::modify_data::stored_before(&self.core, section)?;
         let texts: Vec<String> = source.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
         let mut staged = original.clone();
         let styles = &staged.doc_info.styles;
@@ -280,7 +275,7 @@ impl EngineDocument {
             line
         });
         let target = &mut staged.sections[section];
-        let control = target.paragraphs.get_mut(paragraph).and_then(|host| host.controls.get_mut(owner.control)).ok_or(InvalidRange)?;
+        let control = held_control(target.paragraphs.get_mut(paragraph).ok_or(InvalidRange)?, &owner.path()).ok_or(InvalidRange)?;
         let (word, number_type) = number_kind(control).ok_or(UnsupportedContent)?;
         {
             let (common, caption) = caption_slot_mut(control).ok_or(InvalidRange)?;
@@ -345,20 +340,45 @@ impl EngineDocument {
         };
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         self.core.set_document(staged);
-        let result = self.core.reflow_object_host_native(section, paragraph, owner.control).map_err(|_| EditFailed)
-            .and_then(|()| self.refit_split_table_for_caption(owner))
+        let laid_out = if owner.is_inner() {
+            super::inner_address::relayout_inner(&mut self.core, owner, true)
+        } else {
+            self.core.reflow_object_host_native(section, paragraph, owner.control).map_err(|_| EditFailed)
+                .and_then(|()| self.refit_split_table_for_caption(owner))
+        };
+        let result = laid_out
             .and_then(|()| {
                 let current = self.core.document().sections.get(section).ok_or(EditFailed)?;
                 let same_body = current.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter());
                 self.layout(PageRange(0..1)).map_err(|_| EditFailed)?;
                 (same_body && self.caption_place(owner)? == expected).then_some(()).ok_or(EditFailed)
             });
+        if result.is_ok() {
+            super::story_hidden_comment::keep_records(&mut self.core, section, kept.as_ref());
+        }
         if result.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
             return Err(RecoveryFailed);
         }
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         result.map(|()| true)
     }
+}
+
+/// The control at the end of `path`, whose first paragraph `paragraph` is.
+pub(super) fn held_control<'a>(mut paragraph: &'a mut Paragraph, path: &crate::ObjectPath) -> Option<&'a mut Control> {
+    for step in &path.steps {
+        let held = match paragraph.controls.get_mut(step.control)? {
+            Control::Table(table) => &mut table.cells.get_mut(step.cell)?.paragraphs,
+            Control::Shape(shape) => &mut shape.drawing_mut()?.text_box.as_mut()?.paragraphs,
+            Control::Header(story) => &mut story.paragraphs,
+            Control::Footer(story) => &mut story.paragraphs,
+            Control::Footnote(note) => &mut note.paragraphs,
+            Control::Endnote(note) => &mut note.paragraphs,
+            _ => return None,
+        };
+        paragraph = held.get_mut(step.paragraph)?;
+    }
+    paragraph.controls.get_mut(path.control)
 }
 
 /// Writes the caption bit into what a table and an equation keep beside the common attributes.

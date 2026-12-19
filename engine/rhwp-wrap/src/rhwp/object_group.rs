@@ -11,7 +11,8 @@ use ::rhwp::model::{
 };
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
-use super::{body_paragraph, EngineDocument};
+use super::page_objects::path_paragraph;
+use super::{body_paragraph, object_group_inner, EngineDocument};
 use crate::{AppliedEdit, BodyObjectAddress, BodyParagraph, EditDocumentError, Rect};
 
 /// HWPUNIT in one layout pixel (7200 per inch, 96 pixels per inch).
@@ -196,8 +197,15 @@ impl EngineDocument {
         &mut self, objects: &[BodyObjectAddress],
     ) -> Result<(AppliedEdit, BodyObjectAddress), EditDocumentError> {
         let mut targets: Vec<BodyObjectAddress> = objects.to_vec();
-        targets.sort_by_key(|object| (object.anchor.section, object.anchor.paragraph, object.control));
+        targets.sort_by_key(|object| {
+            let path = object.path();
+            (path.section, path.paragraph, super::inner_address::steps_of(&path), path.control)
+        });
         targets.dedup();
+        let inner = targets.iter().any(|object| object.is_inner());
+        if inner && !object_group_inner::together(&targets) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
         if targets.len() < 2 {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -207,8 +215,9 @@ impl EngineDocument {
         }
         let mut commons = Vec::with_capacity(targets.len());
         for object in &targets {
-            let paragraph = body_paragraph(&self.core, object.anchor).ok_or(EditDocumentError::InvalidRange)?;
-            let control = paragraph.controls.get(object.control).ok_or(EditDocumentError::InvalidRange)?;
+            let path = object.path();
+            let paragraph = path_paragraph(&self.core, &path).ok_or(EditDocumentError::InvalidRange)?;
+            let control = paragraph.controls.get(path.control).ok_or(EditDocumentError::InvalidRange)?;
             let common = groupable(control).ok_or(EditDocumentError::UnsupportedContent)?;
             if !paragraph.field_ranges.is_empty() {
                 return Err(EditDocumentError::UnsupportedContent);
@@ -220,7 +229,11 @@ impl EngineDocument {
             .map(|object| (object.anchor.section, object.anchor.paragraph, object.control)).collect();
         let mut placed = None;
         let mut paper = (0, 0);
-        for page in 0..self.core.page_count() {
+        if inner {
+            let (found, size) = object_group_inner::places(&self.core, &targets).ok_or(EditDocumentError::UnsupportedContent)?;
+            (placed, paper) = (Some(found), (units(size.0), units(size.1)));
+        }
+        for page in 0..if inner { 0 } else { self.core.page_count() } {
             let Ok(tree) = self.core.build_page_render_tree(page) else { continue };
             let mut found = vec![None; wanted.len()];
             collect_boxes(&tree.root, &wanted, &mut found);
@@ -278,8 +291,8 @@ impl EngineDocument {
         if vertical.start {
             changed.push(r#""vertAlign":"Top""#.to_string());
         }
-        let group = self.atomic_edit(|core| {
-            core.group_shapes_placed_native(section, &engine_targets, Some((horizontal.offset, vertical.offset, &children)))
+        let change = |core: &mut ::rhwp::DocumentCore, engine_targets: &[(usize, usize)]| -> Result<(), EditDocumentError> {
+            core.group_shapes_placed_native(section, engine_targets, Some((horizontal.offset, vertical.offset, &children)))
                 .map_err(|_| EditDocumentError::EditFailed)?;
             if !changed.is_empty() {
                 // The engine gave the group the first object's reference and alignment.
@@ -287,12 +300,20 @@ impl EngineDocument {
                     r#"{{{},"horzOffset":{},"vertOffset":{}}}"#,
                     changed.join(","), horizontal.offset as u32, vertical.offset as u32,
                 );
-                core.set_shape_properties_native(section, first.anchor.paragraph, first.control, &json)
+                core.set_shape_properties_native(section, first.anchor.paragraph, engine_targets[0].1, &json)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
             Ok(())
-        });
-        group?;
+        };
+        if inner {
+            let made = self.atomic_edit(|core| object_group_inner::lifted(core, &targets, |core, places| {
+                change(core, places)?;
+                Ok(vec![places[0].1])
+            }))?;
+            let group = *made.first().ok_or(EditDocumentError::EditFailed)?;
+            return Ok((AppliedEdit { changed: true, affected_from: first.anchor, insertion_end: None }, group));
+        }
+        self.atomic_edit(|core| change(core, &engine_targets))?;
         // The group takes the first object's place; the others before it in the same
         // paragraph are gone, and there is none before it.
         let address = BodyObjectAddress { anchor: first.anchor, control: first.control };
@@ -304,8 +325,9 @@ impl EngineDocument {
     pub(crate) fn ungroup_body_object(
         &mut self, object: BodyObjectAddress,
     ) -> Result<(AppliedEdit, Vec<BodyObjectAddress>), EditDocumentError> {
-        let paragraph = body_paragraph(&self.core, object.anchor).ok_or(EditDocumentError::InvalidRange)?;
-        let Some(Control::Shape(shape)) = paragraph.controls.get(object.control) else {
+        let path = object.path();
+        let paragraph = path_paragraph(&self.core, &path).ok_or(EditDocumentError::InvalidRange)?;
+        let Some(Control::Shape(shape)) = paragraph.controls.get(path.control) else {
             return Err(EditDocumentError::UnsupportedContent);
         };
         let ShapeObject::Group(group) = shape.as_ref() else { return Err(EditDocumentError::UnsupportedContent) };
@@ -314,6 +336,14 @@ impl EngineDocument {
         }
         let count = group.children.len();
         let BodyParagraph { section, paragraph } = object.anchor;
+        if object.is_inner() {
+            let children = self.atomic_edit(|core| object_group_inner::lifted(core, &[object], |core, places| {
+                let at = places[0].1;
+                core.ungroup_shape_native(section, paragraph, at).map_err(|_| EditDocumentError::EditFailed)?;
+                Ok((at..at + count).collect())
+            }))?;
+            return Ok((AppliedEdit { changed: true, affected_from: object.anchor, insertion_end: None }, children));
+        }
         self.atomic_edit(|core| {
             core.ungroup_shape_native(section, paragraph, object.control).map_err(|_| EditDocumentError::EditFailed)?;
             Ok(())

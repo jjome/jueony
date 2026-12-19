@@ -13,8 +13,9 @@ use ::rhwp::model::{
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
 
+use super::inner_address::{object_control, object_control_mut, relayout_inner, steps_of};
 use super::{body_paragraph, EngineDocument};
-use crate::{BodyObjectAddress, BodyParagraph, EditDocumentError, Rect, TextPosition};
+use crate::{BodyObjectAddress, BodyParagraph, CommentParagraph, EditDocumentError, ObjectPath, ObjectStep, Rect};
 
 const UNITS_PER_PIXEL: f64 = 75.0;
 /// 선이 아닌 개체의 가장 짧은 변, 1 mm.
@@ -78,8 +79,8 @@ pub struct ConnectorEnd {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjectEdit {
     /// Moves (or with `copy` copies) the objects by the same distance to `page`. Objects that
-    /// are 글자처럼 취급 go to the text position `at` instead.
-    Move { objects: Vec<BodyObjectAddress>, dx: i32, dy: i32, page: Option<u32>, at: Option<TextPosition>, copy: bool },
+    /// are 글자처럼 취급 go to the text place `at` instead, a byte of a paragraph anywhere.
+    Move { objects: Vec<BodyObjectAddress>, dx: i32, dy: i32, page: Option<u32>, at: Option<(CommentParagraph, usize)>, copy: bool },
     /// The left and top edges move by `dx` and `dy` and the object takes a new size.
     Resize { object: BodyObjectAddress, dx: i32, dy: i32, width: u32, height: u32 },
     /// 회전각 in degrees clockwise.
@@ -112,14 +113,11 @@ fn common_of(control: &Control) -> Option<&CommonObjAttr> {
 }
 
 fn control_at(core: &DocumentCore, object: BodyObjectAddress) -> Option<&Control> {
-    body_paragraph(core, object.anchor)?.controls.get(object.control)
+    object_control(core, object)
 }
 
 fn shape_mut(core: &mut DocumentCore, object: BodyObjectAddress) -> Result<&mut ShapeObject, Failure> {
-    match core.document_mut().sections.get_mut(object.anchor.section)
-        .and_then(|section| section.paragraphs.get_mut(object.anchor.paragraph))
-        .and_then(|paragraph| paragraph.controls.get_mut(object.control))
-    {
+    match object_control_mut(core, object) {
         Some(Control::Shape(shape)) => Ok(shape.as_mut()),
         _ => Err(Failure::UnsupportedContent),
     }
@@ -165,6 +163,10 @@ fn collect_places(node: &RenderNode, page: u32, found: &mut Vec<(BodyObjectAddre
 fn place_of(core: &DocumentCore, object: BodyObjectAddress) -> Option<(u32, Rect)> {
     (0..core.page_count()).find_map(|page| {
         let tree = core.build_page_render_tree(page).ok()?;
+        if object.is_inner() {
+            return super::page_objects::listed(core, &tree.root).into_iter().find(|known| known.owner == object)
+                .map(|known| (page, known.bounds));
+        }
         let mut found = Vec::new();
         collect_places(&tree.root, page, &mut found);
         found.into_iter().find(|(known, _, _)| *known == object).map(|(_, page, place)| (page, place))
@@ -430,7 +432,7 @@ fn set_line(core: &mut DocumentCore, object: BodyObjectAddress, start: (i32, i32
             if connector.end_subject_id != 0 { connector.end_subject_index } else { u32::from(natural_side(end, start)) },
         ))
     };
-    if let Some((from, to)) = sides {
+    if let Some((from, to)) = sides.filter(|_| !object.is_inner()) {
         let BodyParagraph { section, paragraph } = object.anchor;
         core.recalculate_connector_routing(section, paragraph, object.control, from, to);
     }
@@ -672,7 +674,7 @@ impl EngineDocument {
         }
         self.atomic_edit(|core| {
             let mut chosen = match edit {
-                ObjectEdit::Move { objects, dx, dy, page, at, copy } => move_objects(core, objects, (*dx, *dy), *page, *at, *copy)?,
+                ObjectEdit::Move { objects, dx, dy, page, at, copy } => move_objects(core, objects, (*dx, *dy), *page, at.as_ref(), *copy)?,
                 ObjectEdit::Resize { object, dx, dy, width, height } => {
                     resize(core, *object, (*dx, *dy), (*width, *height))?;
                     vec![*object]
@@ -682,13 +684,17 @@ impl EngineDocument {
                     vec![*object]
                 }
                 ObjectEdit::LineEnds { object, start, end, start_on, end_on } => {
-                    if matches!(control_at(core, *object).and_then(kind_of), Some(ObjectKind::Connector)) {
+                    if !object.is_inner() && matches!(control_at(core, *object).and_then(kind_of), Some(ObjectKind::Connector)) {
                         let [from, to] = end_numbers(core, [*start_on, *end_on])?;
                         let BodyParagraph { section, paragraph } = object.anchor;
                         core.update_connector_subject_ids(section, paragraph, object.control, from.0, from.1, to.0, to.1);
                     }
-                    set_line(core, *object, *start, *end)?;
-                    core.relayout_objects_native(&[(object.anchor.section, object.anchor.paragraph)], false);
+                    if object.is_inner() {
+                        inner_line(core, *object, *start, *end)?;
+                    } else {
+                        set_line(core, *object, *start, *end)?;
+                        core.relayout_objects_native(&[(object.anchor.section, object.anchor.paragraph)], false);
+                    }
                     vec![*object]
                 }
                 ObjectEdit::ConnectorKind { object, link } => {
@@ -703,15 +709,22 @@ impl EngineDocument {
                 ObjectEdit::Picture { page, left, top, width, height, bytes } =>
                     vec![put_picture(core, *page, (*left, *top), (*width, *height), bytes)?],
             };
-            follow_connectors(core, &mut chosen)?;
+            if chosen.iter().all(|object| !object.is_inner()) {
+                follow_connectors(core, &mut chosen)?;
+            }
             Ok(chosen)
         })
     }
 }
 
 fn move_objects(
-    core: &mut DocumentCore, objects: &[BodyObjectAddress], (dx, dy): (i32, i32), page: Option<u32>, at: Option<TextPosition>, copy: bool,
+    core: &mut DocumentCore, objects: &[BodyObjectAddress], (dx, dy): (i32, i32), page: Option<u32>, at: Option<&(CommentParagraph, usize)>, copy: bool,
 ) -> Result<Vec<BodyObjectAddress>, Failure> {
+    let inline = |core: &DocumentCore, object: BodyObjectAddress| control_at(core, object).and_then(common_of).map(|common| common.treat_as_char);
+    let away = at.is_some_and(|(place, _)| !matches!(place, CommentParagraph::Body(_)));
+    if objects.iter().any(|object| object.is_inner()) || (away && objects.iter().any(|object| inline(core, *object) == Some(true))) {
+        return move_inner(core, objects, (dx, dy), at, copy);
+    }
     let mut chosen: Vec<BodyObjectAddress> = if copy {
         let sources: Vec<(usize, usize, usize)> = objects.iter()
             .map(|object| (object.anchor.section, object.anchor.paragraph, object.control)).collect();
@@ -731,9 +744,10 @@ fn move_objects(
                 }
                 return Err(Failure::InvalidRange);
             };
-            let text = &body_paragraph(core, at.paragraph).ok_or(Failure::ParagraphNotFound)?.text;
-            let offset = text.get(..at.byte).ok_or(Failure::InvalidRange)?.chars().count();
-            reanchor(core, object, at.paragraph, offset, &mut chosen)?;
+            let (CommentParagraph::Body(paragraph), byte) = at else { return Err(Failure::InvalidRange) };
+            let text = &body_paragraph(core, *paragraph).ok_or(Failure::ParagraphNotFound)?.text;
+            let offset = text.get(..*byte).ok_or(Failure::InvalidRange)?.chars().count();
+            reanchor(core, object, *paragraph, offset, &mut chosen)?;
             continue;
         }
         let elsewhere = match place_of(core, object) {
@@ -756,7 +770,211 @@ fn move_objects(
     Ok(chosen)
 }
 
+/// Objects in cells, text boxes and notes, or going into one: a floating one moves by the distance
+/// where it hangs; one 글자처럼 취급 goes to the text place `at`.
+fn move_inner(
+    core: &mut DocumentCore, objects: &[BodyObjectAddress], (dx, dy): (i32, i32), at: Option<&(CommentParagraph, usize)>, copy: bool,
+) -> Result<Vec<BodyObjectAddress>, Failure> {
+    // Later ones first, so taking one out leaves the numbers of those still to go.
+    let mut order: Vec<ObjectPath> = objects.iter().map(|object| object.path()).collect();
+    order.sort_by_key(|path| (path.section, path.paragraph, steps_of(path), path.control));
+    let mut chosen: Vec<ObjectPath> = Vec::with_capacity(order.len());
+    let beside = |a: &ObjectPath, b: &ObjectPath| a.section == b.section && a.paragraph == b.paragraph && a.steps == b.steps;
+    let mut touched: Vec<ObjectPath> = Vec::new();
+    for path in order.iter().rev() {
+        let control = super::page_objects::path_control(core, path).ok_or(Failure::InvalidRange)?;
+        let inline = common_of(control).ok_or(Failure::UnsupportedContent)?.treat_as_char;
+        let steps = steps_of(path);
+        if !inline && !copy {
+            let common = match super::inner_address::object_control_mut(core, path.address()).ok_or(Failure::InvalidRange)? {
+                Control::Table(table) => &mut table.common,
+                Control::Picture(picture) => &mut picture.common,
+                Control::Shape(shape) => shape.common_mut(),
+                Control::Equation(equation) => &mut equation.common,
+                _ => return Err(Failure::UnsupportedContent),
+            };
+            let offsets = (horizontal_offset(common, dx, 0), vertical_offset(common, dy, 0));
+            (common.horizontal_offset, common.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
+            seal_offsets(core, path.address())?;
+            touched.push(path.clone());
+            chosen.push(path.clone());
+            continue;
+        }
+        // Where it goes: the text place for one in the line, beside its source for a floating copy.
+        let (mut target, offset) = match at.filter(|_| inline) {
+            Some((place, byte)) => {
+                let (located, paragraph) = super::story_hidden_comment::locate(core, place)?;
+                let offset = paragraph.text.get(..*byte).ok_or(Failure::InvalidRange)?.chars().count();
+                (ObjectPath {
+                    section: located.section, paragraph: located.parent,
+                    steps: located.steps.iter().map(|&(control, cell, paragraph)| ObjectStep { control, cell, paragraph }).collect(), control: 0,
+                }, offset)
+            }
+            None if !copy => return Err(Failure::InvalidRange),
+            None => {
+                let host = super::page_objects::path_paragraph(core, path).ok_or(Failure::InvalidRange)?;
+                (path.clone(), host.control_text_positions().get(path.control).copied().unwrap_or(0))
+            }
+        };
+        // An object never goes into itself.
+        if target.section == path.section && target.paragraph == path.paragraph && target.steps.len() > path.steps.len()
+            && target.steps[..path.steps.len()] == path.steps[..] && target.steps[path.steps.len()].control == path.control
+        {
+            return Err(Failure::InvalidRange);
+        }
+        let (item, record) = if copy {
+            let item = core.renumber_copied_object_native(super::page_objects::path_control(core, path).ok_or(Failure::InvalidRange)?.clone())
+                .map_err(|_| Failure::EditFailed)?;
+            (item, None)
+        } else {
+            let taken = core.take_object_native(path.section, path.paragraph, &steps, path.control).map_err(|_| Failure::EditFailed)?;
+            // The place goes through the paragraph the object left: a later control there moved up.
+            let depth = path.steps.len();
+            if (target.section, target.paragraph) == (path.section, path.paragraph) && target.steps.len() > depth && target.steps[..depth] == path.steps[..]
+                && target.steps[depth].control > path.control
+            {
+                target.steps[depth].control -= 1;
+            }
+            for earlier in chosen.iter_mut().filter(|earlier| beside(earlier, path) && earlier.control > path.control) {
+                earlier.control -= 1;
+            }
+            touched.push(path.clone());
+            taken
+        };
+        target.control = core.put_object_native(target.section, target.paragraph, &steps_of(&target), offset, item, record)
+            .map_err(|_| Failure::EditFailed)?;
+        for earlier in chosen.iter_mut().filter(|earlier| beside(earlier, &target) && earlier.control >= target.control) {
+            earlier.control += 1;
+        }
+        if !inline {
+            move_inner(core, &[target.address()], (dx, dy), None, false)?;
+        }
+        touched.push(target.clone());
+        chosen.push(target);
+    }
+    for path in &touched {
+        if path.steps.is_empty() {
+            core.relayout_objects_native(&[(path.section, path.paragraph)], true);
+        } else {
+            core.relayout_inner_paragraph_native(path.section, path.paragraph, &steps_of(path)).map_err(|_| Failure::EditFailed)?;
+        }
+    }
+    Ok(chosen.iter().rev().map(ObjectPath::address).collect())
+}
+
+/// A table's and an equation's stored header follows its new offsets and size.
+fn seal_offsets(core: &mut DocumentCore, object: BodyObjectAddress) -> Result<(), Failure> {
+    let seal = |common: &CommonObjAttr, raw: &mut Vec<u8>| {
+        // 세로 오프셋, 가로 오프셋, 너비 and 높이 stand from byte 4 on.
+        for (at, value) in [(4, common.vertical_offset), (8, common.horizontal_offset), (12, common.width), (16, common.height)] {
+            if let Some(stored) = raw.get_mut(at..at + 4) {
+                stored.copy_from_slice(&value.to_le_bytes());
+            }
+        }
+    };
+    match object_control_mut(core, object).ok_or(Failure::InvalidRange)? {
+        Control::Table(table) => {
+            seal(&table.common, &mut table.raw_ctrl_data);
+            if table.raw_ctrl_seal.is_some() {
+                table.raw_ctrl_seal = Some(record_digest(&table.common));
+            }
+        }
+        Control::Equation(equation) => {
+            seal(&equation.common, &mut equation.raw_ctrl_data);
+            if equation.raw_ctrl_seal.is_some() {
+                equation.raw_ctrl_seal = Some(record_digest(&equation.common));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A new size, place or turn for an object inside a cell, box or note, by its 개체 속성.
+fn resize_inner(
+    core: &mut DocumentCore, object: BodyObjectAddress, (dx, dy): (i32, i32), (width, height): (u32, u32),
+) -> Result<(), Failure> {
+    let control = control_at(core, object).ok_or(Failure::InvalidRange)?;
+    let kind = kind_of(control).ok_or(Failure::UnsupportedContent)?;
+    let common = common_of(control).ok_or(Failure::UnsupportedContent)?;
+    let (old_width, old_height, inline) = (common.width, common.height, common.treat_as_char);
+    let (width, height) = if matches!(kind, ObjectKind::Line | ObjectKind::Connector) { (width, height) } else { (width.max(MIN_SIDE), height.max(MIN_SIDE)) };
+    let growth = (width as i32 - old_width as i32, height as i32 - old_height as i32);
+    let (horizontal, vertical) = if inline {
+        (common.horizontal_offset as i32, common.vertical_offset as i32)
+    } else {
+        (horizontal_offset(common, dx, growth.0), vertical_offset(common, dy, growth.1))
+    };
+    let path = object.path();
+    match kind {
+        ObjectKind::Table => {
+            core.scale_inner_table_native(path.section, path.paragraph, &steps_of(&path), path.control, width, height)
+                .map_err(|_| Failure::EditFailed)?;
+            if let Some(Control::Table(table)) = object_control_mut(core, object) {
+                (table.common.horizontal_offset, table.common.vertical_offset) = (horizontal as u32, vertical as u32);
+            }
+            seal_offsets(core, object)?;
+        }
+        ObjectKind::Equation => {
+            // An equation's box follows its letters: the letters take the new size.
+            let Control::Equation(equation) = control else { return Err(Failure::UnsupportedContent) };
+            let ratio = if growth.1 != 0 { f64::from(height) / f64::from(old_height.max(1)) } else { f64::from(width) / f64::from(old_width.max(1)) };
+            let font = ((f64::from(equation.font_size) * ratio / 10.0).round() as u32 * 10).clamp(100, 40_000);
+            let wanted = format!(r#"{{"horzOffset":{},"vertOffset":{},"fontSize":{font}}}"#, horizontal as u32, vertical as u32);
+            core.set_equation_by_path_native(path.section, path.paragraph, &steps_of(&path), path.control, &wanted).map_err(|_| Failure::EditFailed)?;
+        }
+        _ => {
+            let old = super::object_look::look_of(core, control).ok_or(Failure::UnsupportedContent)?;
+            let mut look = old.clone();
+            (look.horz_offset, look.vert_offset) = (horizontal, vertical);
+            // A turned object grows with the box around it, its sides swapped when it lies across.
+            let scales = (f64::from(width) / f64::from(old_width.max(1)), f64::from(height) / f64::from(old_height.max(1)));
+            let (sin, cos) = f64::from(old.rotation).to_radians().sin_cos();
+            let (across, down) = if sin.abs() > cos.abs() { (scales.1, scales.0) } else { scales };
+            if old.rotation.rem_euclid(360) == 0 && matches!(kind, ObjectKind::Line | ObjectKind::Connector) {
+                (look.width, look.height) = (width, height);
+            } else {
+                look.width = ((f64::from(old.width) * across).round() as u32).max(1);
+                look.height = ((f64::from(old.height) * down).round() as u32).max(1);
+            }
+            (look.width_basis, look.height_basis) = (4, 4);
+            super::object_look::give_look(core, object, &old, &look)?;
+            return Ok(());
+        }
+    }
+    relayout_inner(core, object, true)
+}
+
+/// The ends of a line in a cell, box or note: its offsets move by as much as its corner does.
+fn inner_line(core: &mut DocumentCore, object: BodyObjectAddress, start: (i32, i32), end: (i32, i32)) -> Result<(), Failure> {
+    let (_, place) = place_of(core, object).ok_or(Failure::UnsupportedContent)?;
+    let common = control_at(core, object).and_then(common_of).ok_or(Failure::InvalidRange)?.clone();
+    let (left, top) = (start.0.min(end.0), start.1.min(end.1));
+    set_line(core, object, start, end)?;
+    keep_place(core, object, &common, (left - units(place.x), top - units(place.y)))?;
+    relayout_inner(core, object, true)
+}
+
+/// Gives an inner object the placement `common` had, its corner moved by `delta` and its new size
+/// counted in, in place of the paper placement a body object takes.
+fn keep_place(core: &mut DocumentCore, object: BodyObjectAddress, common: &CommonObjAttr, delta: (i32, i32)) -> Result<(), Failure> {
+    let now = shape_mut(core, object)?.common_mut();
+    let grown = (now.width as i32 - common.width as i32, now.height as i32 - common.height as i32);
+    (now.horz_rel_to, now.vert_rel_to, now.horz_align, now.vert_align) = (common.horz_rel_to, common.vert_rel_to, common.horz_align, common.vert_align);
+    let offsets = if common.treat_as_char {
+        (common.horizontal_offset as i32, common.vertical_offset as i32)
+    } else {
+        (horizontal_offset(common, delta.0, grown.0), vertical_offset(common, delta.1, grown.1))
+    };
+    (now.horizontal_offset, now.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
+    now.attr = common.attr;
+    Ok(())
+}
+
 fn resize(core: &mut DocumentCore, object: BodyObjectAddress, (dx, dy): (i32, i32), (width, height): (u32, u32)) -> Result<(), Failure> {
+    if object.is_inner() {
+        return resize_inner(core, object, (dx, dy), (width, height));
+    }
     let BodyParagraph { section, paragraph } = object.anchor;
     let control = control_at(core, object).ok_or(Failure::InvalidRange)?;
     let kind = kind_of(control).ok_or(Failure::UnsupportedContent)?;
@@ -822,6 +1040,11 @@ fn rotate(core: &mut DocumentCore, object: BodyObjectAddress, angle: i16) -> Res
     let BodyParagraph { section, paragraph } = object.anchor;
     let control = control_at(core, object).ok_or(Failure::InvalidRange)?;
     let inline = common_of(control).is_some_and(|common| common.treat_as_char);
+    if object.is_inner() && kind_of(control) != Some(ObjectKind::Line) {
+        let old = super::object_look::look_of(core, control).ok_or(Failure::UnsupportedContent)?;
+        let look = super::object_look::ObjectLook { rotation: angle, ..old.clone() };
+        return super::object_look::give_look(core, object, &old, &look);
+    }
     match kind_of(control) {
         Some(ObjectKind::Picture) if matches!(control, Control::Picture(_)) => {
             core.set_picture_properties_native(section, paragraph, object.control, &format!(r#"{{"rotationAngle":{angle}}}"#))
@@ -839,6 +1062,9 @@ fn rotate(core: &mut DocumentCore, object: BodyObjectAddress, angle: i16) -> Res
                 let (x, y) = (f64::from(p.0) - cx, f64::from(p.1) - cy);
                 ((cx + x * cos - y * sin).round() as i32, (cy + x * sin + y * cos).round() as i32)
             };
+            if object.is_inner() {
+                return inner_line(core, object, turn(a), turn(b));
+            }
             set_line(core, object, turn(a), turn(b))?;
         }
         Some(ObjectKind::Rectangle | ObjectKind::TextBox | ObjectKind::Ellipse | ObjectKind::Arc | ObjectKind::Polygon | ObjectKind::Curve) => {
@@ -878,6 +1104,9 @@ fn change_connector(core: &mut DocumentCore, object: BodyObjectAddress, link: u8
         connector.link_type = LinkLineType::from_u32(u32::from(link));
         ((origin.0 + line.start.x, origin.1 + line.start.y), (origin.0 + line.end.x, origin.1 + line.end.y))
     };
+    if object.is_inner() {
+        return inner_line(core, object, start, end);
+    }
     set_line(core, object, start, end)?;
     core.relayout_objects_native(&[(object.anchor.section, object.anchor.paragraph)], false);
     Ok(())
@@ -920,6 +1149,9 @@ fn set_points(core: &mut DocumentCore, object: BodyObjectAddress, points: &[(i32
     (common.horizontal_offset, common.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
     let inline = common.treat_as_char;
     own_size(shape.shape_attr_mut(), width, height);
+    if object.is_inner() {
+        return relayout_inner(core, object, false);
+    }
     core.relayout_objects_native(&[(object.anchor.section, object.anchor.paragraph)], inline);
     Ok(())
 }

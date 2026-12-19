@@ -675,6 +675,14 @@ pub struct BodyObjectAddress {
     pub control: usize,
 }
 
+impl BodyObjectAddress {
+    /// Whether it names an object inside a cell, a text box or a story: its `control` then stands
+    /// for the way in from `anchor`, as the page gave it in [`PageObject::owner`].
+    pub fn is_inner(self) -> bool {
+        self.control >= 1 << 40
+    }
+}
+
 /// What stands for each 글자 겹치기 in the text a 머리말/꼬리말 edit box shows (the object
 /// replacement character); it cannot be typed, and taking it out takes its 글자 겹치기 away.
 pub const OVERLAP_MARK: char = '\u{FFFC}';
@@ -1655,6 +1663,8 @@ pub enum PageObjectKind {
 /// An object on a page, wherever it is, with the box it takes there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageObject {
+    /// Its address for the object commands, wherever it is.
+    pub owner: BodyObjectAddress,
     pub path: ObjectPath,
     pub kind: PageObjectKind,
     pub bounds: PageRect,

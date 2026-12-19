@@ -20,7 +20,8 @@ use ::rhwp::model::Padding;
 use ::rhwp::serializer::picture_effects::{color_rgb, number, rgb_color};
 
 use super::object_turns::{self, Turn};
-use super::{body_paragraph, DocumentCore, EngineDocument};
+use super::inner_address::{object_control, object_control_mut, relayout_inner};
+use super::{DocumentCore, EngineDocument};
 use crate::{AppliedEdit, BodyObjectAddress, EditDocumentError};
 
 /// What kind of object a look was read from.
@@ -720,6 +721,12 @@ fn picture_border(picture: &Picture) -> ShapeBorderLine {
     }
 }
 
+/// Gives one object inside a cell, box or note a look and lays it out again.
+pub(super) fn give_look(core: &mut DocumentCore, object: BodyObjectAddress, old: &ObjectLook, look: &ObjectLook) -> Result<(), EditDocumentError> {
+    apply_look(object_control_mut(core, object).ok_or(EditDocumentError::InvalidRange)?, old, look, None)?;
+    relayout_inner(core, object, true)
+}
+
 /// Whether going from `old` to `new` changes where text or the object stands.
 fn moves(old: &ObjectLook, new: &ObjectLook) -> bool {
     let cropped = |look: &ObjectLook| look.picture.as_ref().map(|picture| (picture.crop, picture.margin));
@@ -876,7 +883,7 @@ fn apply_look(control: &mut Control, old: &ObjectLook, look: &ObjectLook, fill_p
 impl EngineDocument {
     /// The 개체 속성 of the body object at `object`; none for a table, a note or a missing object.
     pub(crate) fn object_look(&self, object: BodyObjectAddress) -> Option<ObjectLook> {
-        look_of(&self.core, body_paragraph(&self.core, object.anchor)?.controls.get(object.control)?)
+        look_of(&self.core, object_control(&self.core, object)?)
     }
 
     /// Gives each body object its look, all as one edit; `changed` is false when all had it.
@@ -919,14 +926,18 @@ impl EngineDocument {
             for ((object, old, look), picture) in changes.iter().zip(pictures) {
                 flow |= (old.treat_as_char || old.wrap < 2) && moves(old, look);
                 resized |= (old.width, old.height, old.text_box) != (look.width, look.height, look.text_box);
-                let section = core.document_mut().sections.get_mut(object.anchor.section).ok_or(InvalidRange)?;
-                let control = section.paragraphs.get_mut(object.anchor.paragraph)
-                    .and_then(|paragraph| paragraph.controls.get_mut(object.control)).ok_or(InvalidRange)?;
+                // Writes the section from the model rather than its stored bytes.
+                let control = object_control_mut(core, *object).ok_or(InvalidRange)?;
                 apply_look(control, old, look, picture)?;
-                // Write the section from the model rather than its stored bytes.
-                section.raw_stream = None;
             }
-            let places: Vec<(usize, usize, usize, bool)> = changes.iter()
+            for (object, old, look) in changes.iter().filter(|(object, _, _)| object.is_inner()) {
+                let resized = (old.width, old.height, old.text_box) != (look.width, look.height, look.text_box);
+                relayout_inner(core, *object, resized)?;
+            }
+            if changes.iter().all(|(object, _, _)| object.is_inner()) {
+                return Ok(());
+            }
+            let places: Vec<(usize, usize, usize, bool)> = changes.iter().filter(|(object, _, _)| !object.is_inner())
                 .map(|(object, old, look)| (object.anchor.section, object.anchor.paragraph, object.control, moves(old, look))).collect();
             core.relayout_changed_objects_native(&places, flow, resized).map_err(|_| EditFailed)
         })?;

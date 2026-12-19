@@ -1,7 +1,7 @@
 //! 본문 개체를 마우스와 키보드로 옮기고, 크기를 바꾸고, 돌리고, 끌어서 그리는 편집.
 //! 길이는 모두 HWPUNIT(1/7200인치), 자리는 종이 왼쪽 위에서 잰다.
 
-use crate::{BodyObjectAddress, TextPosition};
+use crate::{BodyObjectAddress, CommentParagraph};
 
 /// 마우스가 알아야 하는 개체의 종류.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,8 +58,8 @@ pub struct ConnectorEnd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ObjectEdit {
-    /// 같은 거리만큼 옮기거나(`copy`면 복사해) 놓는다. 글자처럼 취급한 개체는 `at` 글자 앞으로 간다.
-    Move { objects: Vec<BodyObjectAddress>, dx: i32, dy: i32, page: Option<u32>, at: Option<TextPosition>, copy: bool },
+    /// 같은 거리만큼 옮기거나(`copy`면 복사해) 놓는다. 글자처럼 취급한 개체는 `at`(문단과 그 안의 바이트, 표 칸도 된다) 글자 앞으로 간다.
+    Move { objects: Vec<BodyObjectAddress>, dx: i32, dy: i32, page: Option<u32>, at: Option<(CommentParagraph, usize)>, copy: bool },
     /// 왼쪽·위 변이 `dx`·`dy`만큼 움직이고 새 크기가 된다.
     Resize { object: BodyObjectAddress, dx: i32, dy: i32, width: u32, height: u32 },
     Rotate { object: BodyObjectAddress, angle: i16 },

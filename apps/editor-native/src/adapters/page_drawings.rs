@@ -53,7 +53,7 @@ pub(super) fn app_drawings(page: &rhwp_wrap::Page) -> PageDrawings {
             ink: item.ink.clone(),
         }).collect(),
         objects: page.drawings.objects.iter().map(|object| PageObject {
-            path: app_path(&object.path), kind: app_kind(object.kind), bounds: page_rect(object.bounds),
+            owner: owner(object.owner), path: app_path(&object.path), kind: app_kind(object.kind), bounds: page_rect(object.bounds),
         }).collect(),
         own_text: page.drawings.own_text.clone(),
     }

@@ -61,8 +61,9 @@ impl EngineDocument {
     /// The link command on a body picture or drawing object, or on direct child `child` of a
     /// body group; a CTRL_DATA link when the object has none of its own.
     pub(crate) fn body_object_link_command(&self, address: BodyObjectAddress, child: Option<usize>) -> Option<String> {
-        let paragraph = super::body_paragraph(&self.core, address.anchor)?;
-        let own = match (paragraph.controls.get(address.control)?, child) {
+        let path = address.path();
+        let paragraph = super::page_objects::path_paragraph(&self.core, &path)?;
+        let own = match (paragraph.controls.get(path.control)?, child) {
             (Control::Picture(picture), None) => picture.href.clone().filter(|href| !href.trim().is_empty()),
             (Control::Shape(shape), None) => shape_link(shape),
             (Control::Shape(shape), Some(child)) => {
@@ -71,7 +72,7 @@ impl EngineDocument {
             }
             _ => return None,
         };
-        own.or_else(|| paragraph.ctrl_data_records.get(address.control)?.as_deref().and_then(ctrl_data_link))
+        own.or_else(|| paragraph.ctrl_data_records.get(path.control)?.as_deref().and_then(ctrl_data_link))
     }
 
     /// The hyperlink a body picture or drawing object carries; none without one.
@@ -93,8 +94,11 @@ impl EngineDocument {
             return Ok(AppliedEdit { changed: false, affected_from: at, insertion_end: None });
         }
         self.atomic_edit(|core| {
-            let section = core.document_mut().sections.get_mut(at.section).ok_or(EditDocumentError::ParagraphNotFound)?;
-            let paragraph = section.paragraphs.get_mut(at.paragraph).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let path = address.path();
+            let control = path.control;
+            // The section is written from the model rather than its stored bytes.
+            let paragraph = core.inner_paragraph_mut_native(path.section, path.paragraph, &super::inner_address::steps_of(&path))
+                .ok_or(EditDocumentError::ParagraphNotFound)?;
             match paragraph.controls.get_mut(control) {
                 Some(Control::Picture(picture)) => picture.href = command.map(str::to_owned),
                 Some(Control::Shape(shape)) => set_shape_link(shape, command),
@@ -106,8 +110,6 @@ impl EngineDocument {
                     *slot = None;
                 }
             }
-            // Write the section from the model rather than its stored bytes.
-            section.raw_stream = None;
             Ok(())
         })?;
         let changed = self.body_object_link_command(address, None) != before;

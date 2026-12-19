@@ -145,7 +145,13 @@ impl EngineDocument {
                 let path = self.clip_path(table.anchor, &table.path)?;
                 self.core.clip_cell_paragraphs_native(table.anchor.section, table.anchor.paragraph, &path, table.control, *rows, *columns)
             }
-            ClipSource::Objects(objects) => self.core.clip_object_paragraphs_native(&clip_objects(objects)),
+            ClipSource::Objects(objects) => match objects.iter().any(|object| object.is_inner()) {
+                false => self.core.clip_object_paragraphs_native(&clip_objects(objects)),
+                true => self.core.clip_inner_object_paragraphs_native(&objects.iter().map(|object| {
+                    let path = object.path();
+                    (path.section, path.paragraph, super::inner_address::steps_of(&path), path.control)
+                }).collect::<Vec<_>>()),
+            },
             ClipSource::Page(page) => self.core.clip_page_paragraphs_native(*page),
         }.map_err(|_| InvalidRange)?;
         let ClipPieceData { document, html, rtf, text, picture } = self.core.clip_piece_native(&paragraphs).map_err(|_| UnsupportedContent)?;
@@ -275,7 +281,11 @@ impl EngineDocument {
             ClipSource::Objects(objects) => {
                 let first = objects.iter().map(|object| (object.anchor.section, object.anchor.paragraph)).min().ok_or(InvalidRange)?;
                 self.clip_edit(|this| {
-                    this.core.clip_delete_objects_native(&clip_objects(objects)).map_err(|_| EditFailed)?;
+                    if objects.iter().any(|object| object.is_inner()) {
+                        super::inner_address::remove_inner(&mut this.core, objects)?;
+                    } else {
+                        this.core.clip_delete_objects_native(&clip_objects(objects)).map_err(|_| EditFailed)?;
+                    }
                     Ok(body(first.0, first.1))
                 })
             }

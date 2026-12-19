@@ -84,11 +84,6 @@ impl Preview {
         self.editor.object_geometry(self.version, owner)
     }
 
-    /// The body text position under a point of the shown page.
-    pub(crate) fn text_position_at(&self, x: f64, y: f64) -> Option<TextPosition> {
-        self.body_hit(x, y)
-    }
-
     /// The object a pointer at the point would choose, for the pointer's shape. Over the text only
     /// objects in front of it count.
     pub(crate) fn object_under_pointer(&self, x: f64, y: f64) -> Option<(BodyObjectAddress, ObjectKind)> {
@@ -106,7 +101,9 @@ impl Preview {
     /// The table whose outer edge is within `near` of the point, from the outside.
     pub(crate) fn table_frame_at(&self, x: f64, y: f64, near: f64) -> Option<BodyObjectAddress> {
         let page = self.page()?;
-        self.page_object_places().into_iter().filter(|(owner, _)| {
+        self.page_object_places().into_iter().filter(|(owner, _)| if owner.is_inner() {
+            self.editor.object_geometry(self.version, *owner).is_some_and(|geometry| geometry.kind == ObjectKind::Table)
+        } else {
             page.table_cells.iter().any(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control)
         }).find(|(_, bounds)| {
             let around = PageRect { x: bounds.x - near, y: bounds.y - near, width: bounds.width + 2.0 * near, height: bounds.height + 2.0 * near };
@@ -120,6 +117,9 @@ impl Preview {
         self.clear_box_selection();
         let [owner] = owners else { return self.choose_objects(owners) > 0 };
         let owner = *owner;
+        if owner.is_inner() {
+            return self.choose_inner_object(owner) || self.choose_objects(owners) > 0;
+        }
         let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
         let Some(page) = self.page() else { return false };
         let index = page.index;
@@ -177,7 +177,15 @@ impl Preview {
     pub(crate) fn choose_next_object(&mut self, back: bool) -> bool {
         let order = |preview: &Self| {
             let mut places = preview.page_object_places();
-            places.sort_by_key(|(owner, _)| (owner.anchor.section, owner.anchor.index, owner.control));
+            // From an object in a cell or box Tab goes through those there, else through the body's.
+            let inside = preview.chosen_owners().last().filter(|owner| owner.is_inner()).map(|owner| owner.anchor);
+            places.retain(|(owner, _)| match inside {
+                Some(anchor) => owner.is_inner() && owner.anchor == anchor,
+                None => !owner.is_inner(),
+            });
+            if inside.is_none() {
+                places.sort_by_key(|(owner, _)| (owner.anchor.section, owner.anchor.index, owner.control));
+            }
             places.into_iter().map(|(owner, _)| owner).collect::<Vec<_>>()
         };
         let Some(shown) = self.page().map(|page| page.index) else { return false };
@@ -191,6 +199,10 @@ impl Preview {
         };
         if let Some(owner) = next.and_then(|next| here.get(next)).copied() {
             return self.choose_owners(&[owner]);
+        }
+        if at.is_some_and(|at| here[at].is_inner()) {
+            let around = if back { here.last() } else { here.first() };
+            return around.copied().is_some_and(|owner| self.choose_owners(&[owner]));
         }
         let count = self.page_count().unwrap_or(1).max(1);
         for away in 1..=count {

@@ -262,10 +262,10 @@ impl WindowState {
         let band = self.chrome_band_px(owner);
         let top = self.chrome_top_px(owner) as i32;
         let bottom = px(hangul_chrome::bottom_height(), dpi);
-        let left = self.document_client_left(owner);
-        let document_width = self.document_client_size(owner).map_or(0, |size| size.width as i32);
+        let left = self.whole_document_left(owner);
+        let document_width = self.whole_document_size(owner).map_or(0, |size| size.width as i32);
         let ruler = px(hangul_chrome::ruler_width(), dpi);
-        let scroll = px(hangul_chrome::V_SCROLL, dpi);
+        let scroll = px(hangul_chrome::scroll_width(), dpi);
         let area_left = left - ruler;
         let area_right = left + document_width + scroll;
         let places = [
@@ -279,7 +279,7 @@ impl WindowState {
             let _ = unsafe { SetWindowPos(handle, None, x, y, w.max(0), h.max(0), SWP_NOACTIVATE | SWP_NOZORDER) };
             let _ = unsafe { InvalidateRect(Some(handle), None, false) };
         }
-        self.tab_height.set(top as u32);
+        self.tab_height.set(self.pane_top(owner, top));
         self.place_full_screen_button(owner, top, left + document_width);
     }
 
@@ -289,6 +289,7 @@ impl WindowState {
         for part in [Part::Top, Part::HRuler, Part::VRuler, Part::VScroll, Part::Bottom] {
             let _ = unsafe { InvalidateRect(Some(handles[part.index()]), None, false) };
         }
+        self.refresh_task_panes(HWND::default());
     }
 
     /// Shows the 숨은 설명 tab first in the tab row and selects it, as Hangul 2024 does while 숨은
@@ -396,7 +397,7 @@ impl WindowState {
         Some((RECT { left: corner.x, top: corner.y, right: far.x, bottom: far.y }, page.zoom * scale))
     }
 
-    fn document_page_geometry(&self, owner: HWND) -> Option<(crate::page::Page, Option<SectionPageSetup>)> {
+    pub(super) fn document_page_geometry(&self, owner: HWND) -> Option<(crate::page::Page, Option<SectionPageSetup>)> {
         let (width, height) = self.document_viewport(owner)?;
         let preview = self.preview.try_borrow().ok()?;
         let page = self.view.get().page(width, height, preview.sheet());
@@ -542,12 +543,22 @@ impl WindowState {
                 Part::HRuler => {
                     // The ruler starts one vertical-ruler width left of the document area.
                     let offset = ruler_px as f32 / scale;
-                    let page = geometry.as_ref().map(|(page, setup)| ruler_page(page, setup.as_ref(), offset));
+                    let page = geometry.as_ref().map(|(page, setup)| ruler_page(page, setup.as_ref(), offset + self.pane_offset(owner).0));
                     ribbon::paint_hruler(canvas, offset, page);
+                    self.paint_ruler_marks(owner, canvas, offset);
                     Vec::new()
                 }
                 Part::VRuler => {
-                    let page = geometry.as_ref().map(|(page, setup)| VRulerPage { paragraph: self.ruler_paragraph(page), ..vruler_page(page, setup.as_ref()) });
+                    let down = self.pane_offset(owner).1;
+                    let (body_top, body_bottom) = self.dragged_body_rows();
+                    let page = geometry.as_ref().map(|(page, setup)| {
+                        let shown = vruler_page(page, setup.as_ref());
+                        VRulerPage {
+                            top: shown.top + down, bottom: shown.bottom + down,
+                            body_top: body_top.unwrap_or(shown.body_top + down), body_bottom: body_bottom.unwrap_or(shown.body_bottom + down),
+                            paragraph: self.ruler_paragraph(page).map(|(start, end)| (start + down, end + down)), ..shown
+                        }
+                    });
                     ribbon::paint_vruler(canvas, page);
                     Vec::new()
                 }
@@ -572,9 +583,11 @@ impl WindowState {
                         jueony_editor_native::view_preferences::ViewPreferences::FitWidth => 1,
                         _ => 0,
                     };
-                    ribbon::paint_bottom(canvas, &BottomState {
+                    let hits = ribbon::paint_bottom(canvas, &BottomState {
                         tabs: &tabs, active, status: &status, notice: notice.as_deref(), zoom, view, hot,
-                    })
+                    });
+                    self.paint_horizontal_scroll(owner, canvas);
+                    hits
                 }
             }; draw_window_edges(canvas, edges); hits });
             if let Ok(hits) = hits {
@@ -601,6 +614,12 @@ impl WindowState {
 
     fn chrome_mouse_down(&self, owner: HWND, hwnd: HWND, part: Part, lparam: LPARAM) {
         let (x, y) = self.chrome_point(owner, lparam);
+        if matches!(part, Part::HRuler | Part::VRuler) {
+            return self.ruler_press(owner, hwnd, part == Part::VRuler, x, y);
+        }
+        if part == Part::Bottom && self.horizontal_scroll_press(owner, hwnd, x, y) {
+            return;
+        }
         let Some(hit) = self.chrome_hit(part, x, y) else {
             if part == Part::VScroll {
                 self.chrome_scroll_to(owner, y);
@@ -745,6 +764,9 @@ impl WindowState {
 
     fn chrome_mouse_move(&self, owner: HWND, hwnd: HWND, part: Part, lparam: LPARAM) {
         let (x, y) = self.chrome_point(owner, lparam);
+        if self.ruler_drag(part == Part::VRuler, x, y) || self.horizontal_scroll_drag(owner, hwnd, x) {
+            return;
+        }
         if let Some(grab) = self.chrome.thumb_drag.get() {
             let fraction = track_fraction(hwnd, owner, y) - grab;
             self.change_view(owner, |view, width, height, sheet| view.set_vertical_fraction(fraction, width, height, sheet));
@@ -1806,12 +1828,19 @@ unsafe extern "system" fn chrome_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             state.chrome_mouse_down(owner, hwnd, part, lparam)
         }
         WM_MOUSEMOVE => state.chrome_mouse_move(owner, hwnd, part, lparam),
+        WM_SETCURSOR if matches!(part, Part::HRuler | Part::VRuler) && state.ruler_cursor(owner, hwnd, part == Part::VRuler) => {
+            return LRESULT(1);
+        }
         WM_LBUTTONUP => {
+            if state.ruler_release(owner) || state.end_horizontal_scroll() {
+                return LRESULT(0);
+            }
             if state.chrome.thumb_drag.take().is_some() {
                 let _ = unsafe { ReleaseCapture() };
             }
         }
         WM_CAPTURECHANGED => {
+            state.cancel_ruler_drag();
             state.chrome.thumb_drag.set(None);
         }
         WM_MOUSELEAVE => {

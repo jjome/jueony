@@ -33,10 +33,15 @@ impl WindowState {
         if command == ClipboardCommand::Paste && self.paste_copied_object(hwnd) {
             return;
         }
+        let sequence = crate::clipboard_history::sequence();
         self.run_edit_key(hwnd, |preview| {
             let tab = self.active_document_tab();
             preview.clipboard_with_tab_guard(command, &mut WindowsClipboard(hwnd), || self.active_document_tab() == tab);
         });
+        if command != ClipboardCommand::Paste && !cfg!(test) && crate::clipboard_history::sequence() != sequence {
+            // 클립보드 작업 창 keeps what was copied or cut here.
+            crate::clipboard_history::remember(hwnd);
+        }
     }
 
     pub(super) fn select_all_body(&self, hwnd: HWND) {

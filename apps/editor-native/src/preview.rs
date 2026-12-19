@@ -22,6 +22,12 @@ mod cell_paragraphs;
 mod go_to;
 #[path = "preview/presentation_settings.rs"]
 mod presentation_settings;
+#[path = "preview/page_views.rs"]
+mod page_views;
+pub(crate) use self::page_views::PagePlace;
+#[path = "preview/pane_lists.rs"]
+mod pane_lists;
+pub(crate) use self::pane_lists::{Heading, ListedObject};
 #[cfg(test)]
 #[path = "preview/presentation_settings_test.rs"]
 mod presentation_settings_test;

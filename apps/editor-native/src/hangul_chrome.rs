@@ -136,11 +136,19 @@ pub(crate) fn view_ink([red, green, blue]: [u8; 3]) -> [u8; 3] {
 
 /// Ruler sizes as shown: zero while 눈금자 is off.
 pub(crate) fn ruler_height() -> f32 {
-    if view_flag("눈금자") { RULER } else { 0.0 }
+    use crate::view_layout::{Bar, shown};
+    if view_flag("눈금자") && shown(Bar::HorizontalRuler) { RULER } else { 0.0 }
 }
 
 pub(crate) fn ruler_width() -> f32 {
-    if view_flag("눈금자") { V_RULER } else { 0.0 }
+    use crate::view_layout::{Bar, shown};
+    if view_flag("눈금자") && shown(Bar::VerticalRuler) { V_RULER } else { 0.0 }
+}
+
+/// The vertical scroll bar's width: zero while 세로 이동 막대 is off.
+pub(crate) fn scroll_width() -> f32 {
+    use crate::view_layout::{Bar, shown};
+    if shown(Bar::VerticalScroll) { V_SCROLL } else { 0.0 }
 }
 
 /// The bottom bar as shown: the 문서 탭 row and the 상황 선 row each go when switched off.

@@ -155,8 +155,8 @@ impl WindowState {
         let (hwnd, edit, list) = pane;
         let Some(size) = client_size(owner) else { return };
         let dpi = dpi(owner);
-        let left = self.document_client_left(owner) + self.document_client_size(owner).map_or(0, |size| size.width as i32)
-            + if self.chrome_attached() { scaled(crate::hangul_chrome::V_SCROLL, dpi) } else { 0 };
+        let left = self.whole_document_left(owner) + self.whole_document_size(owner).map_or(0, |size| size.width as i32)
+            + if self.chrome_attached() { scaled(crate::hangul_chrome::scroll_width(), dpi) } else { 0 };
         let top = self.chrome_band_px(owner);
         let width = scaled(PANE_DIP as f32, dpi);
         let height = size.height as i32 - top;

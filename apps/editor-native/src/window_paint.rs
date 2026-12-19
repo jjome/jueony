@@ -29,6 +29,7 @@ impl WindowState {
         if let Ok(preview) = self.preview.try_borrow() {
             preview.record_painted_object_owners(None);
         }
+        let tiles = self.page_tiles(hwnd);
         let painted_object_owners = RefCell::new(crate::render::PaintedObjectOwners::default());
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
@@ -168,6 +169,7 @@ impl WindowState {
                     text_box_caret_painted: Some(&self.rectangle_caret_painted),
                     painted_object_owners: Some(&painted_object_owners),
                 };
+                renderer.set_tiles(tiles);
                 renderer.set_body_margins(self.chrome_body_margins(&preview));
                 renderer.set_body_gutter(self.chrome_body_gutter(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });

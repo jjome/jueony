@@ -105,6 +105,8 @@ pub(super) struct ChatPane {
     saved_view: RefCell<Option<ChatPaneViewSnapshot>>,
     /// Reserves the Hangul-style vertical ruler and scroll bar beside the document.
     pub(super) chrome_margins: Cell<bool>,
+    /// The room 작업 창 takes at the left and the right of the document, in DIPs.
+    pub(super) task_dock: Cell<(i32, i32)>,
     /// Hangul's 탐색 pane, docked right of the document while open.
     pub(super) find_pane: RefCell<Option<super::window_find_pane::FindPane>>,
 }
@@ -118,20 +120,30 @@ impl Default for ChatPane {
             work_tree: RefCell::new(None), reference_pane: RefCell::new(None),
             drag: Cell::new(None), drag_width_snapshot: RefCell::default(), view: Cell::default(), saved_view: RefCell::default(),
             chrome_margins: Cell::new(false),
+            task_dock: Cell::new((0, 0)),
             find_pane: RefCell::new(None),
         }
     }
 }
 
 impl WindowState {
+    /// The document's size in the window: the edited pane's while 편집 화면 나누기 is on.
     pub(super) fn document_client_size(&self, owner: HWND) -> Option<D2D_SIZE_U> {
+        Some(self.pane_client_size(owner, self.whole_document_size(owner)?))
+    }
+
+    pub(super) fn document_client_left(&self, owner: HWND) -> i32 {
+        self.pane_client_left(owner, self.whole_document_left(owner))
+    }
+
+    pub(super) fn whole_document_size(&self, owner: HWND) -> Option<D2D_SIZE_U> {
         let mut size = client_size(owner)?;
         let layout = self.chat_pane.layout(size.width, dpi(owner));
         size.width = layout.document.len() as u32;
         Some(size)
     }
 
-    pub(super) fn document_client_left(&self, owner: HWND) -> i32 {
+    pub(super) fn whole_document_left(&self, owner: HWND) -> i32 {
         client_size(owner).map_or(0, |size| self.chat_pane.layout(size.width, dpi(owner)).document.start)
     }
 
@@ -376,6 +388,7 @@ impl WindowState {
     pub(super) fn layout_chat_pane(&self, owner: HWND) {
         self.layout_chrome(owner);
         self.layout_find_pane(owner);
+        self.layout_task_panes(owner);
         self.layout_workspace_pane(owner);
         self.resize_document_tabs(owner);
         let summary_height = client_size(owner).map_or(0, |size| {
@@ -647,9 +660,12 @@ impl ChatPane {
             let reserved = scale(super::window_find_pane::PANE_DIP, dpi);
             layout.document.end = (layout.document.end - reserved).max(layout.document.start);
         }
+        let (dock_left, dock_right) = self.task_dock.get();
+        layout.document.start = (layout.document.start + scale(dock_left, dpi)).min(layout.document.end);
+        layout.document.end = (layout.document.end - scale(dock_right, dpi)).max(layout.document.start);
         if self.chrome_margins.get() {
             let start = (layout.document.start + scale(crate::hangul_chrome::ruler_width() as i32, dpi)).min(layout.document.end);
-            let end = (layout.document.end - scale(crate::hangul_chrome::V_SCROLL as i32, dpi)).max(start);
+            let end = (layout.document.end - scale(crate::hangul_chrome::scroll_width() as i32, dpi)).max(start);
             layout.document = start..end;
         }
         layout

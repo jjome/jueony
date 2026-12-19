@@ -167,6 +167,12 @@ mod model_launch;
 mod model_session;
 #[cfg(windows)]
 mod page;
+mod page_arrangement;
+mod clipboard_history;
+mod optional_modules;
+mod simple_dialog;
+mod view_layout;
+mod zoom_dialog;
 #[cfg(windows)]
 mod page_setup_dialog;
 #[cfg(windows)]

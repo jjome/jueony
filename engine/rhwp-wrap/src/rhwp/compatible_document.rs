@@ -2552,4 +2552,111 @@ mod layout_tests {
         }
         assert!(problems.is_empty(), "{problems:#?}");
     }
+
+    #[test]
+    fn the_first_line_holds_the_definitions_run_as_hangul_sizes_it() {
+        // 12-19 -zzzzzn: the first paragraph of the spacing fixtures holds the section and column
+        // definitions in a 20pt run before its 10pt text. Hangul 2024 sizes the line with that
+        // run (2000 + 1200 in the files it saved as HWP and HWPX); laid out again, the line keeps
+        // it, so the document stands where Hangul's records put it (it stood 2000 higher).
+        for (source, bytes) in [
+            ("hwp", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwp")[..]),
+            ("hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-2000-hangul.hwpx")[..]),
+            ("1500 hwpx", &include_bytes!("../../tests/fixtures/hangul-line-grid-spacing-1500-hangul.hwpx")[..]),
+        ] {
+            let read = open_document(bytes).unwrap();
+            let hangul = persisted(&read);
+            let mut relaid = open_document(bytes).unwrap();
+            relaid.inner.core.relayout_for_compatible_document();
+            let ours = persisted(&relaid);
+            assert_eq!((ours[0][0].1, ours[0][0].4), (2000, 1200), "{source}: {ours:?}");
+            assert_eq!(ours[0], hangul[0], "{source}");
+            for (index, (ours, hangul)) in ours.iter().zip(&hangul).enumerate() {
+                // Within the 1 HWPUNIT the engine rounds paragraph spacing to.
+                assert_eq!(ours.len(), hangul.len(), "{source}: paragraph {index}");
+                assert!(ours.iter().zip(hangul).all(|(ours, theirs)| (ours.0 - theirs.0).abs() <= 1), "{source}: paragraph {index}: {ours:?} against {hangul:?}");
+            }
+            let (_, read_lines) = first_baselines(&read, 11);
+            let (_, relaid_lines) = first_baselines(&relaid, 11);
+            for (ours, theirs) in relaid_lines.iter().zip(&read_lines) {
+                assert!((ours - theirs).abs() <= 1, "{source}: {relaid_lines:?} against {read_lines:?}");
+            }
+        }
+    }
+
+    /// The records (vertical position, height, spacing) of every line of the first table's cells.
+    fn cell_records(document: &Document) -> Vec<Vec<(i32, i32, i32)>> {
+        let section = &document.inner.core.document().sections[0];
+        let table = section.paragraphs.iter()
+            .flat_map(|para| para.controls.iter())
+            .find_map(|control| match control { ::rhwp::model::control::Control::Table(table) => Some(table), _ => None })
+            .unwrap();
+        table.cells.iter()
+            .map(|cell| cell.paragraphs.iter().flat_map(|para| para.line_segs.iter().map(|seg| (seg.vertical_pos, seg.line_height, seg.line_spacing))).collect())
+            .collect()
+    }
+
+    #[test]
+    fn cell_lines_on_the_grid_go_to_files_as_hangul_saves_them() {
+        // 12-19 -zzzzzn: Hangul 2024 saves the lines of a table cell on a 줄 격자 as plain lines
+        // (1000 + 600) with their tops on the grid from the cell's top (objects fixture on 2000: a
+        // 12-line cell at 0, 2000 … 22000). A cell Jueony lays out again or edits keeps that form
+        // (before, its lines went out 1600 apart), and its lines stand where the read cell's do.
+        let bytes = include_bytes!("../../tests/fixtures/hangul-grid-objects-2000-1200-hangul.hwpx");
+        let read = open_document(bytes).unwrap();
+        let hangul = cell_records(&read);
+        assert_eq!(hangul[0].iter().map(|line| line.0).collect::<Vec<_>>(), (0..12).map(|line| line * 2000).collect::<Vec<_>>());
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        assert_eq!(cell_records(&relaid), hangul);
+        let (host, control) = {
+            let section = &relaid.inner.core.document().sections[0];
+            section.paragraphs.iter().enumerate()
+                .find_map(|(index, para)| para.controls.iter().position(|control| matches!(control, ::rhwp::model::control::Control::Table(_))).map(|control| (index, control)))
+                .unwrap()
+        };
+        let mut edited = open_document(bytes).unwrap();
+        edited.inner.core.insert_text_in_cell_native(0, host, control, 1, 0, 0, "가나다라마바사아자차카타파하").unwrap();
+        let records = cell_records(&edited);
+        assert!(records[1].len() > 2, "{records:?}");
+        for (index, line) in records[1].iter().enumerate() {
+            assert_eq!(*line, (index as i32 * 2000, 1000, 600), "{records:?}");
+        }
+        for saved in [edited.inner.core.export_hwp_with_adapter().unwrap(), edited.inner.core.export_hwpx_native().unwrap()] {
+            assert_eq!(cell_records(&open_document(&saved).unwrap())[1], records[1]);
+        }
+    }
+
+    #[test]
+    fn relaid_lines_restart_on_every_page_as_hangul_saves_them() {
+        // 12-19 -zzzzzn: Hangul 2024 records the lines of every page from 0 (the grid footnote
+        // fixture saved by Hangul on 2000: 가구, 1500 before, at 2000 at the top of its page, 끝
+        // at 4000). Laid out again, the records restart on each page as well (before, they ran
+        // on over the section).
+        let bytes = include_bytes!("../../tests/fixtures/hangul-grid-footnote-split-2000-hangul.hwpx");
+        let tops = |document: &Document| -> Vec<(String, i32)> {
+            document.inner.core.document().sections[0].paragraphs.iter()
+                .map(|para| (para.text.chars().take(2).collect(), para.persisted_line_segs().first().map_or(-1, |seg| seg.vertical_pos)))
+                .collect()
+        };
+        let hangul = tops(&open_document(bytes).unwrap());
+        let mut relaid = open_document(bytes).unwrap();
+        relaid.inner.core.relayout_for_compatible_document();
+        let ours = tops(&relaid);
+        for text in ["가구", "끝"] {
+            let theirs = hangul.iter().find(|(name, _)| name == text).unwrap();
+            assert!(ours.contains(theirs), "{text}: {ours:?} against {hangul:?}");
+        }
+        // Without the grid (set in 편집 용지) the relaid records never ran on over the section:
+        // each paragraph's lines start at 0 (Hangul lays them out again on opening), which the
+        // page breaks beside objects rely on, so they stay so; the pages read back the same.
+        let mut plain = open_document(include_bytes!("../../tests/fixtures/hangul-line-grid-2000-hangul.hwpx")).unwrap();
+        assert_eq!(plain.set_section_range_page_grid(0..1, (0, 0)), Ok(true));
+        let pages = plain.inner.core.page_count();
+        assert!(pages > 1);
+        let paragraphs = &plain.inner.core.document().sections[0].paragraphs;
+        assert!(paragraphs.iter().all(|para| para.persisted_line_segs().first().map_or(true, |seg| seg.vertical_pos == 0)));
+        let reopened = open_document(&plain.inner.core.export_hwpx_native().unwrap()).unwrap();
+        assert_eq!(reopened.inner.core.page_count(), pages);
+    }
 }

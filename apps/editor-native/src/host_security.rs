@@ -50,6 +50,8 @@ fn same_place(
     use crate::{CommentParagraph, TypedStory};
     match story {
         TypedStory::Screen { target, .. } => match (&target.paragraph, target.note()) {
+            (CommentParagraph::Whole(crate::EditedStory::TextBox(place)), _) =>
+                engine.text_box_of(live, &place.path()) == engine.text_box_of(copy, &place.path()),
             (CommentParagraph::Whole(_), _) => engine.document_stories(live) == engine.document_stories(copy),
             (_, Some(place)) => {
                 let note = |document| engine.annotations(document).notes.into_iter().find(|note| note.place == place);

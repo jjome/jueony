@@ -1,6 +1,6 @@
-//! Draws the charts the engine's own drawing leaves out: 거품형, 3차원 꺾은선 and 영역, and 3차원,
-//! 주식형, 혼합형 and 원형 대 원형 with axis titles, labels or looks of their own; and 추세선, 오차 막대
-//! and 데이터 표 on any chart with axes. Proportions and colours are the engine's, measured from
+//! Draws the charts the engine's own drawing leaves out: 거품형, 표면형, 주식형 with 거래량, 3차원
+//! 꺾은선 and 영역, and 3차원, 주식형, 혼합형 and 원형 대 원형 with axis titles, labels or looks of their
+//! own; and 추세선, 오차 막대 and 데이터 표 on any chart with axes. Proportions and colours are the engine's, measured from
 //! Hangul. The engine asks here first for every chart it draws, on the page, in print and in the
 //! stored picture.
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -41,10 +41,10 @@ fn needs_this(spec: &ChartSpec) -> bool {
         || (spec.takes_errors() && spec.series.iter().any(|series| series.errors.is_some()));
     match spec.kind {
         ChartKind::Other | ChartKind::Doughnut | ChartKind::Radar => false,
-        ChartKind::Bubble => true,
+        ChartKind::Bubble | ChartKind::Surface => true,
         ChartKind::Line | ChartKind::Area if spec.solid => true,
         ChartKind::Combo => marked || !usual(spec) || spec.series.iter().any(|series| series.drawn == Mark::Area),
-        ChartKind::Stock => marked || !usual(spec),
+        ChartKind::Stock => spec.volume || marked || !usual(spec),
         _ if spec.solid || spec.second_plot != SecondPlot::None => !usual(spec),
         _ => marked,
     }
@@ -283,6 +283,14 @@ struct Layer {
 }
 
 fn layers(spec: &ChartSpec) -> Vec<Layer> {
+    let count = spec.series.len();
+    if spec.kind == ChartKind::Stock && spec.volume && count > 1 {
+        // 거래량 as bars by the main axis, the prices by the 보조 축.
+        return vec![
+            Layer { draws: Draws::Bars, second: false, stacking: Stacking::None, members: vec![0] },
+            Layer { draws: Draws::Stock, second: true, stacking: Stacking::None, members: (1..count).collect() },
+        ];
+    }
     if spec.kind != ChartKind::Combo {
         let draws = match spec.kind {
             ChartKind::Column | ChartKind::Bar => Draws::Bars,
@@ -568,6 +576,7 @@ impl Draw<'_> {
         match (spec.kind, spec.second_plot) {
             (ChartKind::Pie, SecondPlot::None) => self.solid_pie(room),
             (ChartKind::Pie, second) => self.two_plots(room, second),
+            (ChartKind::Surface, _) => self.surface(room),
             _ => self.cartesian(room),
         }
     }
@@ -578,8 +587,14 @@ impl Draw<'_> {
         let letters = self.label_letters(&spec.legend_look.font);
         let round = spec.kind.round();
         let count = if round { spec.categories.len() } else { spec.series.len() };
-        let mut items: Vec<(usize, String)> =
-            (0..count).map(|index| (index, if round { self.category(index) } else { self.series_name(index) })).collect();
+        let mut items: Vec<(usize, String)> = if spec.kind == ChartKind::Surface {
+            // A 표면형 names its bands of values.
+            let format = spec.y_axis.format.as_str();
+            let ticks = self.bands().ticks();
+            ticks.windows(2).enumerate().map(|(index, pair)| (index, format!("{}-{}", formatted(pair[0], format), formatted(pair[1], format)))).collect()
+        } else {
+            (0..count).map(|index| (index, if round { self.category(index) } else { self.series_name(index) })).collect()
+        };
         let (row, swatch) = (letters.size * 1.45, 18.0);
         let widest = letters.widest(items.iter().map(|(_, name)| name));
         let upright = matches!(place, LegendPlace::Left | LegendPlace::Right | LegendPlace::Corner);
@@ -625,9 +640,20 @@ impl Draw<'_> {
     /// 범례 표지 of series `index`, or of slice `index` of a round chart.
     fn key_sign(&mut self, index: usize, (x, middle): (f64, f64), slice: bool) {
         let spec = self.spec;
+        if spec.kind == ChartKind::Surface {
+            // Band `index` of the values: a line of its colour for 철사.
+            let color = hex(band_color(index));
+            if spec.wireframe {
+                self.line((x, middle), (x + 14.0, middle), &format!("stroke=\"{color}\" stroke-width=\"2\""));
+            } else {
+                self.boxed(Area { x, y: middle - 5.0, w: 10.0, h: 10.0 }, &Look::default(), &color, "none");
+            }
+            return;
+        }
         let color = if slice { self.series_color(0, Some(index)) } else { self.series_color(index, None) };
         let lined = !spec.solid && match spec.kind {
             ChartKind::Combo => spec.series[index].drawn == Mark::Line,
+            ChartKind::Stock if spec.volume && index == 0 => false,
             kind => kind.lined(),
         };
         if spec.kind == ChartKind::Bubble {
@@ -1196,11 +1222,13 @@ impl Draw<'_> {
         self.point_labels(field, layer, spans);
     }
 
-    /// 고저선 of each category, and from 시가 to 종가 where there are four series.
+    /// 고저선 of each category, and from 시가 to 종가 where there are four prices.
     fn stock(&mut self, field: &Field, layer: &Layer, spans: &Spans) {
         let spec = self.spec;
+        let second = layer.second;
         let width = field.slot() / 2.5;
-        let (first, last) = (0, spec.series.len().saturating_sub(1));
+        let (first, last) = (layer.members.first().copied().unwrap_or(0), layer.members.last().copied().unwrap_or(0));
+        let opened = layer.members.len() >= 4;
         for row in 0..field.rows {
             let found = layer.members.iter().filter_map(|index| self.value(*index, row));
             let (low, high) = found.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| (low.min(value), high.max(value)));
@@ -1208,9 +1236,9 @@ impl Draw<'_> {
                 continue;
             }
             let x = field.along(field.unit(row));
-            self.line((x, field.value_at(false, high)), (x, field.value_at(false, low)), "stroke=\"#000000\" stroke-width=\"1\"");
-            let Some((open, close)) = self.value(first, row).zip(self.value(last, row)).filter(|_| last >= 3) else { continue };
-            let (top, bottom) = (field.value_at(false, open.max(close)), field.value_at(false, open.min(close)));
+            self.line((x, field.value_at(second, high)), (x, field.value_at(second, low)), "stroke=\"#000000\" stroke-width=\"1\"");
+            let Some((open, close)) = self.value(first, row).zip(self.value(last, row)).filter(|_| opened) else { continue };
+            let (top, bottom) = (field.value_at(second, open.max(close)), field.value_at(second, open.min(close)));
             let area = Area { x: x - width / 2.0, y: top, w: width, h: (bottom - top).max(0.5) };
             if close < open {
                 self.boxed(area, &Look::default(), "#404040", "none");
@@ -1221,14 +1249,14 @@ impl Draw<'_> {
         for index in &layer.members {
             let line = &spec.series[*index].look.line;
             let color = self.series_color(*index, None);
-            let pieces = self.pieces(field, *index, false, spans);
+            let pieces = self.pieces(field, *index, second, spans);
             if line.paint != Paint::None {
                 let stroke = self.stroke(&Stroke { paint: Paint::Auto, ..line.clone() }, &color, SERIES_LINE_PT * PX);
                 for piece in pieces.iter().filter(|piece| piece.len() > 1) {
                     self.out.push_str(&format!("<path d=\"{}\" fill=\"none\" {stroke}/>\n", polyline(piece)));
                 }
             }
-            self.errors(field, *index, false, &|row| field.along(field.unit(row)));
+            self.errors(field, *index, second, &|row| field.along(field.unit(row)));
             if self.marked(*index) {
                 for point in pieces.iter().flatten() {
                     self.marker(*index, *point, &color);
@@ -1538,6 +1566,218 @@ impl Draw<'_> {
         self.line((cx + radius * half.cos(), cy - radius * half.sin()), (left, top), edge);
         self.line((cx + radius * half.cos(), cy + radius * half.sin()), (left, bottom), edge);
     }
+
+    /// The bands of values of a 표면형: from one tick of its value axis to the next.
+    fn bands(&self) -> Range {
+        let values = self.spec.series.iter().flat_map(|series| series.values.iter().flatten());
+        let (low, high) = values.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| (low.min(*value), high.max(*value)));
+        let (low, high) = if low > high { (0.0, 1.0) } else { (low, high) };
+        Range::new(&self.spec.y_axis, low, high, 5.0)
+    }
+
+    /// 표면형: a mesh over the categories and the series seen from the front and above, or 등고선
+    /// seen from straight above. Each band of values has its colour; 철사 draws only lines.
+    fn surface(&mut self, mut room: Area) {
+        let spec = self.spec;
+        let bands = self.bands();
+        let ticks = bands.ticks();
+        let (rows, count, solid) = (spec.categories.len().max(1), spec.series.len().max(1), spec.solid);
+        let (x_letters, y_letters) = (self.label_letters(&spec.x_axis.look.font), self.label_letters(&spec.y_axis.look.font));
+        let values: Vec<String> = ticks.iter().map(|tick| formatted(*tick, &spec.y_axis.format)).collect();
+        let names: Vec<String> = (0..spec.series.len()).map(|index| self.series_name(index)).collect();
+        let categories: Vec<String> = (0..spec.categories.len()).map(|row| self.category(row)).collect();
+
+        if spec.y_axis.title.shown {
+            let width = self.side_title(&spec.y_axis.title, room, false);
+            room.x += width;
+            room.w -= width;
+        }
+        if spec.x_axis.title.shown {
+            let letters = self.label_letters(&spec.x_axis.title.look.font);
+            let lines = title_lines(&spec.x_axis.title, "축 제목");
+            let height = letters.size * (1.25 * lines.len() as f64 + 0.3);
+            for (index, line) in lines.iter().enumerate() {
+                let y = room.y + room.h - height + letters.size * (1.1 + 1.25 * index as f64);
+                self.text((room.x + room.w / 2.0, y), "middle", &letters, line, 0.0);
+            }
+            room.h -= height;
+        }
+        // The values stand at the left of the mesh and the series' names along its depth; 등고선
+        // have the names at the left.
+        let named = spec.x_axis.shown;
+        let (left_shown, left_texts, left_letters) = if solid { (spec.y_axis.shown, &values, &y_letters) } else { (named, &names, &x_letters) };
+        let left_pad = if left_shown { left_letters.widest(left_texts).min(room.w * 0.35) + left_letters.size * 0.9 } else { left_letters.size * 0.4 };
+        let right_pad = if solid && named { x_letters.widest(&names).min(room.w * 0.3) + x_letters.size * 0.6 } else { x_letters.size * 0.6 };
+        let under_pad = if named { x_letters.size * 2.0 } else { x_letters.size * 0.4 };
+        let top_pad = y_letters.size * 0.4;
+        let whole = Area {
+            x: room.x + left_pad, y: room.y + top_pad, w: (room.w - left_pad - right_pad).max(10.0), h: (room.h - under_pad - top_pad).max(10.0),
+        };
+        let deep = if solid { whole.w.min(whole.h) * 0.4 } else { 0.0 };
+        let depth = (deep, deep * 0.6);
+        let plot = Area { x: whole.x, y: whole.y + depth.1, w: whole.w - depth.0, h: whole.h - depth.1 };
+        let field = Field { plot, depth, level: false, edge: true, rows, xs: Vec::new(), across: None, values: [self.bands(), self.bands()] };
+        self.room(&field);
+        if solid {
+            let y_ticks: Vec<f64> = ticks.iter().map(|tick| field.value_at(false, *tick)).collect();
+            self.grid(&field, &spec.y_axis, &y_ticks, false);
+        }
+
+        // The points of the grid: across the categories, back along the series, up by the value.
+        let (columns, lanes) = (rows.max(2), count.max(2));
+        let grid: Vec<Vec<Option<Point>>> = (0..lanes)
+            .map(|lane| {
+                (0..columns)
+                    .map(|column| {
+                        let value = self.value(lane.min(count - 1), column.min(rows - 1))?;
+                        Some((column as f64 / (columns - 1) as f64, lane as f64 / (lanes - 1) as f64, value))
+                    })
+                    .collect()
+            })
+            .collect();
+        let place = |(x, z, value): Point| -> (f64, f64) {
+            if solid {
+                (plot.x + plot.w * x + depth.0 * z, plot.y + plot.h * (1.0 - bands.at(value)) - depth.1 * z)
+            } else {
+                (plot.x + plot.w * x, plot.y + plot.h * (1.0 - z))
+            }
+        };
+        let mesh = format!("stroke=\"{}\" stroke-width=\"0.5\"", hex([0x40; 3]));
+        // The farthest row first, so that the nearer ones cover it.
+        for lane in (0..lanes - 1).rev() {
+            for column in 0..columns - 1 {
+                let quad = [grid[lane][column], grid[lane][column + 1], grid[lane + 1][column + 1], grid[lane + 1][column]];
+                for triangle in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                    let Some(triangle) = triangle.into_iter().collect::<Option<Vec<Point>>>() else { continue };
+                    if spec.wireframe {
+                        if !solid {
+                            self.contour_lines(&triangle, &ticks, &place);
+                        }
+                        continue;
+                    }
+                    for band in 0..ticks.len().saturating_sub(1) {
+                        // Values beyond the axis' ends go with its first and last bands.
+                        let low = if band == 0 { f64::NEG_INFINITY } else { ticks[band] };
+                        let high = if band + 2 >= ticks.len() { f64::INFINITY } else { ticks[band + 1] };
+                        let piece = clip(&clip(&triangle, low, true), high, false);
+                        if piece.len() >= 3 {
+                            let color = hex(band_color(band));
+                            let points: Vec<(f64, f64)> = piece.into_iter().map(&place).collect();
+                            self.filled(&points, &color, &format!("stroke=\"{color}\" stroke-width=\"0.5\" stroke-linejoin=\"round\""));
+                        }
+                    }
+                }
+                let ring: Option<Vec<Point>> = quad.into_iter().collect();
+                let Some(ring) = ring.filter(|_| solid) else { continue };
+                for side in 0..4 {
+                    let (from, to) = (ring[side], ring[(side + 1) % 4]);
+                    if spec.wireframe {
+                        self.banded(from, to, &ticks, &place);
+                    } else {
+                        self.line(place(from), place(to), &mesh);
+                    }
+                }
+            }
+        }
+
+        if named {
+            let gap = plot.w / (columns - 1) as f64;
+            let every = ((x_letters.widest(&categories) + 4.0) / gap.max(0.01)).ceil().max(1.0) as usize;
+            for (column, text) in categories.iter().enumerate().step_by(every) {
+                self.text((plot.x + gap * column as f64, plot.y + plot.h + x_letters.size * 1.5), "middle", &x_letters, text, 0.0);
+            }
+            let rise = (if solid { depth.1 } else { plot.h }) / (lanes - 1) as f64;
+            let every = ((x_letters.size * 1.1) / rise.max(0.01)).ceil().max(1.0) as usize;
+            for (lane, name) in names.iter().enumerate().step_by(every) {
+                let z = lane as f64 / (lanes - 1) as f64;
+                if solid {
+                    let (x, y) = (plot.x + plot.w + depth.0 * z, plot.y + plot.h - depth.1 * z);
+                    self.text((x + x_letters.size * 0.4, y + x_letters.size * 0.35), "start", &x_letters, name, 0.0);
+                } else {
+                    let y = plot.y + plot.h * (1.0 - z);
+                    self.text((plot.x - x_letters.size * 0.6, y + x_letters.size * 0.35), "end", &x_letters, name, 0.0);
+                }
+            }
+        }
+        if solid && spec.y_axis.shown {
+            let stroke = self.stroke(&spec.y_axis.look.line, &hex(GRID), 1.0);
+            let tick = y_letters.size * TICK_EM;
+            self.line((plot.x, plot.y), (plot.x, plot.y + plot.h), &stroke);
+            for (text, at) in values.iter().zip(&ticks) {
+                let y = field.value_at(false, *at);
+                self.line((plot.x - tick, y), (plot.x, y), &stroke);
+                self.text((plot.x - y_letters.size * 0.6, y + y_letters.size * 0.35), "end", &y_letters, text, 0.0);
+            }
+        }
+    }
+
+    /// 등고선 철사: where the values of a triangle of the grid cross each edge of a band, in the
+    /// colour of the band above it.
+    fn contour_lines(&mut self, triangle: &[Point], ticks: &[f64], place: &dyn Fn(Point) -> (f64, f64)) {
+        let last = ticks.len().saturating_sub(2);
+        for (band, level) in ticks.iter().enumerate() {
+            let mut ends = Vec::new();
+            for (index, from) in triangle.iter().enumerate() {
+                let to = triangle[(index + 1) % triangle.len()];
+                if (from.2 < *level) != (to.2 < *level) {
+                    ends.push(place(between(*from, to, (level - from.2) / (to.2 - from.2))));
+                }
+            }
+            if let [from, to] = ends.as_slice() {
+                let color = hex(band_color(band.min(last)));
+                self.line(*from, *to, &format!("stroke=\"{color}\" stroke-width=\"1.5\""));
+            }
+        }
+    }
+
+    /// A line of the 3차원 철사 mesh, each piece in the colour of its band.
+    fn banded(&mut self, from: Point, to: Point, ticks: &[f64], place: &dyn Fn(Point) -> (f64, f64)) {
+        let mut cuts: Vec<f64> =
+            ticks.iter().filter(|level| (from.2 < **level) != (to.2 < **level)).map(|level| (level - from.2) / (to.2 - from.2)).collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.insert(0, 0.0);
+        cuts.push(1.0);
+        for pair in cuts.windows(2) {
+            let middle = between(from, to, (pair[0] + pair[1]) / 2.0).2;
+            let stroke = format!("stroke=\"{}\" stroke-width=\"1.25\"", hex(band_color(band_of(middle, ticks))));
+            self.line(place(between(from, to, pair[0])), place(between(from, to, pair[1])), &stroke);
+        }
+    }
+}
+
+/// A point of a 표면형's grid: its share across the categories and back along the series, and
+/// its value.
+type Point = (f64, f64, f64);
+
+fn between(from: Point, to: Point, share: f64) -> Point {
+    (from.0 + (to.0 - from.0) * share, from.1 + (to.1 - from.1) * share, from.2 + (to.2 - from.2) * share)
+}
+
+/// What of a flat piece of the grid lies at or above `level`, or at or below it.
+fn clip(piece: &[Point], level: f64, above: bool) -> Vec<Point> {
+    let inside = |point: &Point| if above { point.2 >= level } else { point.2 <= level };
+    let mut kept = Vec::new();
+    for (index, point) in piece.iter().enumerate() {
+        let next = piece[(index + 1) % piece.len()];
+        if inside(point) {
+            kept.push(*point);
+        }
+        if inside(point) != inside(&next) {
+            kept.push(between(*point, next, (level - point.2) / (next.2 - point.2)));
+        }
+    }
+    kept
+}
+
+/// The colour of band `index` of a 표면형.
+fn band_color(index: usize) -> Rgb {
+    PALETTE[index % PALETTE.len()]
+}
+
+/// The band of `value` among the edges `ticks`; what is beyond them goes with the first or last.
+fn band_of(value: f64, ticks: &[f64]) -> usize {
+    let bands = ticks.len().saturating_sub(1).max(1);
+    ticks.iter().skip(1).take(bands - 1).filter(|level| value >= **level).count()
 }
 
 fn title_lines(title: &ChartTitle, auto: &str) -> Vec<String> {
@@ -1616,6 +1856,41 @@ mod tests {
         spec.series[0].errors = Some(ErrorBars::default());
         let svg = shown(&spec);
         assert!(svg.contains("y = ") && svg.contains("R² = "), "{svg}");
+    }
+
+    #[test]
+    fn a_surface_is_banded_by_its_values() {
+        for (solid, wireframe) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut spec = chart(ChartKind::Surface, 3);
+            (spec.solid, spec.wireframe) = (solid, wireframe);
+            (spec.x_axis.title.shown, spec.y_axis.title.shown) = (true, true);
+            assert!(needs_this(&spec));
+            let svg = shown(&spec);
+            // The legend names the bands, 2 to 3 and on.
+            assert!(svg.contains(">2-3<") && svg.contains("축 제목"), "{solid} {wireframe}: {svg}");
+            assert!(svg.contains(&hex(band_color(2))), "{solid} {wireframe}");
+            // 철사 fills nothing but the legend's signs.
+            assert_eq!(svg.contains("fill-opacity") || svg.contains("stroke-linejoin=\"round\""), !wireframe, "{solid} {wireframe}");
+            let part = spec.write(None).unwrap();
+            assert!(painted(&part, 0.0, 0.0, 300.0, 200.0).is_some());
+        }
+        let piece = clip(&[(0.0, 0.0, 0.0), (1.0, 0.0, 2.0), (0.0, 1.0, 2.0)], 1.0, true);
+        assert_eq!(piece, [(0.5, 0.0, 1.0), (1.0, 0.0, 2.0), (0.0, 1.0, 2.0), (0.0, 0.5, 1.0)]);
+        assert_eq!((band_of(-5.0, &[0.0, 1.0, 2.0]), band_of(1.5, &[0.0, 1.0, 2.0]), band_of(9.0, &[0.0, 1.0, 2.0])), (0, 1, 1));
+    }
+
+    #[test]
+    fn the_volume_stands_under_the_prices() {
+        let mut spec = chart(ChartKind::Stock, 5);
+        spec.volume = true;
+        spec.series[0].values = vec![Some(1000.0); 4];
+        spec.second_axis = ChartAxis { shown: true, ..ChartAxis::default() };
+        assert!(needs_this(&spec));
+        let svg = shown(&spec);
+        // The bars' axis reaches the volume, the second one only the prices.
+        assert!(svg.contains(">1200<") && svg.contains(">10<") && !svg.contains(">1400<"), "{svg}");
+        let part = spec.write(None).unwrap();
+        assert!(painted(&part, 0.0, 0.0, 300.0, 200.0).is_some());
     }
 
     #[test]

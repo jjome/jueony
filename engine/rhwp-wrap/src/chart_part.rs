@@ -1,5 +1,6 @@
-//! Reads and writes the chart parts the engine's plain chart does not know: 3차원, 거품형, 주식형,
-//! 혼합형 and 원형 대 원형, and 추세선, 오차 막대 and 데이터 표 on any kind.
+//! Reads and writes the chart parts the engine's plain chart does not know: 3차원, 거품형, 주식형
+//! (with 거래량 or without), 표면형, 혼합형 and 원형 대 원형, and 추세선, 오차 막대 and 데이터 표 on
+//! any kind.
 //!
 //! The engine edits a plain chart of the same data and looks; what makes the chart its own kind is
 //! taken off before and put back after. A 혼합형 is edited as one plain chart for each way its
@@ -18,7 +19,8 @@ const CHART: &[&str] = &[
     "extLst",
 ];
 const GROUP: &[&str] = &[
-    "ofPieType", "barDir", "scatterStyle", "radarStyle", "grouping", "varyColors", "ser", "dLbls", "dropLines", "hiLowLines", "upDownBars",
+    "wireframe", "ofPieType", "barDir", "scatterStyle", "radarStyle", "grouping", "varyColors", "ser", "bandFmts", "dLbls", "dropLines",
+    "hiLowLines", "upDownBars",
     "gapWidth", "gapDepth", "overlap", "shape", "splitType", "splitPos", "custSplit", "secondPieSize", "serLines", "marker", "smooth", "bubble3D",
     "bubbleScale", "showNegBubbles", "sizeRepresents", "firstSliceAng", "holeSize", "axId", "extLst",
 ];
@@ -51,13 +53,20 @@ struct Shape {
 
 impl Shape {
     fn plain(self) -> bool {
-        !self.solid && self.second == SecondPlot::None && !matches!(self.kind, ChartKind::Stock | ChartKind::Bubble)
+        !self.solid && self.second == SecondPlot::None && !matches!(self.kind, ChartKind::Stock | ChartKind::Bubble | ChartKind::Surface)
+    }
+
+    /// It has a depth axis and a camera: 3차원, and every 표면형.
+    fn deep(self) -> bool {
+        self.solid || self.kind == ChartKind::Surface
     }
 
     /// The name of its group in the part.
     fn group(self) -> &'static str {
         match (self.kind, self.solid) {
             (ChartKind::Pie, _) if self.second != SecondPlot::None => "ofPieChart",
+            (ChartKind::Surface, true) => "surface3DChart",
+            (ChartKind::Surface, false) => "surfaceChart",
             (ChartKind::Column | ChartKind::Bar, true) => "bar3DChart",
             (ChartKind::Line, true) => "line3DChart",
             (ChartKind::Area, true) => "area3DChart",
@@ -75,7 +84,7 @@ fn plain_group(kind: ChartKind) -> &'static str {
         ChartKind::Line | ChartKind::Stock => "lineChart",
         ChartKind::Pie => "pieChart",
         ChartKind::Doughnut => "doughnutChart",
-        ChartKind::Area | ChartKind::Bubble => "areaChart",
+        ChartKind::Area | ChartKind::Bubble | ChartKind::Surface => "areaChart",
         ChartKind::Scatter => "scatterChart",
         ChartKind::Radar => "radarChart",
         ChartKind::Column | ChartKind::Bar | ChartKind::Combo | ChartKind::Other => "barChart",
@@ -88,7 +97,9 @@ enum Form {
     Plain,
     Shaped(Shape),
     Mixed,
-    /// A surface or a mixture that is only kept.
+    /// A 주식형 with 거래량: a bar group of one series and a stockChart.
+    Volume,
+    /// A mixture that is only kept.
     Unknown,
 }
 
@@ -131,6 +142,10 @@ fn mark_of(group: &Node) -> Option<Mark> {
 
 fn form_of(plot: &Node) -> Form {
     let groups: Vec<&Node> = plot.nodes().filter(|node| is_group(node)).collect();
+    let traded = |group: &&Node| mark_of(group) == Some(Mark::Column) && series_nodes(group).count() == 1;
+    if groups.len() == 2 && groups.iter().any(|group| group.local() == "stockChart") && groups.iter().any(traded) {
+        return Form::Volume;
+    }
     if groups.len() != 1 {
         let mixed = !groups.is_empty() && groups.iter().all(|group| mark_of(group).is_some());
         return if mixed { Form::Mixed } else { Form::Unknown };
@@ -142,6 +157,8 @@ fn form_of(plot: &Node) -> Form {
         "line3DChart" => shape(ChartKind::Line, true),
         "area3DChart" => shape(ChartKind::Area, true),
         "pie3DChart" => shape(ChartKind::Pie, true),
+        "surface3DChart" => shape(ChartKind::Surface, true),
+        "surfaceChart" => shape(ChartKind::Surface, false),
         "stockChart" => shape(ChartKind::Stock, false),
         "bubbleChart" => shape(ChartKind::Bubble, false),
         "ofPieChart" => Form::Shaped(Shape {
@@ -356,14 +373,49 @@ fn mixed(tree: &Tree) -> Option<(ChartSpec, Vec<Part>, Vec<(usize, usize)>)> {
     Some((spec, parts, places))
 }
 
+/// A 주식형 with 거래량: the bar series by the main axis first, then the prices by the 보조 축,
+/// which are read as the engine's line chart as a 주식형 alone is.
+fn volume(tree: &Tree) -> Option<(ChartSpec, Vec<Part>, Vec<(usize, usize)>)> {
+    let mut parts = parts_of(tree)?;
+    let bar = parts.iter().position(|part| part.mark == Some(Mark::Column))?;
+    let stock = 1 - bar;
+    let prices = parts.get_mut(stock)?;
+    flatten(&mut prices.tree.root, Shape { kind: ChartKind::Stock, solid: false, second: SecondPlot::None });
+    prices.spec = engine::ChartSpec::read(&prices.tree.bytes())?;
+    (parts[bar].second, parts[stock].second) = (false, true);
+    let mut spec: ChartSpec = parts[bar].spec.clone().mirror();
+    spec.kind = ChartKind::Stock;
+    spec.volume = true;
+    (spec.stacking, spec.overlap) = (Stacking::None, 0);
+    (spec.markers, spec.smooth) = (parts[stock].spec.markers, false);
+    spec.second_axis = parts[stock].spec.y_axis.clone().mirror();
+    if !spec.labels.shown() {
+        spec.labels = parts[stock].spec.labels.clone().mirror();
+    }
+    if parts[stock].spec.categories.len() > spec.categories.len() {
+        spec.categories = parts[stock].spec.categories.clone();
+    }
+    let places: Vec<(usize, usize)> =
+        std::iter::once((bar, 0)).chain((0..parts[stock].spec.series.len()).map(|place| (stock, place))).collect();
+    let rows = spec.categories.len();
+    spec.series.clear();
+    for (index, &(part, place)) in places.iter().enumerate() {
+        let mut series: ChartSeries = parts[part].spec.series.get(place)?.clone().mirror();
+        series.source = Some(index);
+        series.values.resize(rows, None);
+        spec.series.push(series);
+    }
+    Some((spec, parts, places))
+}
+
 fn read_tree(tree: &Tree) -> Option<Stored> {
     let plot = plot_of(&tree.root)?;
     let form = form_of(plot);
     let groups: Vec<&Node> = plot.nodes().filter(|node| is_group(node)).collect();
     let mut stored = Stored { spec: ChartSpec::default(), form, parts: Vec::new(), places: Vec::new() };
     let nodes: Vec<&Node> = match form {
-        Form::Mixed => {
-            (stored.spec, stored.parts, stored.places) = mixed(tree)?;
+        Form::Mixed | Form::Volume => {
+            (stored.spec, stored.parts, stored.places) = if matches!(form, Form::Mixed) { mixed(tree)? } else { volume(tree)? };
             stored.places.iter().filter_map(|&(part, place)| series_nodes(groups[part]).nth(place)).collect()
         }
         Form::Shaped(shape) => {
@@ -376,6 +428,7 @@ fn read_tree(tree: &Tree) -> Option<Stored> {
                 spec.gap = 150;
             }
             let group = groups[0];
+            spec.wireframe = shape.kind == ChartKind::Surface && group.flag("wireframe").unwrap_or(false);
             if matches!(group.val("splitType").as_deref(), None | Some("pos" | "auto")) {
                 spec.split = number(group.val("splitPos")).map_or(0, |count| count.round().clamp(0.0, 1_000.0) as usize);
             }
@@ -513,11 +566,12 @@ impl Names {
         self.c("numRef").holding([self.c("f").saying(range), cache])
     }
 
-    /// The camera of a new 3차원 chart.
-    fn view(&self, kind: ChartKind) -> Node {
-        let (up, round, right, perspective) = match kind {
+    /// The camera of a new 3차원 chart; 등고선 look straight down.
+    fn view(&self, shape: Shape) -> Node {
+        let (up, round, right, perspective) = match shape.kind {
             ChartKind::Pie => (30, 0, 0, Some(30)),
             ChartKind::Column | ChartKind::Bar => (15, 20, 1, None),
+            ChartKind::Surface if !shape.solid => (90, 0, 0, Some(0)),
             _ => (15, 20, 0, Some(30)),
         };
         self.c("view3D")
@@ -577,15 +631,19 @@ impl Names {
             return;
         }
         let Some(chart) = root.child_mut("chart") else { return };
-        if !to.solid {
+        if from.kind == ChartKind::Surface && from != to {
+            // A 표면형's camera is its own.
+            chart.remove("view3D");
+        }
+        if !to.deep() {
             for local in ["view3D", "floor", "sideWall", "backWall"] {
                 chart.remove(local);
             }
         } else if chart.child("view3D").is_none() {
-            chart.put(self.view(to.kind), CHART);
+            chart.put(self.view(to), CHART);
         }
         let Some(plot) = chart.child_mut("plotArea") else { return };
-        if from.solid && !to.solid {
+        if from.deep() && !to.deep() {
             plot.remove("serAx");
         }
         let mut crossing = None;
@@ -595,7 +653,9 @@ impl Names {
             if to.kind == ChartKind::Line && group.child("grouping").is_none() {
                 group.put(self.val("grouping", "standard"), GROUP);
             }
-            if to.solid {
+            if to.kind == ChartKind::Surface {
+                crossing = self.surface(group, from, spec);
+            } else if to.solid {
                 crossing = self.solid(group, from, to, spec);
             } else if to.second != SecondPlot::None {
                 self.second_plot(group, from, to, spec);
@@ -625,10 +685,11 @@ impl Names {
         }
         if let Some(crossing) = crossing {
             plot.remove("serAx");
+            // A 표면형 names its series along the depth.
             let axis = self.c("serAx").holding([
                 self.val("axId", SERIES_AXIS),
                 self.c("scaling").holding([self.val("orientation", "minMax")]),
-                self.val("delete", 1),
+                self.val("delete", u8::from(to.kind != ChartKind::Surface)),
                 self.val("axPos", "b"),
                 self.val("majorTickMark", "out"),
                 self.val("minorTickMark", "none"),
@@ -670,6 +731,33 @@ impl Names {
         let deep = to.kind == ChartKind::Line || (to.kind == ChartKind::Area && spec.stacking == Stacking::None);
         group.add(self.val("axId", if deep { SERIES_AXIS } else { "0" }), GROUP);
         deep.then(|| ids[0].clone())
+    }
+
+    /// A 표면형 has no stacking, labels or marks; 철사 is said first. The number of the axis a new
+    /// depth axis crosses, when it needs one: a chart that was another shape gets a new one.
+    fn surface(&self, group: &mut Node, from: Shape, spec: &ChartSpec) -> Option<String> {
+        for local in ["grouping", "varyColors", "dLbls", "dropLines", "wireframe"] {
+            group.remove(local);
+        }
+        group.add(self.val("wireframe", u8::from(spec.wireframe)), GROUP);
+        for series in series_mut(group) {
+            for local in [
+                "pictureOptions", "dPt", "dLbls", "trendline", "errBars", "invertIfNegative", "marker", "explosion", "smooth", "shape",
+                "bubbleSize", "bubble3D",
+            ] {
+                series.remove(local);
+            }
+        }
+        if from.kind == ChartKind::Surface && ids_of(group).len() == 3 {
+            return None;
+        }
+        two_axes(group);
+        let ids = ids_of(group);
+        if ids.len() != 2 {
+            return None;
+        }
+        group.add(self.val("axId", SERIES_AXIS), GROUP);
+        Some(ids[1].clone())
     }
 
     fn second_plot(&self, group: &mut Node, from: Shape, to: Shape, spec: &ChartSpec) {
@@ -815,7 +903,8 @@ fn undress(group: &mut Node, from: Shape, to: Shape) {
     );
     let burst = from.kind == ChartKind::Bubble && to.kind != ChartKind::Bubble;
     leave(burst, &["bubble3D", "bubbleScale", "showNegBubbles", "sizeRepresents"]);
-    if from.solid && !to.solid {
+    leave(from.kind == ChartKind::Surface && to.kind != ChartKind::Surface, &["wireframe", "bandFmts"]);
+    if (from.solid && !to.solid) || (from.deep() && !to.deep()) {
         two_axes(group);
     }
     for series in series_mut(group) {
@@ -836,6 +925,8 @@ fn undress(group: &mut Node, from: Shape, to: Shape) {
 fn shape_of(stored: &Stored) -> Shape {
     match stored.form {
         Form::Shaped(shape) => shape,
+        // Two groups that the engine makes one of: whatever comes of them is new.
+        Form::Volume => Shape { kind: ChartKind::Combo, solid: false, second: SecondPlot::None },
         _ => Shape { kind: stored.spec.kind, solid: false, second: SecondPlot::None },
     }
 }
@@ -854,7 +945,7 @@ fn write_single(tree: &Tree, before: &Stored, spec: &ChartSpec) -> Option<(Tree,
     let mut want = spec.stored();
     let mut stored = Vec::new();
     match before.form {
-        Form::Mixed => {
+        Form::Mixed | Form::Volume => {
             // The engine counts the series group by group.
             let counts: Vec<usize> = before.parts.iter().map(|part| part.spec.series.len()).collect();
             for series in &mut want.series {
@@ -913,7 +1004,7 @@ fn pattern(tree: &Tree, before: &Stored) -> Option<Part> {
         let names = Names::of(&mut base.root);
         let kind = match shape.kind {
             ChartKind::Stock => ChartKind::Line,
-            ChartKind::Bubble => ChartKind::Area,
+            ChartKind::Bubble | ChartKind::Surface => ChartKind::Area,
             kind => kind,
         };
         names.dress(&mut base.root, shape, Shape { kind, solid: false, second: SecondPlot::None }, &before.spec, &[]);
@@ -984,7 +1075,7 @@ fn write_mixed(tree: &Tree, before: &Stored, spec: &ChartSpec) -> Option<(Tree, 
     let patterns;
     let parts: &[Part];
     let places: Vec<(usize, usize)>;
-    if matches!(before.form, Form::Mixed) {
+    if matches!(before.form, Form::Mixed | Form::Volume) {
         parts = &before.parts;
         places = before.places.clone();
     } else {
@@ -1004,12 +1095,17 @@ fn write_mixed(tree: &Tree, before: &Stored, spec: &ChartSpec) -> Option<(Tree, 
             }
         }
     }
+    join(before, spec, &made)
+}
 
+/// The groups `made` in one chart: the axes of each side once, those of the 보조 축 at the right,
+/// and every series numbered and given its own sheet column as `spec` has them.
+fn join(before: &Stored, spec: &ChartSpec, made: &[Made]) -> Option<(Tree, Vec<usize>)> {
     let mut base = made.first()?.tree.clone();
     let names = Names::of(&mut base.root);
     let (mut groups, mut axes) = (Vec::new(), Vec::new());
     let mut known: [Option<[String; 2]>; 2] = [None, None];
-    for part in &made {
+    for part in made {
         let plot = plot_of(&part.tree.root)?;
         let mut group = plot.nodes().find(|node| is_group(node))?.clone();
         let side = usize::from(part.second);
@@ -1076,6 +1172,86 @@ fn write_mixed(tree: &Tree, before: &Stored, spec: &ChartSpec) -> Option<(Tree, 
     Some((base, order))
 }
 
+/// `spec` as a 주식형 with 거래량: its first series as bars by the main axis, the prices as a
+/// stockChart by the 보조 축.
+fn write_volume(tree: &Tree, before: &Stored, spec: &ChartSpec) -> Option<(Tree, Vec<usize>)> {
+    let patterns;
+    let parts: &[Part];
+    let places: Vec<(usize, usize)>;
+    if matches!(before.form, Form::Mixed | Form::Volume) {
+        parts = &before.parts;
+        places = before.places.clone();
+    } else {
+        patterns = [pattern(tree, before)?];
+        parts = &patterns;
+        places = (0..before.spec.series.len()).map(|place| (0, place)).collect();
+    }
+    let traded = matches!(before.form, Form::Volume);
+    let main = parts.iter().position(|part| part.mark == Some(Mark::Column) && !part.second)
+        .or_else(|| parts.iter().position(|part| !part.second))
+        .unwrap_or(0);
+    let second = if traded { parts.iter().position(|part| part.mark.is_none()) } else { parts.iter().position(|part| part.second) };
+    let second = second.unwrap_or(main);
+    // Series `index` as the part `at` stores it.
+    let source = |at: usize, index: usize| {
+        let place = spec.series[index].source.and_then(|source| places.get(source));
+        place.filter(|(part, _)| *part == at).map(|(_, place)| *place)
+    };
+    let dress_like = |want: &mut engine::ChartSpec| {
+        want.title = spec.title.clone().mirror();
+        want.area = spec.area.clone().mirror();
+        want.plot = spec.plot.clone().mirror();
+        want.legend = spec.legend.mirror();
+        want.legend_look = spec.legend_look.clone().mirror();
+        want.categories = spec.categories.clone();
+        want.labels = spec.labels.clone().mirror();
+        want.stacking = engine::Stacking::None;
+    };
+    let count = spec.series.len();
+
+    let from = parts.get(main)?;
+    let mut bars = from.spec.clone();
+    if bars.kind != engine::ChartKind::Column {
+        bars.set_kind(engine::ChartKind::Column);
+    }
+    dress_like(&mut bars);
+    (bars.gap, bars.overlap) = (spec.gap, spec.overlap);
+    bars.x_axis = spec.x_axis.clone().mirror();
+    bars.y_axis = spec.y_axis.clone().mirror();
+    let mut traded_series: engine::ChartSeries = spec.series.first()?.clone().mirror();
+    traded_series.source = source(main, 0);
+    bars.series = vec![traded_series];
+    let bar_tree = Tree::parse(&bars.write(Some(&from.tree.bytes()))?)?;
+
+    // The prices are written as the engine's line chart, and made a 주식형 after.
+    let from = parts.get(second)?;
+    let mut lines = from.spec.clone();
+    if lines.kind != engine::ChartKind::Line {
+        lines.set_kind(engine::ChartKind::Line);
+    }
+    dress_like(&mut lines);
+    (lines.markers, lines.smooth) = (spec.markers, false);
+    // Its category axis is hidden and stays as it is.
+    lines.y_axis = spec.second_axis.clone().mirror();
+    let mut prices = spec.clone();
+    prices.series = (1..count).map(|index| ChartSeries { source: source(second, index), ..spec.series[index].clone() }).collect();
+    lines.series = prices.series.iter().map(|series| series.clone().mirror()).collect();
+    let mut stock_tree = Tree::parse(&lines.write(Some(&from.tree.bytes()))?)?;
+    let names = Names::of(&mut stock_tree.root);
+    let stored = if traded { stored_series(&from.tree) } else { Vec::new() };
+    let shape = Shape { kind: if traded { ChartKind::Stock } else { ChartKind::Line }, solid: false, second: SecondPlot::None };
+    if let Some(group) = plot_mut(&mut stock_tree.root).and_then(group_mut) {
+        group.name = format!("{}stockChart", names.chart);
+        names.stock(group, shape, &prices, &stored);
+    }
+
+    let made = [
+        Made { tree: bar_tree, second: false, fresh: parts[main].mark != Some(Mark::Column), members: vec![0] },
+        Made { tree: stock_tree, second: true, fresh: !traded, members: (1..count).collect() },
+    ];
+    join(before, spec, &made)
+}
+
 /// The name and values of series `place` come from a sheet column of their own, where the engine
 /// named the columns.
 fn own_column(series: &mut Node, place: usize) {
@@ -1109,7 +1285,9 @@ pub(crate) fn write(spec: &ChartSpec, stored: Option<&[u8]>) -> Option<Vec<u8>> 
     if !spec.valid() {
         return None;
     }
-    let shaped = matches!(spec.kind, ChartKind::Bubble | ChartKind::Stock | ChartKind::Combo) || spec.solid || spec.second_plot != SecondPlot::None;
+    let shaped = matches!(spec.kind, ChartKind::Bubble | ChartKind::Stock | ChartKind::Combo | ChartKind::Surface)
+        || spec.solid
+        || spec.second_plot != SecondPlot::None;
     let marked = spec.table.shown || spec.series.iter().any(|series| series.trend.is_some() || series.errors.is_some());
     if stored.is_none() && !shaped && !marked {
         return spec.stored().write(None);
@@ -1127,8 +1305,13 @@ pub(crate) fn write(spec: &ChartSpec, stored: Option<&[u8]>) -> Option<Vec<u8>> 
     if before.spec == *spec {
         return Some(bytes.to_vec());
     }
-    let (mut made, order) =
-        if spec.kind == ChartKind::Combo { write_mixed(&tree, &before, spec)? } else { write_single(&tree, &before, spec)? };
+    let (mut made, order) = if spec.kind == ChartKind::Combo {
+        write_mixed(&tree, &before, spec)?
+    } else if spec.volume {
+        write_volume(&tree, &before, spec)?
+    } else {
+        write_single(&tree, &before, spec)?
+    };
     let names = Names::of(&mut made.root);
     names.marks(&mut made.root, &before.spec, spec, &order);
     Some(made.bytes())
@@ -1176,7 +1359,19 @@ mod tests {
         let mut mixed = spec(ChartKind::Combo, 3);
         mixed.series[2].second = true;
         mixed.second_axis = crate::chart_spec::ChartAxis { shown: true, max: Some(40.0), ..Default::default() };
+        let surface = |solid: bool, wireframe: bool| ChartSpec { solid, wireframe, ..spec(ChartKind::Surface, 3) };
+        let traded = |count: usize| ChartSpec {
+            volume: true,
+            second_axis: crate::chart_spec::ChartAxis { shown: true, ..Default::default() },
+            ..spec(ChartKind::Stock, count)
+        };
         vec![
+            (surface(true, false), "surface3DChart"),
+            (surface(true, true), "surface3DChart"),
+            (surface(false, false), "surfaceChart"),
+            (surface(false, true), "surfaceChart"),
+            (traded(4), "stockChart"),
+            (traded(5), "upDownBars"),
             (solid(ChartKind::Column, Stacking::None), "bar3DChart"),
             (solid(ChartKind::Column, Stacking::Percent), "bar3DChart"),
             (solid(ChartKind::Bar, Stacking::Stacked), "bar3DChart"),
@@ -1267,6 +1462,58 @@ mod tests {
         back.set_kind(ChartKind::Pie);
         let round = text(&back.write(Some(&part)).unwrap());
         assert!(!round.contains("trendline") && !round.contains("errBars") && !round.contains("dTable"));
+    }
+
+    #[test]
+    fn a_surface_keeps_its_axes_and_turns_between_its_forms() {
+        let part = spec(ChartKind::Surface, 3).write(None).unwrap();
+        let made = text(&part);
+        // 철사 is said first, and the depth axis names the series.
+        assert!(made.contains("<c:surfaceChart><c:wireframe val=\"0\"/><c:ser>"), "{made}");
+        assert_eq!(made.matches("<c:axId ").count(), 3 + 3, "{made}");
+        assert!(made.contains("<c:serAx>") && made.contains("<c:rotX val=\"90\"/>"), "{made}");
+        let mut spec = ChartSpec::read(&part).unwrap();
+        (spec.solid, spec.wireframe) = (true, true);
+        spec.series[1].values[0] = Some(9.0);
+        let part = spec.write(Some(&part)).unwrap();
+        let made = text(&part);
+        assert!(made.contains("<c:surface3DChart><c:wireframe val=\"1\"/>") && !made.contains("<c:rotX val=\"90\"/>"), "{made}");
+        assert_eq!(made.matches("<c:serAx>").count(), 1);
+        assert_eq!(ChartSpec::read(&part).unwrap(), spec);
+        spec.set_kind(ChartKind::Column);
+        spec.solid = false;
+        let made = text(&spec.write(Some(&part)).unwrap());
+        assert!(!made.contains("wireframe") && !made.contains("serAx") && !made.contains("view3D"), "{made}");
+    }
+
+    #[test]
+    fn the_volume_goes_by_the_main_axis_and_the_prices_by_the_second() {
+        let mut plain = spec(ChartKind::Column, 4);
+        plain.series[0].name = "거래량".into();
+        let part = plain.write(None).unwrap();
+        let mut spec = ChartSpec::read(&part).unwrap();
+        spec.set_kind(ChartKind::Stock);
+        spec.volume = true;
+        spec.second_axis = crate::chart_spec::ChartAxis { shown: true, max: Some(20.0), ..Default::default() };
+        let part = spec.write(Some(&part)).unwrap();
+        let made = text(&part);
+        assert_eq!((made.matches("<c:valAx>").count(), made.matches("<c:barChart>").count()), (2, 1), "{made}");
+        assert!(made.contains("<c:hiLowLines/>") && made.contains("<c:axPos val=\"r\"/>") && made.contains("Sheet1!$E$2:$E$4"), "{made}");
+        let mut back = ChartSpec::read(&part).unwrap();
+        assert!(back.volume && back.kind == ChartKind::Stock && back.series[0].name == "거래량" && back.second_axis.max == Some(20.0));
+        // One more price makes 시가 and the 양봉/음봉.
+        let open = ChartSeries { source: None, ..back.series[1].clone() };
+        back.series.insert(1, open);
+        let part = back.write(Some(&part)).unwrap();
+        assert!(text(&part).contains("upDownBars"));
+        let again = ChartSpec::read(&part).unwrap();
+        assert_eq!((again.series.len(), again.volume), (5, true));
+        let mut alone = again.clone();
+        alone.series.remove(0);
+        alone.volume = false;
+        let made = text(&alone.write(Some(&part)).unwrap());
+        assert!(!made.contains("barChart") && made.matches("<c:valAx>").count() == 1, "{made}");
+        assert_eq!(ChartSpec::read(made.as_bytes()).unwrap().series.len(), 4);
     }
 
     #[test]

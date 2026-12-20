@@ -360,6 +360,8 @@ fn fill_kinds(window: HWND, spec: &ChartSpec) {
         ChartKind::Other => "목록에 없는 종류입니다. 데이터와 서식을 고칠 수 있고, 목록에서 고르면 그 종류로 바뀝니다.",
         ChartKind::Combo => "계열마다 막대, 꺾은선, 영역과 보조 축을 고르려면 계열을 누르세요.",
         ChartKind::Bubble => "항목은 가로 값이고, 계열마다 세로 값과 거품 크기가 있습니다.",
+        ChartKind::Stock if spec.volume => "첫 계열은 거래량 막대로 왼쪽 축에, 나머지 가격은 오른쪽 보조 축에 그립니다.",
+        ChartKind::Surface => "항목은 가로, 계열은 깊이로 놓이고, 값의 구간마다 색이 다릅니다. 범례는 값의 구간입니다.",
         _ => "",
     });
 }
@@ -393,6 +395,8 @@ fn fill_parts(window: HWND, spec: &ChartSpec) {
     tick(window, LABEL_PERCENT, spec.labels.percent);
     tick(window, LABEL_CATEGORY, spec.labels.category);
     tick(window, LABEL_SERIES, spec.labels.series);
+    // A 표면형 shows its values by colour, not by labels.
+    enable(window, &[LABEL_VALUE, LABEL_PERCENT, LABEL_CATEGORY, LABEL_SERIES], spec.kind != ChartKind::Surface);
     let places = label_places(spec);
     let names: Vec<&str> = places.iter().map(|(name, _)| *name).collect();
     refill_combo(window, LABEL_PLACE, &names, places.iter().position(|(_, code)| *code == spec.labels.place).unwrap_or(0));

@@ -58,6 +58,7 @@ fn kind_name(kind: TrackedKind) -> &'static str {
         TrackedKind::Deleted => "삭제",
         TrackedKind::CharacterShape => "글자 모양",
         TrackedKind::ParagraphShape => "문단 모양",
+        TrackedKind::Object => "표·개체",
     }
 }
 
@@ -105,12 +106,15 @@ impl Preview {
         }
         let changes = self.tracked_changes();
         let mut authors: Vec<&str> = Vec::new();
+        // A change of an object may have a stretch in each of many cells, but one 안내문.
+        let mut noted: Vec<u32> = Vec::new();
         for change in changes.iter() {
             let author = authors.iter().position(|name| *name == change.author).unwrap_or_else(|| {
                 authors.push(&change.author);
                 authors.len() - 1
             });
-            let format = matches!(change.kind, TrackedKind::CharacterShape | TrackedKind::ParagraphShape);
+            let object = change.kind == TrackedKind::Object;
+            let format = object || matches!(change.kind, TrackedKind::CharacterShape | TrackedKind::ParagraphShape);
             if if format { !shown.formats } else { !shown.text } {
                 continue;
             }
@@ -132,9 +136,16 @@ impl Preview {
                     target.extend(lines.iter().map(|line| (*line, author, change.turned)));
                 }
             }
-            let first = change.boxes.first().filter(|(at, _)| *at == page);
+            let first = change.boxes.first().filter(|(at, _)| *at == page && !(object && noted.contains(&change.id)));
             if let (true, true, Some((_, [left, top, right, height]))) = (shown.notes, change.hidden || format, first) {
-                let text = if format { change.note.clone() } else { change.text.trim_end_matches('\n').replace('\n', "↵ ") };
+                noted.push(change.id);
+                let text = if object && !change.text.is_empty() {
+                    format!("{}: {}", change.note, change.text)
+                } else if format {
+                    change.note.clone()
+                } else {
+                    change.text.trim_end_matches('\n').replace('\n', "↵ ")
+                };
                 let text = if text.is_empty() { "문단 나누기".to_owned() } else { text };
                 let [_, month, day, hour, minute] = change.time;
                 marks.notes.push(ChangeNote {
@@ -198,7 +209,9 @@ impl Preview {
         }
         let (page, x, y, height) = self.caret_line()?;
         let changes = self.tracked_changes();
-        changes.iter().find(|change| change.boxes.iter().any(|(at, [left, top, right, length])| {
+        // Text inside a changed cell goes before the cell's own change.
+        let objects = |object: bool| changes.iter().filter(move |change| (change.kind == TrackedKind::Object) == object);
+        objects(false).chain(objects(true)).find(|change| change.boxes.iter().any(|(at, [left, top, right, length])| {
             if change.turned {
                 return *at == page && (*left - x).abs() < height / 2.0 && *top - 1.5 <= y && y <= *top + *length + 1.5;
             }

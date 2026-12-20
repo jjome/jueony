@@ -14,6 +14,7 @@ fn kind_number(kind: TrackedKind) -> u8 {
         TrackedKind::Deleted => 17,
         TrackedKind::CharacterShape => 18,
         TrackedKind::ParagraphShape => 19,
+        TrackedKind::Object => 20,
     }
 }
 
@@ -72,6 +73,7 @@ pub(super) fn changes(document: &Document) -> Vec<TrackedChange> {
             16 => TrackedKind::Inserted,
             17 => TrackedKind::Deleted,
             18 => TrackedKind::CharacterShape,
+            20 => TrackedKind::Object,
             _ => TrackedKind::ParagraphShape,
         },
         hidden: change.hidden,

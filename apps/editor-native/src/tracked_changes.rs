@@ -31,6 +31,9 @@ pub enum TrackedKind {
     Deleted,
     CharacterShape,
     ParagraphShape,
+    /// Rows, columns or cells of a table, or the place, size or look of an object. It goes with
+    /// the formatting.
+    Object,
 }
 
 /// A line of text on a page: page, then left, top, right and height in page pixels.

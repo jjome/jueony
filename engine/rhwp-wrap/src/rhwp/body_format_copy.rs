@@ -21,7 +21,7 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         }
 
-        let origin = structurally_editable_paragraph(&self.core, source.paragraph)?;
+        let origin = super::formattable_paragraph(&self.core, source.paragraph)?;
         let prefix = origin.text.get(..source.byte).ok_or(EditDocumentError::InvalidRange)?;
         let scalar = prefix.chars().count().saturating_sub(usize::from(source.byte == origin.text.len()));
         let char_shape = origin.char_shape_id_at(scalar).unwrap_or(0);
@@ -35,7 +35,7 @@ impl EngineDocument {
         let mut targets = Vec::new();
         for index in start.paragraph.paragraph..=end.paragraph.paragraph {
             let target = BodyParagraph { section, paragraph: index };
-            let paragraph = structurally_editable_paragraph(&self.core, target)?;
+            let paragraph = super::formattable_paragraph(&self.core, target)?;
             let from = if target == start.paragraph { start.byte } else { 0 };
             let to = if target == end.paragraph { end.byte } else { paragraph.text.len() };
             let (prefix, selected) = replacement_source(&paragraph.text, &(from..to), "")?;
@@ -77,7 +77,7 @@ impl EngineDocument {
 
     pub(crate) fn check_body_format_source(&self, source: TextPosition) -> Result<(), EditDocumentError> {
         self.body_character_shape_at(source).map_err(|_| EditDocumentError::UnsupportedContent)?;
-        let paragraph = structurally_editable_paragraph(&self.core, source.paragraph)?;
+        let paragraph = super::formattable_paragraph(&self.core, source.paragraph)?;
         self.core.document().doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
             .map(|_| ()).ok_or(EditDocumentError::UnsupportedContent)
     }

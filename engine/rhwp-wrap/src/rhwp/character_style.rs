@@ -7,7 +7,7 @@ use super::{
     body_fonts::effective_shape_ids,
     nested_cell::resolve_leaf_model,
     preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild},
-    body_paragraph, replacement_source, structurally_editable_paragraph, unmerged_cell, BodyParagraph, Control,
+    body_paragraph, replacement_source, unmerged_cell, BodyParagraph, Control,
     EngineDocument,
 };
 use crate::{CharacterStyleRange, EditDocumentError, NestedCellAddress};
@@ -29,7 +29,7 @@ impl EngineDocument {
         let shape_id = character_shape_id(&document.doc_info, style)?;
         let (anchor, paragraph, path, bytes) = match &range {
             CharacterStyleRange::Body(range) => (
-                range.paragraph, structurally_editable_paragraph(&self.core, range.paragraph)?,
+                range.paragraph, super::formattable_paragraph(&self.core, range.paragraph)?,
                 Vec::new(), &range.bytes,
             ),
             CharacterStyleRange::NestedCell(range) => {

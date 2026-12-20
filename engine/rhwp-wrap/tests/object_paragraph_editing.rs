@@ -261,3 +261,78 @@ fn the_lines_in_view_are_found_beside_objects() {
     let (line, start, _) = document.viewport_body_line(0, cut, true).unwrap();
     assert_eq!((line, start), (at(1, NAMES[1].len()), 0));
 }
+
+fn plain(bytes: &[u8]) -> Document {
+    let mut document = open_document(bytes).unwrap();
+    document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(8), bytes: 0..0 }, replacement: "글" }).unwrap();
+    document
+}
+
+/// 글자 모양, 문단 모양 and lists apply to a paragraph that holds objects, and the objects stay.
+#[test]
+fn looks_apply_to_a_paragraph_beside_its_objects() {
+    type Change = fn(&mut Document, BodyParagraph, TextRange) -> Result<(), EditDocumentError>;
+    let changes: [(&str, Change); 14] = [
+        ("align", |d, p, _| d.set_body_paragraph_alignment(p, ParagraphAlignment::Center).map(drop)),
+        ("spacing", |d, p, _| d.set_body_percent_line_spacing(p, 200).map(drop)),
+        ("geometry", |d, p, _| { let mut g = d.body_paragraph_geometry(p)?; g.margin_left = 2000; d.set_body_paragraph_geometry(p, g).map(drop) }),
+        ("breaking", |d, p, _| { let b = d.body_paragraph_breaking(p)?; d.set_body_paragraph_breaking(p, b).map(drop) }),
+        ("options", |d, p, _| { let o = d.body_paragraph_options(p)?; d.set_body_paragraph_options(p, o).map(drop) }),
+        ("style", |d, p, _| d.set_body_paragraph_style(p, 1).map(drop)),
+        ("outline", |d, p, _| d.set_body_paragraph_outline(p, Some(1)).map(drop)),
+        ("bullet", |d, p, _| {
+            let character = d.new_basic_bullet_characters(p)?[0];
+            d.create_basic_bullet(p, character).map(drop)
+        }),
+        ("numbering", |d, p, _| d.create_basic_numbering(p, BasicNumbering { pattern: BasicNumberingPattern::Decimal, level: 0, start: 1 }).map(drop)),
+        ("size", |d, _, r| d.set_body_font_size(r, 1500).map(drop)),
+        ("underline", |d, _, r| d.set_body_underline(r, true).map(drop)),
+        ("colour", |d, _, r| d.set_body_text_color(r, [255, 0, 0]).map(drop)),
+        ("metrics", |d, p, r| {
+            let mut metrics = d.body_character_metrics_at(TextPosition { paragraph: p, byte: 0 }).map_err(|_| EditDocumentError::InvalidRange)?;
+            metrics.ratios = [80; 7];
+            d.set_body_character_metrics(r, metrics).map(drop)
+        }),
+        ("bold", |d, p, r| d.clip_format(&ClipSpot { anchor: p, path: Vec::new(), byte: r.bytes.start }, &ClipSpot { anchor: p, path: Vec::new(), byte: r.bytes.end },
+            &SpanFormat { bold: Some(true), ..Default::default() }).map(drop)),
+    ];
+    let source = source();
+    let mut refused = Vec::new();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = source.encode(format).unwrap();
+        for (index, name) in NAMES.iter().enumerate().take(7) {
+            for (label, change) in changes {
+                let mut document = open_document(&bytes).unwrap();
+                let range = TextRange { paragraph: paragraph(index), bytes: 0..name.len() };
+                if let Err(error) = change(&mut document, paragraph(index), range) {
+                    // Refused for a plain paragraph of this document too: nothing of the objects.
+                    if change(&mut plain(&bytes), paragraph(8), TextRange { paragraph: paragraph(8), bytes: 0..3 }) == Err(error) {
+                        continue;
+                    }
+                    refused.push(format!("{format:?} {name} {label} {error:?}"));
+                    continue;
+                }
+                let again = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(again.paragraph_text(paragraph(index)).unwrap(), *name, "{format:?} {label}");
+                assert_eq!(again.pictures_in_paragraph(paragraph(index)).unwrap().len(), usize::from(index == 0), "{format:?} {name} {label}");
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
+/// Notes pasted in before others are numbered with them, in the body and in a cell.
+#[test]
+fn pasted_notes_are_numbered_again() {
+    let mut piece = new_document(NewDocument::default()).unwrap();
+    piece.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(0), bytes: 0..0 }, replacement: "a" }).unwrap();
+    piece.add_body_note(at(0, 1), BodyNoteKind::Footnote).unwrap();
+    let piece = piece.encode(DocumentFormat::Hwp).unwrap();
+    let mut document = new_document(NewDocument::default()).unwrap();
+    document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(0), bytes: 0..0 }, replacement: "bc" }).unwrap();
+    document.add_body_note(at(0, 2), BodyNoteKind::Footnote).unwrap();
+    let spot = ClipSpot { anchor: paragraph(0), path: Vec::new(), byte: 0 };
+    document.clip_paste(ClipContent::Document(&piece), &ClipPlace::Text { start: spot.clone(), end: spot }).unwrap();
+    let marks: String = document.layout(PageRange(0..1)).unwrap().pages[0].text.iter().map(|run| run.text.as_str()).collect();
+    assert!(marks.contains("1)") && marks.contains("2)"), "{marks}");
+}

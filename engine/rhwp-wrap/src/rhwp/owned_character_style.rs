@@ -18,7 +18,7 @@ impl EngineDocument {
         &mut self, range: crate::TextRange, name: &str, link_selection: bool,
     ) -> Result<u8, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let paragraph = crate::rhwp::formattable_paragraph(&self.core, range.paragraph)?;
         let (prefix, selected) = crate::rhwp::replacement_source(&paragraph.text, &range.bytes, "")?;
         if selected.is_empty() {
             return Err(EditDocumentError::InvalidRange);

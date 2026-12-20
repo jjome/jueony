@@ -765,7 +765,7 @@ impl EngineDocument {
         matches: impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let paragraph = marked_paragraph(&self.core, target)?;
+        let paragraph = formattable_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let mut result = AppliedEdit { changed: false, affected_from: target, insertion_end: None };
         let Some(properties) = properties.filter(|_| !selected.is_empty()) else {
@@ -828,7 +828,7 @@ impl EngineDocument {
     }
 
     pub(super) fn body_font_range_ids(&self, range: TextRange) -> Result<([u16; 7], [bool; 7]), EditDocumentError> {
-        let paragraph = marked_paragraph(&self.core, range.paragraph)?;
+        let paragraph = formattable_paragraph(&self.core, range.paragraph)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let start = before.chars().count();
         let count = selected.chars().count();
@@ -862,7 +862,7 @@ impl EngineDocument {
 
     fn body_character_shape_at(&self, position: TextPosition) -> Result<&CharShape, CharacterFormatQueryError> {
         let unsupported = CharacterFormatQueryError::UnsupportedContent;
-        let paragraph = marked_paragraph(&self.core, position.paragraph)
+        let paragraph = formattable_paragraph(&self.core, position.paragraph)
             .map_err(|error| match error {
                 EditDocumentError::ParagraphNotFound => CharacterFormatQueryError::ParagraphNotFound,
                 _ => unsupported,
@@ -2594,6 +2594,12 @@ fn structurally_editable_paragraph(
 ) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
     supports_plain_body_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
+}
+
+/// A paragraph that 글자 모양, 문단 모양 and 스타일 change: plain, or with objects beside its text. The
+/// edits compare the whole section with what it should become, so the objects stay as they are.
+fn formattable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
+    structurally_editable_paragraph(core, target).or_else(|_| body_objects::with_objects(core, target))
 }
 
 /// A paragraph that is plain apart from inline 누름틀, links, memos or form objects. Formatting

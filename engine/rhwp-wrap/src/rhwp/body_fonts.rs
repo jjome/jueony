@@ -83,7 +83,7 @@ impl EngineDocument {
         }
         let target = range.paragraph;
         // Linked text takes a font too: the core keeps each link mark with its text.
-        let paragraph = super::marked_paragraph(&self.core, target)?;
+        let paragraph = super::formattable_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let start = before.chars().count();
         let end = start + selected.chars().count();
@@ -195,7 +195,7 @@ impl EngineDocument {
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         // Linked text takes a font too: the core keeps each link mark with its text.
-        let paragraph = super::marked_paragraph(&self.core, target)?;
+        let paragraph = super::formattable_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let document = self.core.document();
         let resources = &document.doc_info;

@@ -10,7 +10,7 @@ impl EngineDocument {
         if (!characters && !paragraphs) || cells.is_empty() {
             return Err(EditDocumentError::InvalidRange);
         }
-        let origin = structurally_editable_paragraph(&self.core, source.paragraph)?;
+        let origin = super::formattable_paragraph(&self.core, source.paragraph)?;
         let prefix = origin.text.get(..source.byte).ok_or(EditDocumentError::InvalidRange)?;
         let scalar = prefix.chars().count().saturating_sub(usize::from(source.byte == origin.text.len()));
         let char_shape = origin.char_shape_id_at(scalar).unwrap_or(0);

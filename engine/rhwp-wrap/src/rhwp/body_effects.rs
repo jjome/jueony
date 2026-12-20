@@ -13,7 +13,7 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
 };
-use super::{character_shapes_match, replacement_source, structurally_editable_paragraph, EngineDocument};
+use super::{character_shapes_match, replacement_source, EngineDocument};
 use crate::{AppliedEdit, BodyCharacterEffects, CharacterFormatQueryError, EditDocumentError, TextPosition, TextRange};
 
 /// Whether every value lies in the range Hangul's 글자 모양 accepts.
@@ -275,7 +275,7 @@ impl EngineDocument {
         unchanged: &dyn Fn(&[BorderFill], &CharShape) -> bool,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let paragraph = super::formattable_paragraph(&self.core, target)?;
         let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
         let document = self.core.document();
         let resources = &document.doc_info;

@@ -121,7 +121,7 @@ impl Preview {
     fn list_key_target(&self) -> bool {
         self.cell_focus.is_none() && !self.cell_view_active() && self.merged_cell.is_none()
             && !self.has_picture_focus() && !self.has_rectangle_focus() && self.equation_focus.is_none()
-            && self.text_box_focus.is_none() && !self.has_read_only_body_span() && !self.block_selection_active()
+            && self.text_box_focus.is_none() && !self.block_selection_active()
             && !self.has_ordered_object_selection()
     }
 

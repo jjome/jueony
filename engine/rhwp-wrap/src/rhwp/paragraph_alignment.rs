@@ -14,7 +14,7 @@ use super::preservation::{
     copy_section_model, doc_info_can_rebuild, document_resource_state, document_resource_state_with_doc_info,
     other_section_state, raw_section_can_rebuild,
 };
-use super::{EngineDocument, structurally_editable_paragraph};
+use super::EngineDocument;
 use crate::{
     AppliedEdit, BasicNumbering, BasicNumberingPattern, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphBreaking, ParagraphGeometry, ParagraphOptions,
     ParagraphNumbering, ParagraphOutline, ParagraphTabStop, ParagraphTabs,
@@ -1853,7 +1853,7 @@ impl EngineDocument {
     pub(crate) fn create_body_character_style(
         &mut self, range: crate::TextRange, name: &str,
     ) -> Result<u8, EditDocumentError> {
-        let paragraph = structurally_editable_paragraph(&self.core, range.paragraph)?;
+        let paragraph = super::formattable_paragraph(&self.core, range.paragraph)?;
         let (prefix, selected) = super::replacement_source(&paragraph.text, &range.bytes, "")?;
         if selected.is_empty() {
             return Err(EditDocumentError::InvalidRange);
@@ -2137,7 +2137,7 @@ impl EngineDocument {
 
     pub(crate) fn body_paragraph_style(&self, target: BodyParagraph) -> Result<u8, EditDocumentError> {
         supported_shape(&self.core, target)?;
-        Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
+        Ok(super::formattable_paragraph(&self.core, target)?.style_id)
     }
 
     pub(crate) fn paragraph_style_shape_ids(&self, id: u8) -> Result<(u16, u16), EditDocumentError> {
@@ -2233,7 +2233,7 @@ impl EngineDocument {
         &mut self, target: BodyParagraph, style_id: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let (shape_id, current_shape) = supported_shape(&self.core, target)?;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let paragraph = super::formattable_paragraph(&self.core, target)?;
         let document = self.core.document();
         let resources = &document.doc_info;
         let style = resources.styles.get(usize::from(style_id))
@@ -3382,7 +3382,7 @@ fn matches_section_from(expected: &mut Section, actual: &Section, paragraph: usi
 }
 
 fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &ParaShape), EditDocumentError> {
-    let paragraph = structurally_editable_paragraph(core, target)?;
+    let paragraph = super::formattable_paragraph(core, target)?;
     let document = core.document();
     let section = &document.sections[target.section];
     let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))

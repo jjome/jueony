@@ -165,6 +165,7 @@ impl EngineDocument {
     ) -> Result<Outcome, EditDocumentError> {
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = edit(self).and_then(|outcome| {
+            self.core.clip_renumber_notes_native();
             // Column ids read from a HWPX table name the columns as they were opened.
             self.bound_hwpx_column_ids = None;
             let saves = |format| self.encode(format).is_ok();

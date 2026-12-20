@@ -99,7 +99,9 @@ pub(super) fn field_spans(paragraph: &Paragraph) -> Option<Vec<Span>> {
         if field.field_type == FieldType::Formula {
             return None;
         }
-        if range.inner_slot_count != 0 || range.start_char_idx >= range.end_char_idx || range.end_char_idx > length
+        // Only a 누름틀 may be empty; it shows its prompt then.
+        let least = usize::from(field.field_type != FieldType::ClickHere);
+        if range.inner_slot_count != 0 || range.start_char_idx + least > range.end_char_idx || range.end_char_idx > length
             || std::mem::replace(&mut used[range.control_idx], true)
         {
             return None;
@@ -116,6 +118,18 @@ pub(super) fn field_spans(paragraph: &Paragraph) -> Option<Vec<Span>> {
 
 /// A cell paragraph [`field_spans`] takes, apart from the one calculation field Hangul's 쉬운
 /// 계산식 leaves with text around it, which types into the field at its start.
+/// The empty 누름틀 of a paragraph of fields: where each stands (scalars), its ID and its prompt.
+pub(super) fn prompts(paragraph: &Paragraph) -> Vec<(usize, u32, String)> {
+    field_spans(paragraph).unwrap_or_default().into_iter().filter(|span| span.start == span.end).filter_map(|span| {
+        match paragraph.controls.get(span.control) {
+            Some(Control::Field(field)) if field.ctrl_id != 0 => {
+                Some((span.start, field.field_id, field.guide_text().unwrap_or("").to_owned()))
+            }
+            _ => None,
+        }
+    }).collect()
+}
+
 pub(super) fn is_field_paragraph(paragraph: &Paragraph) -> bool {
     !is_text_with_formula(paragraph) && field_spans(paragraph).is_some()
 }
@@ -136,7 +150,7 @@ pub(super) fn spans_after_edit(spans: &[Span], start: usize, end: usize, added: 
         } else {
             return None;
         };
-        (moved.start < moved.end).then_some(moved)
+        (moved.start < moved.end || moved.start == moved.end && moved.kind == FieldType::ClickHere).then_some(moved)
     }).collect()
 }
 
@@ -171,7 +185,7 @@ pub(super) fn resettle(paragraph: &mut Paragraph) {
         return;
     }
     let pairs: Vec<(usize, usize)> = paragraph.field_ranges.iter().map(|range| (range.start_char_idx, range.end_char_idx)).collect();
-    if pairs.iter().any(|&(start, end)| start >= end || end > length) {
+    if pairs.iter().any(|&(start, end)| start > end || end > length) {
         return;
     }
     let (offsets, units) = stream_offsets(&paragraph.text, &pairs);
@@ -379,6 +393,57 @@ impl EngineDocument {
             whole: span.whole(),
             label: field_label(span.kind),
         })).collect())
+    }
+
+    /// The empty 누름틀 in the cells of body tables, each with its prompt.
+    pub(crate) fn empty_cell_field_guides(&self) -> Vec<(CellTextPosition, String)> {
+        let mut guides = Vec::new();
+        for (section, body) in self.core.document().sections.iter().enumerate() {
+            for (index, owner) in body.paragraphs.iter().enumerate() {
+                for (control, object) in owner.controls.iter().enumerate() {
+                    let Control::Table(table) = object else { continue };
+                    let table_address = crate::TableAddress { anchor: BodyParagraph { section, paragraph: index }, control };
+                    for cell in &table.cells {
+                        for (number, paragraph) in cell.paragraphs.iter().enumerate().filter(|(_, paragraph)| !paragraph.field_ranges.is_empty()) {
+                            for (scalar, _, guide) in prompts(paragraph).into_iter().filter(|(_, _, guide)| !guide.is_empty()) {
+                                let byte = paragraph.text.chars().take(scalar).map(char::len_utf8).sum();
+                                let target = CellParagraph { table: table_address, row: cell.row, column: cell.col, paragraph: number };
+                                guides.push((CellTextPosition { paragraph: target, byte }, guide));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guides
+    }
+
+    /// Text typed where an empty 누름틀 stands in a cell fills it; None where there is none.
+    pub(super) fn type_at_cell_prompt(&mut self, range: &CellTextRange, text: &str) -> Result<Option<AppliedCellEdit>, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let target = range.paragraph;
+        let resolved = resolve_typing_cell_paragraph(&self.core, target)?;
+        let found = prompts(resolved.paragraph);
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let scalar = resolved.paragraph.text.get(..range.bytes.start).ok_or(InvalidRange)?.chars().count();
+        let at = found.iter().find(|(place, _, _)| *place == scalar).filter(|_| range.bytes.is_empty() && !text.is_empty());
+        let Some((_, id, _)) = at else { return Ok(None) };
+        let id = *id;
+        if text.chars().any(char::is_control) || resolved.cell.cell_protect()
+            || self.core.collect_all_fields().iter().filter(|info| info.field.field_id == id).count() != 1
+        {
+            return Err(UnsupportedContent);
+        }
+        let mut expected = resolved.paragraph.text.clone();
+        expected.insert_str(range.bytes.start, text);
+        self.atomic_edit(|core| {
+            core.set_field_value_by_id(id, text).map_err(|_| EditFailed)?;
+            let filled = resolve_typing_cell_paragraph(core, target)?.paragraph;
+            (filled.text == expected && prompts(filled).iter().all(|(_, other, _)| *other != id)).then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(Some(AppliedCellEdit { changed: true, caret: CellTextPosition { paragraph: target, byte: range.bytes.start + text.len() } }))
     }
 
     /// Typing at the cell caret `at` standing inside the edge of a 누름틀 or link: the start of

@@ -516,6 +516,18 @@ impl Preview {
     /// in Hangul 2024; false when the caret is not there or the edit cannot be made.
     pub(super) fn type_into_cell_field_edge(&mut self, bytes: &std::ops::Range<usize>, text: &str) -> bool {
         let Some(focus) = self.cell_focus else { return false };
+        // An empty 누름틀 at the caret takes the text, and the caret stays in it.
+        if bytes.is_empty() && bytes.start == focus.caret.byte && !text.is_empty()
+            && self.editor.empty_cell_field_guides(self.version).is_ok_and(|guides| guides.iter().any(|(at, _)| *at == focus.caret))
+        {
+            let request = ReplaceCellText {
+                version: self.version, range: CellTextRange { paragraph: focus.caret.paragraph, bytes: bytes.clone() }, replacement: text,
+            };
+            let Ok(receipt) = self.editor.replace_cell_text(request) else { return false };
+            self.publish_cell_caret(receipt.version, receipt.caret);
+            self.set_cell_field_side(Some(false));
+            return true;
+        }
         let Some(at_start) = self.cell_caret_inside_field() else { return false };
         if !bytes.is_empty() || bytes.start != focus.caret.byte || text.is_empty() {
             return false;

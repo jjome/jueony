@@ -266,6 +266,8 @@ pub(super) struct EngineDocument {
     reference_folder: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// 변경 내용 추적: the whole document while the view hides a part of it.
     track: tracking::TrackState,
+    /// Where the last typing in a 누름틀 ended, when that is the field's end: more goes in there.
+    field_typing: Option<TextPosition>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -285,7 +287,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None, bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), field_typing: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -309,7 +311,7 @@ impl EngineDocument {
         core.fold_hwpx_charts();
         // 금칙 문자 사용자 설정 reaches the lines the file stored, as in Hangul.
         core.reflow_custom_line_break_violations();
-        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default() })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format), bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(), field_typing: None })
     }
 
     pub(super) fn breaks_line_break_rule(&self) -> bool {
@@ -413,6 +415,9 @@ impl EngineDocument {
         range: CellTextRange,
         replacement: &str,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
+        if let Some(edit) = self.type_at_cell_prompt(&range, replacement)? {
+            return Ok(edit);
+        }
         self.atomic_edit(|core| Self::replace_cell_text_in(core, range, replacement))
     }
 
@@ -916,6 +921,9 @@ impl EngineDocument {
     fn replace_text_with_rollback(
         &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        if let Some(edit) = self.edit_in_field(&range, replacement, snapshot)? {
+            return Ok(edit);
+        }
         match self.replace_simple_text_with_rollback(range.clone(), replacement, snapshot) {
             Err(EditDocumentError::UnsupportedContent) => self.replace_beside_objects(range, replacement, snapshot),
             done => done,
@@ -1292,6 +1300,17 @@ impl EngineDocument {
     }
 
     fn insert_input_field(&mut self, at: TextPosition, guide: &str) -> Result<AppliedEdit, EditDocumentError> {
+        match self.insert_plain_input_field(at, guide) {
+            Err(EditDocumentError::UnsupportedContent) => {
+                // Beside objects it is made on its own and moved in, as pictures are.
+                self.make_and_move_in(at, |document, blank| document.insert_plain_input_field(blank, guide).map(|_| ()))?;
+                Ok(AppliedEdit { changed: true, affected_from: at.paragraph, insertion_end: None })
+            }
+            done => done,
+        }
+    }
+
+    fn insert_plain_input_field(&mut self, at: TextPosition, guide: &str) -> Result<AppliedEdit, EditDocumentError> {
         if guide.chars().any(char::is_control) || guide.chars().count() > 256 {
             return Err(EditDocumentError::InvalidRange);
         }
@@ -1819,7 +1838,7 @@ pub(super) fn authenticated_document(
     let mut core = reopen_password_protected_copy(bytes, format, password)?;
     core.fold_hwpx_charts();
     Ok(EngineDocument {
-        core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format),
+        core, checkpoints: Vec::new(), field_typing: None, page_hide_identity: Arc::new(()), opened_format: Some(format),
         bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(),
     })
 }
@@ -2095,7 +2114,7 @@ fn authenticated_body_edit_reencodes_same_format_with_password() {
 
         let mut authenticated = EngineDocument {
             core: reopen_password_protected_copy(&source, format, &password).unwrap(),
-            checkpoints: Vec::new(),
+            checkpoints: Vec::new(), field_typing: None,
             page_hide_identity: Arc::new(()),
             opened_format: Some(format),
             bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(),

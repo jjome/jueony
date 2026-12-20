@@ -3200,6 +3200,11 @@ impl Document {
         self.inner.body_fields()
     }
 
+    /// Positions of empty 누름틀 in the cells of body tables with their prompt (guide) text.
+    pub fn empty_cell_field_guides(&self) -> Vec<(CellTextPosition, String)> {
+        self.inner.empty_cell_field_guides()
+    }
+
     /// Positions of empty body 누름틀 with their prompt (guide) text.
     pub fn empty_field_guides(&self) -> Vec<(TextPosition, String)> {
         self.inner.empty_field_guides()

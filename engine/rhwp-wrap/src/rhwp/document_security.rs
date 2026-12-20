@@ -82,7 +82,7 @@ pub fn open_password_document(
 
 fn engine_document(core: ::rhwp::DocumentCore, format: DocumentFormat) -> EngineDocument {
     EngineDocument {
-        core, checkpoints: Vec::new(), page_hide_identity: std::sync::Arc::new(()), opened_format: Some(format),
+        core, checkpoints: Vec::new(), field_typing: None, page_hide_identity: std::sync::Arc::new(()), opened_format: Some(format),
         bound_hwpx_body_ids: None, bound_hwpx_column_ids: None, reference_folder: Default::default(), track: Default::default(),
     }
 }

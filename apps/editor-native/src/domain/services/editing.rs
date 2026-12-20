@@ -3181,6 +3181,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.empty_field_guides(&document.document)
     }
 
+    pub(crate) fn empty_cell_field_guides(&self, document: &EngineDocument<E>) -> Vec<(CellTextPosition, String)> {
+        self.engine.empty_cell_field_guides(&document.document)
+    }
+
     pub(crate) fn body_field_view_text<'a>(&self, document: &'a EngineDocument<E>, address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
         self.engine.body_field_view_text(&document.document, address)
     }

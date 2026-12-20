@@ -5107,6 +5107,12 @@ impl DocumentEngine for RhwpWrap {
         }).collect()
     }
 
+    fn empty_cell_field_guides(&self, document: &Document) -> Vec<(CellTextPosition, String)> {
+        document.empty_cell_field_guides().into_iter().map(|(at, guide)| {
+            (CellTextPosition { paragraph: app_cell(at.paragraph), byte: at.byte }, guide)
+        }).collect()
+    }
+
     fn body_fields(&self, document: &Document) -> Result<Vec<BodyField>, DocumentError> {
         Ok(document.body_fields().map_err(body_field_error)?.into_iter().map(|field| {
             let anchor = Paragraph { section: field.address.anchor.section, index: field.address.anchor.paragraph };

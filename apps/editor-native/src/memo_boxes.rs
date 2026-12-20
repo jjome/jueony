@@ -98,6 +98,8 @@ pub(crate) struct FieldGuide {
     pub(crate) x: f32,
     pub(crate) baseline: f32,
     pub(crate) size: f32,
+    /// Where it is cut off: its cell's right edge, if it is in one.
+    pub(crate) right: Option<f32>,
     pub(crate) family: String,
     pub(crate) text: String,
 }

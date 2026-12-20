@@ -82,6 +82,12 @@ impl EngineDocument {
         } else if count > 1 {
             // New text goes in among the old, so only a field that ends or starts inside matters.
             [field.start_char_idx, field.end_char_idx].iter().any(|edge| start < *edge && *edge < end)
+        } else if count == 0 && matches!(paragraph.controls.get(field.control_idx), Some(Control::Field(owner))
+            if owner.field_type == ::rhwp::model::control::FieldType::ClickHere)
+        {
+            // At either end of one with text, the core puts new text outside.
+            field.start_char_idx == field.end_char_idx && field.start_char_idx == start
+                || field.start_char_idx < start && start < field.end_char_idx
         } else {
             start <= field.end_char_idx && end >= field.start_char_idx
         });

@@ -416,7 +416,7 @@ impl EngineDocument {
     fn detached(&self, document: &Document) -> Self {
         Self {
             core: self.core.detached_tracked(document),
-            checkpoints: Vec::new(),
+            checkpoints: Vec::new(), field_typing: None,
             opened_format: self.opened_format,
             page_hide_identity: Arc::new(()),
             bound_hwpx_body_ids: None,
@@ -431,7 +431,7 @@ impl EngineDocument {
     pub(crate) fn output_copy(&self) -> Self {
         Self {
             core: self.core.output_copy(),
-            checkpoints: Vec::new(),
+            checkpoints: Vec::new(), field_typing: None,
             opened_format: self.opened_format,
             page_hide_identity: Arc::new(()),
             bound_hwpx_body_ids: None,

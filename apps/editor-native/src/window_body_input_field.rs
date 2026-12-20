@@ -42,18 +42,13 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let in_cell = self.preview.borrow().inserts_in_cell();
+        // The caret stays in the new field, whose text is typed straight away, as in Hangul.
         let result = self.preview.borrow_mut().insert_input_field("여기에 내용을 입력하세요.");
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.set_notice(hwnd, "누름틀을 넣었습니다. 누름틀 바로 옆을 뺀 나머지 글자는 그대로 입력할 수 있습니다.");
+                self.set_notice(hwnd, "누름틀을 넣었습니다. 지금 치는 글자는 누름틀에 들어갑니다.");
                 self.refresh_file_view(hwnd);
-                // The caret sits in the new field, so its value can be typed straight away.
-                if in_cell {
-                    return;
-                }
-                self.edit_body_input_field(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "본문의 이 위치에는 누름틀을 넣을 수 없습니다. 선택을 풀고 본문 문단에 커서를 놓으세요."),
         }

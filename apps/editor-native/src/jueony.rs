@@ -3167,6 +3167,11 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.empty_field_guides(version)
     }
 
+    /// The same in the cells of body tables.
+    pub fn empty_cell_field_guides(&self, version: DocumentVersion) -> Result<Vec<(CellTextPosition, String)>, DocumentError> {
+        self.host.empty_cell_field_guides(version)
+    }
+
     pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
         self.host.body_field_view_text(version, address)
     }

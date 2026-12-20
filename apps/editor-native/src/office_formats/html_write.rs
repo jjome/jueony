@@ -287,7 +287,9 @@ impl Writer<'_> {
                 if cell.column_span > 1 { let _ = write!(self.out, " colspan=\"{}\"", cell.column_span); }
                 if cell.row_span > 1 { let _ = write!(self.out, " rowspan=\"{}\"", cell.row_span); }
                 let vertical = match cell.vertical { CellAlign::Top => "top", CellAlign::Center => "middle", CellAlign::Bottom => "bottom" };
-                let _ = write!(self.out, " style=\"vertical-align:{vertical};height:{}pt;padding:{}pt {}pt {}pt {}pt", points(cell.height),
+                // Hangul 2024 takes a column's width from its cells only.
+                let width: i32 = table.columns.iter().skip(usize::from(cell.column)).take(usize::from(cell.column_span.max(1))).sum();
+                let _ = write!(self.out, " style=\"box-sizing:border-box;width:{}pt;vertical-align:{vertical};height:{}pt;padding:{}pt {}pt {}pt {}pt", points(width), points(cell.height),
                     points(cell.margins[2]), points(cell.margins[1]), points(cell.margins[3]), points(cell.margins[0]));
                 for (name, edge) in ["left", "right", "top", "bottom"].into_iter().zip(&cell.borders) {
                     let _ = write!(self.out, ";{}", border_style(name, edge));

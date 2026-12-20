@@ -850,7 +850,7 @@ impl Surface {
                         let left = paper.left + guide.x * page.zoom;
                         let family = if guide.family.is_empty() { "Segoe UI" } else { &guide.family };
                         let layout = formats.layout(&text, family, (guide.size * page.zoom).max(1.0),
-                            (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL), ((paper.right - left).max(1.0), (paper.bottom - paper.top).max(1.0)))?;
+                            (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL), ((guide.right.map_or(paper.right, |right| paper.left + right * page.zoom) - left).max(1.0), (paper.bottom - paper.top).max(1.0)))?;
                         let mut line = [DWRITE_LINE_METRICS::default()];
                         let mut count = 0;
                         layout.GetLineMetrics(Some(&mut line), &mut count)?;

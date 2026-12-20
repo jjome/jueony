@@ -216,6 +216,83 @@ impl EngineDocument {
         guides
     }
 
+    /// Typing and deleting inside a 누름틀, which stay in it as in Hangul: in an empty one, in the
+    /// middle of one with text, and at its end right after typing there. None where the edit is
+    /// not inside one; text typed before it, or at its end after the caret came from elsewhere,
+    /// goes outside.
+    pub(super) fn edit_in_field(
+        &mut self, range: &TextRange, replacement: &str, snapshot: Option<u32>,
+    ) -> Result<Option<super::AppliedEdit>, EditDocumentError> {
+        use super::body_objects::{kept, with_objects};
+        use EditDocumentError::EditFailed;
+        let typing = self.field_typing.take().filter(|at| at.paragraph == range.paragraph);
+        let target = range.paragraph;
+        let Ok(paragraph) = with_objects(&self.core, target) else { return Ok(None) };
+        let Some(selected) = paragraph.text.get(range.bytes.clone()) else { return Ok(None) };
+        if selected == replacement || replacement.chars().any(char::is_control) || replacement.contains('\u{fffc}') {
+            return Ok(None);
+        }
+        let start = paragraph.text[..range.bytes.start].chars().count();
+        let count = selected.chars().count();
+        let end = start + count;
+        let found = paragraph.field_ranges.iter().position(|field| {
+            let (first, last) = (field.start_char_idx, field.end_char_idx);
+            matches!(paragraph.controls.get(field.control_idx), Some(Control::Field(owner))
+                if owner.field_type == FieldType::ClickHere && owner.ctrl_id != 0) && field.inner_slot_count == 0
+                && if count > 0 { first <= start && end <= last } else {
+                    first == last && start == first || first < start && start < last
+                        || start == last && first < last && typing.as_ref().is_some_and(|at| at.byte == range.bytes.start)
+                }
+        });
+        let Some(found) = found else { return Ok(None) };
+        let field = &paragraph.field_ranges[found];
+        let (first, last) = (field.start_char_idx, field.end_char_idx);
+        let Some(Control::Field(owner)) = paragraph.controls.get(field.control_idx) else { return Ok(None) };
+        let id = owner.field_id;
+        // Text at the ends, or in place of some, is set as the field's value: which side of its end
+        // marks it is on is then known.
+        let whole = !replacement.is_empty() && (count > 0 || start == first || start == last);
+        if whole && self.core.collect_all_fields().iter().filter(|info| info.field.field_id == id).count() != 1 {
+            return Ok(None);
+        }
+        let added = replacement.chars().count();
+        let value: String = paragraph.text.chars().skip(first).take(start - first).chain(replacement.chars())
+            .chain(paragraph.text.chars().skip(end).take(last - end)).collect();
+        let ranges: Vec<(usize, usize)> = paragraph.field_ranges.iter().enumerate().map(|(index, other)| {
+            let moved = |place: usize| place + added - count;
+            let (from, to) = (other.start_char_idx, other.end_char_idx);
+            if index == found { (from, moved(to)) }
+            else if from >= last && index > found { (moved(from), moved(to)) }
+            else if to >= last && from <= first && index < found && to > first { (from, moved(to)) }
+            else { (from, to) }
+        }).collect();
+        let controls = kept(paragraph);
+        let mut expected = paragraph.text.clone();
+        expected.replace_range(range.bytes.clone(), replacement);
+        let apply = |core: &mut super::DocumentCore| {
+            if whole {
+                core.set_field_value_by_id(id, &value).map_err(|_| EditFailed)?;
+            } else if count > 0 {
+                core.delete_text_native(target.section, target.paragraph, start, count).map_err(|_| EditFailed)?;
+            } else {
+                core.insert_text_at_caret_native(target.section, target.paragraph, start, true, replacement).map_err(|_| EditFailed)?;
+            }
+            let paragraph = super::body_paragraph(core, target).ok_or(EditFailed)?;
+            (paragraph.text == expected && kept(paragraph) == controls
+                && paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).eq(ranges.iter().copied()))
+                .then_some(()).ok_or(EditFailed)
+        };
+        match snapshot {
+            Some(snapshot) => Self::apply_with_rollback(&mut self.core, snapshot, apply)?,
+            None => self.atomic_edit(apply)?,
+        }
+        let after = crate::TextPosition { paragraph: target, byte: range.bytes.start + replacement.len() };
+        if start + added == last + added - count {
+            self.field_typing = Some(after);
+        }
+        Ok(Some(super::AppliedEdit { changed: true, affected_from: target, insertion_end: Some(after) }))
+    }
+
     fn supported_body_field(&self, address: BodyFieldAddress) -> Result<(&Paragraph, &FieldRange, Range<usize>), BodyFieldError> {
         let anchor = address.anchor;
         let owner = super::body_paragraph(&self.core, anchor).ok_or(BodyFieldError::NotFound)?;

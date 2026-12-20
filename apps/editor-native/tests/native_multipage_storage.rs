@@ -228,10 +228,10 @@ fn g072_hwp_memo_carrier_is_not_searchable_or_editable_body() {
     assert_eq!(expected_memos[0].author, "작성자");
     assert_eq!(expected_memos[1].author, "다른 작성자");
     assert_eq!(editor.paragraph(legacy_version, Paragraph { section: 1, index: 0 }).unwrap(), "다른구역");
-    assert_eq!(
-        editor.paragraph(legacy_version, Paragraph { section: 1, index: 1 }),
-        Err(DocumentError::InvalidRange)
-    );
+    // Jueony once made a blank paragraph for the memos. Hangul 2024 makes none and shows this one
+    // as a last blank line, which cannot be told from one of the user's own, so it stays (12-20).
+    assert_eq!(editor.paragraph(legacy_version, Paragraph { section: 1, index: 1 }).unwrap(), "");
+    assert_eq!(editor.paragraph(legacy_version, Paragraph { section: 1, index: 2 }), Err(DocumentError::InvalidRange));
 
     // Give the last section an ordinary editable paragraph and a genuine empty tail.
     // The HWP translator has no slots for these XML-only parameters. The memo owner,

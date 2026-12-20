@@ -1693,9 +1693,15 @@ impl Preview {
     /// Empty 누름틀 on the shown page with their prompt text, placed at the field's caret.
     pub(crate) fn field_guide_marks(&self) -> Vec<crate::memo_boxes::FieldGuide> {
         let Some(page) = self.page() else { return Vec::new() };
-        let Ok(guides) = self.editor.empty_field_guides(self.version) else { return Vec::new() };
-        guides.into_iter().filter_map(|(at, guide)| {
-            let rect = self.editor.caret_rect(self.version, at).ok()?;
+        let body = self.editor.empty_field_guides(self.version).unwrap_or_default().into_iter()
+            .filter_map(|(at, guide)| Some((self.editor.caret_rect(self.version, at).ok()?, None, guide)));
+        let cells = self.editor.empty_cell_field_guides(self.version).unwrap_or_default().into_iter()
+            .filter_map(|(at, guide)| {
+                let cell = page.table_cells.iter().chain(&page.merged_cells)
+                    .find(|cell| cell.table == at.paragraph.table && cell.row == at.paragraph.row && cell.column == at.paragraph.column)?;
+                Some((self.editor.cell_caret_rect(self.version, at).ok()?, Some((cell.bounds.x + cell.bounds.width) as f32), guide))
+            });
+        body.chain(cells).filter_map(|(rect, right, guide)| {
             if rect.page_index != page.index {
                 return None;
             }
@@ -1709,7 +1715,7 @@ impl Preview {
                 || (rect.y + rect.height * 0.85, rect.height * 0.8, String::new()),
                 |run| (run.baseline_y, run.font_size, run.font_family.clone()),
             );
-            Some(crate::memo_boxes::FieldGuide { x: rect.x as f32, baseline: baseline as f32, size: size as f32, family, text: guide })
+            Some(crate::memo_boxes::FieldGuide { x: rect.x as f32, baseline: baseline as f32, size: size as f32, right, family, text: guide })
         }).collect()
     }
 

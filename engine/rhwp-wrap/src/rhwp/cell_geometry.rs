@@ -197,6 +197,11 @@ fn parse_direct_cell_hit(encoded: &str) -> Option<DirectCellHit> {
     if path.next().is_some() || (control, cell, paragraph) != (path_control, path_cell, path_paragraph) {
         return None;
     }
+    // On a 누름틀's prompt the core names the field before the caret.
+    let caret = match caret.strip_prefix("\"isField\":true,") {
+        Some(field) => &field[field.find("\"cursorRect\"")?..],
+        None => caret,
+    };
     let (key, caret) = caret.split_once(':')?;
     if key.trim() != "\"cursorRect\"" {
         return None;

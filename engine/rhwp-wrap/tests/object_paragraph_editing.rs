@@ -376,3 +376,81 @@ fn a_word_replaced_beside_an_object_keeps_its_place() {
     // Only one letter next to a field's edge is left alone: which side new text is on is not known.
     assert!(refused.iter().all(|line| (line.contains("메모") || line.contains("누름")) && line.contains("Unsupported")), "{refused:#?}");
 }
+
+/// A 누름틀 is filled by typing where its prompt stands, letter after letter, and changed inside;
+/// what is typed at its end later goes after it.
+#[test]
+fn typing_at_a_prompt_fills_the_field() {
+    for with_picture in [false, true] {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let typed = |document: &mut Document, from: usize, to: usize, text: &str| document
+            .apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(0), bytes: from..to }, replacement: text })
+            .unwrap_or_else(|error| panic!("{with_picture} {from}..{to} {text}: {error:?}"));
+        typed(&mut document, 0, 0, "ab");
+        document.apply(DocumentEdit::InsertInputField { at: at(0, 2), guide: "이름" }).unwrap();
+        if with_picture {
+            document.insert_inline_png(at(0, 1), PageLength(3000), PageLength(3000), PNG).unwrap();
+        }
+        let value = |document: &Document| document.body_fields().unwrap()[0].value.clone();
+        typed(&mut document, 2, 2, "가");
+        typed(&mut document, 5, 5, "다");
+        assert_eq!(value(&document), "가다");
+        typed(&mut document, 5, 5, "나");
+        assert_eq!(value(&document), "가나다");
+        typed(&mut document, 8, 11, "");
+        assert_eq!(value(&document), "가나");
+        typed(&mut document, 8, 8, "라");
+        assert_eq!(value(&document), "가나라");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let again = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!((value(&again).as_str(), again.paragraph_text(paragraph(0)).unwrap()), ("가나라", "ab가나라"), "{format:?}");
+        }
+        // Coming back from elsewhere, the end is outside.
+        typed(&mut document, 0, 0, "x");
+        typed(&mut document, 12, 12, "!");
+        assert_eq!((value(&document).as_str(), document.paragraph_text(paragraph(0)).unwrap()), ("가나라", "xab가나라!"));
+        // Emptied, it shows its prompt again and takes text.
+        typed(&mut document, 3, 12, "");
+        assert_eq!(document.empty_field_guides().len(), 1);
+        typed(&mut document, 3, 3, "마");
+        assert_eq!((value(&document).as_str(), document.paragraph_text(paragraph(0)).unwrap()), ("마", "xab마!"));
+    }
+}
+
+/// The same in a table's cell, whose empty 누름틀 is listed with its prompt.
+#[test]
+fn typing_at_a_prompt_in_a_cell_fills_the_field() {
+    let mut document = new_document(NewDocument::default()).unwrap();
+    document.apply(DocumentEdit::InsertTable { at: at(0, 0), rows: 1, columns: 2 }).unwrap();
+    let table = document.layout(PageRange(0..1)).unwrap().pages[0].table_cells[0].table;
+    let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+    let typed = |document: &mut Document, from: usize, to: usize, text: &str| document
+        .replace_cell_text(CellTextRange { paragraph: cell, bytes: from..to }, text).unwrap_or_else(|error| panic!("{from}..{to} {text}: {error:?}"));
+    typed(&mut document, 0, 0, "ab");
+    let place = document.format_places(&FormatTarget::Cell(CellConversionSpan::Text(CellTextRange { paragraph: cell, bytes: 2..2 }))).unwrap()[0].0.clone();
+    document.insert_in_story(&place, 2, StoryObject::InputField { guide: "이름" }).unwrap();
+    assert_eq!(document.empty_cell_field_guides(), vec![(CellTextPosition { paragraph: cell, byte: 2 }, "이름".to_owned())]);
+    // A click on the prompt goes into the field.
+    let caret = document.cell_caret_rect(CellTextPosition { paragraph: cell, byte: 2 }).unwrap();
+    let hit = document.hit_test_cell(0, caret.x + 8.0, caret.y + caret.height / 2.0).unwrap();
+    assert_eq!(hit, Some(CellTextPosition { paragraph: cell, byte: 2 }));
+    typed(&mut document, 2, 2, "가");
+    assert!(document.empty_cell_field_guides().is_empty());
+    document.type_into_cell_field(CellTextPosition { paragraph: cell, byte: 5 }, false, "나").unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let again = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(again.cell_paragraph_text(cell).unwrap(), "ab가나", "{format:?}");
+        assert_eq!(again.cell_fields(cell).unwrap()[0].bytes, 2..8, "{format:?}");
+    }
+    // Emptied it shows its prompt again, and the text beside it is still typed in.
+    typed(&mut document, 2, 8, "");
+    assert_eq!(document.empty_cell_field_guides().len(), 1);
+    typed(&mut document, 1, 1, "c");
+    assert_eq!(document.empty_cell_field_guides()[0].0.byte, 3);
+    document.cell_caret_rect(CellTextPosition { paragraph: cell, byte: 3 }).unwrap();
+    typed(&mut document, 3, 3, "다");
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let again = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!((again.cell_paragraph_text(cell).unwrap(), again.cell_fields(cell).unwrap()[0].bytes.clone()), ("acb다", 3..6), "{format:?}");
+    }
+}

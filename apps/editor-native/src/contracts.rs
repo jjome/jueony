@@ -413,6 +413,11 @@ pub(crate) trait DocumentEngine {
         Vec::new()
     }
 
+    /// The same in the cells of body tables.
+    fn empty_cell_field_guides(&self, _document: &Self::Document) -> Vec<(CellTextPosition, String)> {
+        Vec::new()
+    }
+
     /// Form objects drawn on a page: [x, y, width, height] in page DIPs, kind, label, checked.
     fn make_manuscript(&self, _document: &mut Self::Document, _columns: u16, _rows: u16, _cell: PageLength, _color: [u8; 3]) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

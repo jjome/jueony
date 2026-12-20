@@ -2837,6 +2837,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         Ok(self.editing.empty_field_guides(self.current_document(version)?))
     }
 
+    pub(crate) fn empty_cell_field_guides(&self, version: DocumentVersion) -> Result<Vec<(CellTextPosition, String)>, DocumentError> {
+        Ok(self.editing.empty_cell_field_guides(self.current_document(version)?))
+    }
+
     pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
         self.editing.body_field_view_text(self.current_document(version)?, address)
     }

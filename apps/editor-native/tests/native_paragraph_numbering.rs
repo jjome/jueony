@@ -48,9 +48,15 @@ fn stored_numbering_is_one_edit_and_preserves_existing_formatting() {
     assert_eq!(editor.paragraph_numbering(cleared, body), Ok(None));
 
     let mixed = editor.set_body_underline(cleared, TextRange { paragraph: body, bytes: 3..7 }, true).unwrap();
-    let before_failure = formats.map(|format| editor.encode_document(mixed, format).unwrap());
-    assert_eq!(editor.set_paragraph_numbering(mixed, body, numbering), Err(DocumentError::Unsupported));
-    assert_eq!(formats.map(|format| editor.encode_document(mixed, format).unwrap()), before_failure);
+    // Text of mixed looks is numbered too and keeps them (12-20).
+    let before_numbering = formats.map(|format| editor.encode_document(mixed, format).unwrap());
+    let numbered = editor.set_paragraph_numbering(mixed, body, numbering).unwrap();
+    assert_eq!(editor.paragraph_numbering(numbered, body), Ok(numbering));
+    for (byte, underline) in [(0, BodyUnderline::Off), (3, BodyUnderline::Single)] {
+        assert_eq!(editor.body_underline_at(numbered, TextPosition { paragraph: body, byte }), Ok(underline));
+    }
+    let mixed = editor.undo(numbered).unwrap();
+    assert_eq!(formats.map(|format| editor.encode_document(mixed, format).unwrap()), before_numbering);
     let undo_underline = editor.undo(mixed).unwrap();
     assert_eq!(editor.body_underline_at(undo_underline, TextPosition { paragraph: body, byte: 3 }), Ok(BodyUnderline::Off));
 }

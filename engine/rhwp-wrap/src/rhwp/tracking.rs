@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use ::rhwp::document_core::document_compare::{compare_documents, DifferenceKind, DifferenceSide};
-use ::rhwp::document_core::track_changes::{track_items, track_record_list, TrackChoice, TrackSession, TrackView};
+use ::rhwp::document_core::track_changes::{track_items, track_record_list, TrackChoice, TrackSession, TrackView, OBJECT};
 use ::rhwp::model::doc_history::HistoryVersion;
 use ::rhwp::model::document::Document;
 use ::rhwp::model::track_change::{
@@ -51,14 +51,14 @@ pub enum TrackingChoice {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackedChange {
     pub id: u32,
-    /// 16 insertion, 17 deletion, 18 character shape, 19 paragraph shape.
+    /// 16 insertion, 17 deletion, 18 character shape, 19 paragraph shape, 20 a table or another object.
     pub kind: u8,
     /// The view leaves it out; its box has no width and stands where it would be.
     pub hidden: bool,
     pub author: String,
     pub time: [u16; 5],
     pub text: String,
-    /// What a shape change changed.
+    /// What a shape or object change changed.
     pub note: String,
     /// Section, paragraph, then (control, list, paragraph) for each level inside.
     pub place: Vec<usize>,
@@ -337,15 +337,32 @@ impl EngineDocument {
                     if notes.is_empty() { "글자 모양".to_owned() } else { notes.join(", ") }
                 }
                 PARA_SHAPE => "문단 모양".to_owned(),
-                _ => String::new(),
+                _ => item.note,
             };
-            let boxes = self.core.place_boxes(&item.place, item.start, if item.hidden { item.start } else { item.end });
+            let boxes = if item.kind == OBJECT {
+                self.object_change_boxes(&item.place, item.start, item.end)
+            } else {
+                self.core.place_boxes(&item.place, item.start, if item.hidden { item.start } else { item.end })
+            };
             let turned = self.core.place_is_turned(&item.place);
             Some(TrackedChange {
                 turned, id: item.id, kind: item.kind, hidden: item.hidden, author: author.clone(), time: record.time,
                 text: item.text, note, place: item.place, start: item.start, end: item.end, boxes,
             })
         }).collect()
+    }
+
+    /// Where a changed cell's text starts and ends. A change can name many cells, so the lines
+    /// between are not looked up.
+    fn object_change_boxes(&self, place: &[usize], start: usize, end: usize) -> Vec<(u32, f64, f64, f64, f64)> {
+        let Some((page, x, y, height)) = self.core.place_rect(place, start) else { return Vec::new() };
+        if self.core.place_is_turned(place) {
+            return vec![(page, x, y, x + height, 0.0)];
+        }
+        let right = (end > start).then(|| self.core.place_rect(place, end)).flatten()
+            .filter(|(last, right, top, _)| *last == page && (top - y).abs() < 0.5 && *right > x)
+            .map_or(x, |(_, right, ..)| right);
+        vec![(page, x, y, right, height)]
     }
 
     /// Every difference from this document to `newer`.

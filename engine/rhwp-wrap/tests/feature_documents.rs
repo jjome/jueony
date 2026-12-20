@@ -354,6 +354,23 @@ const FEATURES: &[(&str, Build, Read)] = &[
             (change.kind, change.author, change.time, change.text, change.place, change.start, change.end)
         }).collect::<Vec<_>>())
     }),
+    ("tracked-table", |document| {
+        one_table(document);
+        document.set_tracking(true);
+        let session = TrackingSession { author: "가온".into(), now: [2026, 12, 21, 9, 30], formats: true };
+        let before = document.checkpoint().unwrap();
+        let address = table(document);
+        document.insert_table_row(address, 1).unwrap();
+        document.record_tracked_edit(&before, &session).unwrap();
+        let before = document.checkpoint().unwrap();
+        document.delete_table_strip(address, 0, true).unwrap();
+        document.record_tracked_edit(&before, &session).unwrap();
+    }, |document| {
+        let changes = document.tracked_changes();
+        // The row put in has an item for each of its two cells.
+        assert_eq!(changes.iter().map(|change| (change.id, change.kind)).collect::<Vec<_>>(), [(1, 20), (1, 20), (2, 20)]);
+        format!("{:?}", changes.into_iter().map(|change| (change.note, change.author, change.time, change.text, change.place)).collect::<Vec<_>>())
+    }),
     ("properties", |document| {
         text(document, "속성");
         document.set_custom_properties(&[("부서".into(), "개발".into()), ("번호".into(), "7".into())]).unwrap();

@@ -25,6 +25,7 @@ impl<E: DocumentEngine> Editing<E> {
         let previous = self.engine.checkpoint(&mut document.document)?;
         match apply(&self.engine, &mut document.document, edit) {
             Ok(true) => {
+                self.engine.record_tracked_edit(&mut document.document, &previous)?;
                 document.history.record_edit(previous);
                 document.version = next;
                 Ok(next)

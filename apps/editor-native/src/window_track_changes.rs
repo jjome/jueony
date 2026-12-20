@@ -273,7 +273,7 @@ impl WindowState {
             hidden.extend([TrackedKind::Inserted, TrackedKind::Deleted]);
         }
         if !shown.formats {
-            hidden.extend([TrackedKind::CharacterShape, TrackedKind::ParagraphShape]);
+            hidden.extend([TrackedKind::CharacterShape, TrackedKind::ParagraphShape, TrackedKind::Object]);
         }
         if self.resolve_changes(hwnd, &TrackChoice::Except(hidden), apply) {
             self.set_notice(hwnd, if apply { "표시된 변경 내용을 모두 적용했습니다." } else { "표시된 변경 내용을 모두 적용하지 않았습니다." });

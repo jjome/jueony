@@ -17,6 +17,7 @@ use ::rhwp::renderer::object_ink;
 use ::rhwp::serializer::ole_container::{chart_storage, storage_chart};
 
 use super::ink_metafile::{metafile, presentation};
+use super::legacy_chart::legacy_chart_part;
 use super::modify_data::{keep_stored_added, stored_before};
 use super::page_objects::path_control;
 use super::story_hidden_comment::{keep_records, locate};
@@ -201,6 +202,7 @@ impl DrawnContent {
 
     /// What it paints in a box of `width`×`height` pixels.
     pub fn ink(&self, width: f64, height: f64) -> Option<Vec<InkCommand>> {
+        crate::chart_draw::install();
         match self {
             Self::Chart { spec, source } => {
                 let part = spec.write((!source.is_empty()).then_some(source.as_slice()))?;
@@ -353,7 +355,8 @@ impl EngineDocument {
         let Control::Shape(shape) = path_control(&self.core, path)? else { return None };
         match shape.as_ref() {
             ShapeObject::Ole(ole) => {
-                let source = storage_chart(&self.core.ole_data(ole)?)?;
+                let stored = self.core.ole_data(ole)?;
+                let source = storage_chart(&stored).or_else(|| legacy_chart_part(&stored))?;
                 Some(DrawnContent::Chart { spec: Box::new(ChartSpec::read(&source)?), source })
             }
             ShapeObject::Rectangle(rectangle) => {
@@ -380,7 +383,10 @@ impl EngineDocument {
         match (shape.as_ref(), content) {
             (ShapeObject::Ole(ole), DrawnContent::Chart { spec, .. }) => {
                 let stored = self.core.ole_data(ole).ok_or(UnsupportedContent)?;
-                let part = storage_chart(&stored).ok_or(UnsupportedContent)?;
+                let today = storage_chart(&stored);
+                // An old chart keeps nothing of its own data: the new one stands in its place.
+                let base = today.is_some().then_some(stored.as_slice());
+                let part = today.or_else(|| legacy_chart_part(&stored)).ok_or(UnsupportedContent)?;
                 let made = spec.write(Some(&part)).ok_or(UnsupportedContent)?;
                 if made == part {
                     return Ok(false);
@@ -388,7 +394,7 @@ impl EngineDocument {
                 // A chart coloured by its document's own palette shows it only in the stored picture.
                 let own_palette = String::from_utf8_lossy(&made).contains("colorIndex=\"-1\"");
                 let picture = if own_palette { None } else { chart_picture(&made, ole.common.width, ole.common.height) };
-                let storage = chart_storage(Some(&stored), &made, picture.as_deref()).ok_or(EditFailed)?;
+                let storage = chart_storage(base, &made, picture.as_deref()).ok_or(EditFailed)?;
                 let id = ole.bin_data_id;
                 self.atomic_edit(|core| {
                     if core.ole_data_users(id) > 1 {

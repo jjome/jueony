@@ -1,10 +1,14 @@
 //! 차트: one dialog for a new chart and for the chosen one, whatever program made it. Its tabs are
-//! 종류, 데이터 (a sheet), 구성 요소, 디자인 (레이아웃, 스타일, 색) and 서식 (the fill, line, letters, range
-//! and format of one element); the preview follows every change.
+//! 종류, 데이터 (a sheet), 구성 요소, 디자인 (레이아웃, 스타일, 색), 서식 (the fill, line, letters, range
+//! and format of one element) and 계열 (how a 혼합형 draws one series, its 추세선 and 오차 막대); the
+//! preview follows every change.
 use std::cell::{Cell, RefCell};
 
 use jueony_editor_native::DrawnContent;
-use jueony_editor_native::chart_spec::{ChartKind, ChartSeries, ChartSpec, LegendPlace, Look, MAX_ROWS, MAX_SERIES, Paint, Rgb, Stroke};
+use jueony_editor_native::chart_spec::{
+    ChartKind, ChartSeries, ChartSpec, ErrorAmount, ErrorBars, ErrorSide, LegendPlace, Look, MAX_ROWS, MAX_SERIES, Mark, Paint, Rgb, Stroke,
+    Trend, TrendKind,
+};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DrawTextW, HGDIOBJ, InvalidateRect, ScreenToClient,
@@ -37,6 +41,7 @@ pub(crate) const DATA_TAB: usize = 1;
 pub(crate) const PARTS_TAB: usize = 2;
 pub(crate) const DESIGN_TAB: usize = 3;
 pub(crate) const FORMAT_TAB: usize = 4;
+pub(crate) const SERIES_TAB: usize = 5;
 
 const PREVIEW: u16 = 5390;
 const STATUS: u16 = 5391;
@@ -73,6 +78,8 @@ const X_GRID: u16 = 5619;
 const X_MINOR: u16 = 5620;
 const X_AXIS: u16 = 5622;
 const Y_AXIS: u16 = 5623;
+const TABLE: u16 = 5624;
+const TABLE_KEYS: u16 = 5625;
 // 디자인
 const LAYOUTS: u16 = 5701;
 const STYLES: u16 = 5703;
@@ -98,6 +105,20 @@ const AXIS_MAX: u16 = 5826;
 const AXIS_UNIT: u16 = 5828;
 const NUMBER_FORMAT: u16 = 5830;
 const RESET: u16 = 5831;
+// 계열
+const SERIES: u16 = 5901;
+const DRAWN: u16 = 5904;
+const SECOND: u16 = 5905;
+const TREND: u16 = 5907;
+const TREND_PART: u16 = 5909;
+const FORWARD: u16 = 5911;
+const BACKWARD: u16 = 5913;
+const EQUATION: u16 = 5914;
+const SQUARE: u16 = 5915;
+const ERRORS: u16 = 5917;
+const ERROR_AMOUNT: u16 = 5918;
+const ERROR_SIDE: u16 = 5920;
+const ERROR_CAP: u16 = 5921;
 
 const LEGENDS: [(&str, Option<LegendPlace>); 6] = [
     ("없음", None), ("오른쪽", Some(LegendPlace::Right)), ("왼쪽", Some(LegendPlace::Left)), ("위쪽", Some(LegendPlace::Top)),
@@ -105,7 +126,19 @@ const LEGENDS: [(&str, Option<LegendPlace>); 6] = [
 ];
 const FORMATS: [&str; 10] = ["자료대로", "0", "0.0", "0.00", "#,##0", "#,##0.0", "0%", "0.0%", "#,##0\"원\"", "\"₩\"#,##0"];
 
-static TABS: [&str; 5] = ["종류", "데이터", "구성 요소", "디자인", "서식"];
+const MARKS: [(&str, Mark); 3] = [("막대", Mark::Column), ("꺾은선", Mark::Line), ("영역", Mark::Area)];
+/// 추세선 choices after 없음; the number is the 차수 or 구간 a new one starts with.
+const TRENDS: [(&str, TrendKind); 6] = [
+    ("선형", TrendKind::Linear), ("지수", TrendKind::Exponential), ("로그", TrendKind::Logarithmic), ("다항식", TrendKind::Polynomial(2)),
+    ("거듭제곱", TrendKind::Power), ("이동 평균", TrendKind::Moving(2)),
+];
+const ERROR_KINDS: [(&str, ErrorAmount); 4] = [
+    ("고정값", ErrorAmount::Fixed(1.0)), ("백분율", ErrorAmount::Percent(5.0)), ("표준 편차", ErrorAmount::Deviation(1.0)),
+    ("표준 오차", ErrorAmount::Standard),
+];
+const SIDES: [(&str, ErrorSide); 3] = [("모두", ErrorSide::Both), ("음의 값", ErrorSide::Minus), ("양의 값", ErrorSide::Plus)];
+
+static TABS: [&str; 6] = ["종류", "데이터", "구성 요소", "디자인", "서식", "계열"];
 static DECOR: [Decor; 1] = [Decor::Tabs { x: 382, y: 14, labels: &TABS }];
 static LAYOUT: Layout = Layout { width: 880, height: 500, controls: CONTROLS, decor: &DECOR };
 
@@ -164,6 +197,8 @@ const CONTROLS: &[Control] = &[
     c(5621, Kind::Section, [372, 416, 390, 16], "축"),
     c(X_AXIS, Kind::Check, [384, 442, 150, 18], "항목 축 보이기"),
     c(Y_AXIS, Kind::Check, [560, 442, 150, 18], "값 축 보이기"),
+    c(TABLE, Kind::Check, [384, 468, 150, 18], "데이터 표"),
+    c(TABLE_KEYS, Kind::Check, [560, 468, 160, 18], "표에 범례 표지"),
     // 디자인
     c(5700, Kind::Section, [372, 52, 190, 16], "레이아웃"),
     c(LAYOUTS, Kind::List, [373, 78, 190, 192], ""),
@@ -205,6 +240,30 @@ const CONTROLS: &[Control] = &[
     c(NUMBER_FORMAT, Kind::EditCombo, [598, 362, 168, 24], ""),
     c(5832, Kind::Label, [384, 392, 380, 20], "비워 두면 자료에 맞춥니다."),
     c(RESET, Kind::Button, [384, 424, 120, 26], "처음 서식으로"),
+    // 계열
+    c(5900, Kind::Label, [372, 52, 64, 24], "계열"),
+    c(SERIES, Kind::Combo, [446, 52, 316, 24], ""),
+    c(5902, Kind::Section, [372, 94, 390, 16], "혼합형"),
+    c(5903, Kind::Label, [384, 118, 50, 24], "그리기"),
+    c(DRAWN, Kind::Combo, [444, 118, 120, 24], ""),
+    c(SECOND, Kind::Check, [590, 121, 150, 18], "보조 축으로 그리기"),
+    c(5906, Kind::Section, [372, 160, 390, 16], "추세선"),
+    c(TREND, Kind::Combo, [384, 184, 150, 24], ""),
+    c(5908, Kind::Label, [556, 184, 64, 24], "차수/구간"),
+    field(TREND_PART, [628, 187, 50, 18], ""),
+    c(5910, Kind::Label, [384, 218, 74, 24], "앞으로 예측"),
+    field(FORWARD, [466, 221, 60, 18], "구간"),
+    c(5912, Kind::Label, [556, 218, 64, 24], "뒤로 예측"),
+    field(BACKWARD, [628, 221, 60, 18], "구간"),
+    c(EQUATION, Kind::Check, [384, 254, 160, 18], "수식을 차트에 표시"),
+    c(SQUARE, Kind::Check, [556, 254, 206, 18], "R-제곱 값을 차트에 표시"),
+    c(5916, Kind::Section, [372, 292, 390, 16], "오차 막대"),
+    c(ERRORS, Kind::Combo, [384, 316, 150, 24], ""),
+    field(ERROR_AMOUNT, [556, 319, 80, 18], ""),
+    c(5919, Kind::Label, [384, 350, 40, 24], "방향"),
+    c(ERROR_SIDE, Kind::Combo, [434, 350, 100, 24], ""),
+    c(ERROR_CAP, Kind::Check, [556, 353, 160, 18], "끝 모양 보이기"),
+    c(5922, Kind::Label, [384, 392, 380, 20], "추세선과 오차 막대의 선은 서식에서 요소를 골라 바꿉니다."),
 ];
 
 /// Rows and columns of the sheet count its names: (0, 0) is the empty corner.
@@ -221,6 +280,8 @@ struct State {
     cell: Cell<Place>,
     top: Cell<Place>,
     element: Cell<usize>,
+    /// The series the 계열 tab shows.
+    series: Cell<usize>,
     fonts: Vec<String>,
     accepted: Cell<bool>,
 }
@@ -231,8 +292,8 @@ pub(crate) fn edit(owner: HWND, title: &str, spec: ChartSpec, source: Vec<u8>, r
     let mut fonts = vec!["자동".to_owned()];
     fonts.extend(crate::font_check::installed_families());
     let state = State {
-        source, ratio, spec: RefCell::new(spec), tab: Cell::new(tab.min(FORMAT_TAB)), filling: Cell::new(false), cell: Cell::new((1, 1)),
-        top: Cell::new((0, 0)), element: Cell::new(0), fonts, accepted: Cell::new(false),
+        source, ratio, spec: RefCell::new(spec), tab: Cell::new(tab.min(SERIES_TAB)), filling: Cell::new(false), cell: Cell::new((1, 1)),
+        top: Cell::new((0, 0)), element: Cell::new(0), series: Cell::new(0), fonts, accepted: Cell::new(false),
     };
     let template = hd::template(title, &LAYOUT);
     let instance = unsafe { GetModuleHandleW(None) }.ok()?;
@@ -256,13 +317,13 @@ fn refresh(window: HWND) {
 fn show_tab(window: HWND, state: &State) {
     let tab = state.tab.get();
     for control in CONTROLS {
-        if (5400..5900).contains(&control.id) {
+        if (5400..6000).contains(&control.id) {
             show(window, control.id, usize::from((control.id - 5400) / 100) == tab);
         }
     }
     hd::set_active_tab(window, tab);
     fill_tab(window, state);
-    let first = [KIND_LIST, CELL, TITLE, LAYOUTS, ELEMENT][tab];
+    let first = [KIND_LIST, CELL, TITLE, LAYOUTS, ELEMENT, SERIES][tab];
     if let Some(control) = item(window, first) {
         const WM_NEXTDLGCTL: u32 = 0x0028;
         let _ = unsafe { PostMessageW(Some(window), WM_NEXTDLGCTL, WPARAM(control.0 as usize), LPARAM(1)) };
@@ -279,7 +340,8 @@ fn fill_tab(window: HWND, state: &State) {
             fill_list(window, LAYOUTS, &designs::LAYOUTS, None);
             fill_list(window, STYLES, &designs::STYLES, None);
         }
-        _ => fill_elements(window, state),
+        FORMAT_TAB => fill_elements(window, state),
+        _ => fill_series(window, state),
     }
     state.filling.set(false);
 }
@@ -290,23 +352,28 @@ fn fill_kinds(window: HWND, spec: &ChartSpec) {
     set_text(window, GAP, &spec.gap.to_string());
     set_text(window, OVERLAP, &spec.overlap.to_string());
     set_text(window, HOLE, &spec.hole.to_string());
-    let bars = matches!(spec.kind, ChartKind::Column | ChartKind::Bar);
+    let bars = matches!(spec.kind, ChartKind::Column | ChartKind::Bar | ChartKind::Combo);
     enable(window, &[GAP, 5402], bars);
-    enable(window, &[OVERLAP, 5404], bars && spec.stacking == Default::default());
+    enable(window, &[OVERLAP, 5404], bars && !spec.solid && spec.stacking == Default::default());
     enable(window, &[HOLE, 5406], spec.kind == ChartKind::Doughnut);
-    let other = "입체·혼합·주식형 차트입니다. 데이터와 서식을 고칠 수 있고, 목록에서 고르면 그 종류로 바뀝니다.";
-    set_text(window, STATUS, if spec.kind == ChartKind::Other { other } else { "" });
+    set_text(window, STATUS, match spec.kind {
+        ChartKind::Other => "목록에 없는 종류입니다. 데이터와 서식을 고칠 수 있고, 목록에서 고르면 그 종류로 바뀝니다.",
+        ChartKind::Combo => "계열마다 막대, 꺾은선, 영역과 보조 축을 고르려면 계열을 누르세요.",
+        ChartKind::Bubble => "항목은 가로 값이고, 계열마다 세로 값과 거품 크기가 있습니다.",
+        _ => "",
+    });
 }
 
 /// 위치 choices of the data labels for a kind, with their stored codes.
 fn label_places(spec: &ChartSpec) -> &'static [(&'static str, &'static str)] {
     match spec.kind {
+        ChartKind::Column | ChartKind::Bar | ChartKind::Line | ChartKind::Area if spec.solid => &[("자동", "")],
         ChartKind::Column | ChartKind::Bar if spec.stacking == Default::default() => {
             &[("자동", ""), ("바깥쪽 끝", "outEnd"), ("안쪽 끝", "inEnd"), ("가운데", "ctr"), ("안쪽 밑", "inBase")]
         }
         ChartKind::Column | ChartKind::Bar => &[("자동", ""), ("가운데", "ctr"), ("안쪽 끝", "inEnd"), ("안쪽 밑", "inBase")],
         ChartKind::Pie => &[("자동", ""), ("바깥쪽 끝", "outEnd"), ("안쪽 끝", "inEnd"), ("가운데", "ctr")],
-        ChartKind::Line | ChartKind::Scatter => &[("자동", ""), ("위쪽", "t"), ("아래쪽", "b"), ("왼쪽", "l"), ("오른쪽", "r"), ("가운데", "ctr")],
+        ChartKind::Line | ChartKind::Scatter | ChartKind::Stock => &[("자동", ""), ("위쪽", "t"), ("아래쪽", "b"), ("왼쪽", "l"), ("오른쪽", "r"), ("가운데", "ctr")],
         _ => &[("자동", "")],
     }
 }
@@ -337,6 +404,170 @@ fn fill_parts(window: HWND, spec: &ChartSpec) {
     tick(window, X_AXIS, spec.x_axis.shown);
     tick(window, Y_AXIS, spec.y_axis.shown);
     enable(window, &[X_TITLE, Y_TITLE, Y_GRID, Y_MINOR, X_GRID, X_MINOR, X_AXIS, Y_AXIS], axes);
+    tick(window, TABLE, spec.table.shown);
+    tick(window, TABLE_KEYS, spec.table.keys);
+    enable(window, &[TABLE], spec.takes_table());
+    enable(window, &[TABLE_KEYS], spec.takes_table() && spec.table.shown);
+}
+
+// ---- 계열 ----
+
+fn fill_series(window: HWND, state: &State) {
+    let spec = state.spec.borrow();
+    let chosen = state.series.get().min(spec.series.len().saturating_sub(1));
+    state.series.set(chosen);
+    let names: Vec<String> = spec.series.iter().enumerate()
+        .map(|(index, series)| if series.name.is_empty() { format!("계열 {}", index + 1) } else { series.name.clone() }).collect();
+    refill_combo(window, SERIES, &names.iter().map(String::as_str).collect::<Vec<_>>(), chosen);
+    let Some(series) = spec.series.get(chosen) else { return };
+
+    refill_combo(window, DRAWN, &MARKS.map(|(name, _)| name), MARKS.iter().position(|(_, mark)| *mark == series.drawn).unwrap_or(0));
+    tick(window, SECOND, series.second);
+    enable(window, &[DRAWN, SECOND, 5903], spec.kind == ChartKind::Combo);
+
+    let names: Vec<&str> = std::iter::once("없음").chain(TRENDS.iter().map(|(name, _)| *name)).collect();
+    let same = |a: TrendKind, b: TrendKind| std::mem::discriminant(&a) == std::mem::discriminant(&b);
+    let trend = series.trend.as_ref();
+    let place = trend.and_then(|trend| TRENDS.iter().position(|(_, kind)| same(*kind, trend.kind)));
+    refill_combo(window, TREND, &names, place.map_or(0, |place| place + 1));
+    let part = match trend.map(|trend| trend.kind) {
+        Some(TrendKind::Polynomial(part) | TrendKind::Moving(part)) => Some(part),
+        _ => None,
+    };
+    set_text(window, TREND_PART, &part.map_or_else(String::new, |part| part.to_string()));
+    set_text(window, FORWARD, &trend.map_or_else(String::new, |trend| shown(trend.forward)));
+    set_text(window, BACKWARD, &trend.map_or_else(String::new, |trend| shown(trend.backward)));
+    tick(window, EQUATION, trend.is_some_and(|trend| trend.equation));
+    tick(window, SQUARE, trend.is_some_and(|trend| trend.square));
+    let takes = spec.takes_trends();
+    let curve = takes && trend.is_some_and(|trend| !matches!(trend.kind, TrendKind::Moving(_)));
+    enable(window, &[TREND], takes);
+    enable(window, &[TREND_PART, 5908], takes && part.is_some());
+    enable(window, &[FORWARD, BACKWARD, EQUATION, SQUARE, 5910, 5912], curve);
+
+    let names: Vec<&str> = std::iter::once("없음").chain(ERROR_KINDS.iter().map(|(name, _)| *name)).collect();
+    let errors = series.errors.as_ref();
+    let place = errors.map_or(0, |errors| match errors.amount {
+        ErrorAmount::Fixed(_) => 1,
+        ErrorAmount::Percent(_) => 2,
+        ErrorAmount::Deviation(_) => 3,
+        ErrorAmount::Standard => 4,
+    });
+    refill_combo(window, ERRORS, &names, place);
+    let amount = errors.and_then(|errors| error_amount(errors.amount));
+    set_text(window, ERROR_AMOUNT, &amount.map_or_else(String::new, shown));
+    let side = errors.map_or(ErrorSide::Both, |errors| errors.side);
+    refill_combo(window, ERROR_SIDE, &SIDES.map(|(name, _)| name), SIDES.iter().position(|(_, known)| *known == side).unwrap_or(0));
+    tick(window, ERROR_CAP, errors.is_none_or(|errors| errors.cap));
+    let takes = spec.takes_errors();
+    enable(window, &[ERRORS], takes);
+    enable(window, &[ERROR_AMOUNT], takes && amount.is_some());
+    enable(window, &[ERROR_SIDE, ERROR_CAP, 5919], takes && errors.is_some());
+}
+
+fn error_amount(amount: ErrorAmount) -> Option<f64> {
+    match amount {
+        ErrorAmount::Fixed(amount) | ErrorAmount::Percent(amount) | ErrorAmount::Deviation(amount) => Some(amount),
+        ErrorAmount::Standard => None,
+    }
+}
+
+/// Changes the series the 계열 tab shows; `again` fills the tab for what came of it.
+fn change_series(window: HWND, state: &State, again: bool, change_one: impl FnOnce(&mut ChartSeries)) {
+    let index = state.series.get();
+    change(window, state, |spec| {
+        if let Some(series) = spec.series.get_mut(index) {
+            change_one(series);
+        }
+        designs::set_second_axis(spec);
+    });
+    if again {
+        state.filling.set(true);
+        fill_series(window, state);
+        state.filling.set(false);
+    }
+}
+
+fn series_command(window: HWND, state: &State, id: u16, code: u16) {
+    let chosen = || hd::combo_selection(window, id).unwrap_or(0);
+    let trend = |again: bool, set: &dyn Fn(&mut Trend)| {
+        change_series(window, state, again, |series| {
+            if let Some(trend) = series.trend.as_mut() {
+                set(trend);
+            }
+        });
+    };
+    let errors = |set: &dyn Fn(&mut ErrorBars)| {
+        change_series(window, state, false, |series| {
+            if let Some(errors) = series.errors.as_mut() {
+                set(errors);
+            }
+        });
+    };
+    match (id, code) {
+        (SERIES, CHOSEN) => {
+            state.series.set(chosen());
+            state.filling.set(true);
+            fill_series(window, state);
+            state.filling.set(false);
+        }
+        (DRAWN, CHOSEN) => {
+            if let Some((_, mark)) = MARKS.get(chosen()) {
+                change_series(window, state, false, |series| series.drawn = *mark);
+            }
+        }
+        (SECOND, 0) => {
+            let on = checked(window, SECOND);
+            change_series(window, state, false, |series| series.second = on);
+        }
+        (TREND, CHOSEN) => {
+            let kind = chosen().checked_sub(1).and_then(|index| TRENDS.get(index)).map(|(_, kind)| *kind);
+            change_series(window, state, true, |series| {
+                series.trend = kind.map(|kind| Trend { kind, ..series.trend.take().unwrap_or_default() });
+            });
+        }
+        (TREND_PART, EN_CHANGE) => {
+            let Some(part) = number(window, TREND_PART).map(|part| part.round().clamp(2.0, 255.0) as u8) else { return };
+            trend(false, &|trend| trend.kind = match trend.kind {
+                TrendKind::Polynomial(_) => TrendKind::Polynomial(part.min(6)),
+                TrendKind::Moving(_) => TrendKind::Moving(part),
+                kind => kind,
+            });
+        }
+        (FORWARD | BACKWARD, EN_CHANGE) => {
+            let reach = number(window, id).unwrap_or(0.0).clamp(0.0, 1_000.0);
+            trend(false, &|trend| if id == FORWARD { trend.forward = reach } else { trend.backward = reach });
+        }
+        (EQUATION | SQUARE, 0) => {
+            let on = checked(window, id);
+            trend(false, &|trend| if id == EQUATION { trend.equation = on } else { trend.square = on });
+        }
+        (ERRORS, CHOSEN) => {
+            let amount = chosen().checked_sub(1).and_then(|index| ERROR_KINDS.get(index)).map(|(_, amount)| *amount);
+            change_series(window, state, true, |series| {
+                series.errors = amount.map(|amount| ErrorBars { amount, ..series.errors.take().unwrap_or_default() });
+            });
+        }
+        (ERROR_AMOUNT, EN_CHANGE) => {
+            let Some(value) = number(window, ERROR_AMOUNT).filter(|value| *value >= 0.0) else { return };
+            errors(&|errors| errors.amount = match errors.amount {
+                ErrorAmount::Fixed(_) => ErrorAmount::Fixed(value),
+                ErrorAmount::Percent(_) => ErrorAmount::Percent(value),
+                ErrorAmount::Deviation(_) => ErrorAmount::Deviation(value),
+                ErrorAmount::Standard => ErrorAmount::Standard,
+            });
+        }
+        (ERROR_SIDE, CHOSEN) => {
+            if let Some((_, side)) = SIDES.get(chosen()) {
+                errors(&|errors| errors.side = *side);
+            }
+        }
+        (ERROR_CAP, 0) => {
+            let on = checked(window, ERROR_CAP);
+            errors(&|errors| errors.cap = on);
+        }
+        _ => {}
+    }
 }
 
 // ---- 서식 ----
@@ -373,14 +604,15 @@ fn fill_look(window: HWND, state: &State) {
     let format = match element {
         Element::XAxis => spec.x_axis.format.clone(),
         Element::YAxis => spec.y_axis.format.clone(),
+        Element::SecondAxis => spec.second_axis.format.clone(),
         Element::Labels => spec.labels.format.clone(),
         _ => String::new(),
     };
     refill_combo(window, NUMBER_FORMAT, &FORMATS, 0);
     set_text(window, NUMBER_FORMAT, if format.is_empty() { FORMATS[0] } else { &format });
-    let scatter = spec.kind == ChartKind::Scatter;
+    let scatter = spec.kind.measured();
     let axis = element.axis(&mut spec).cloned();
-    let ranged = element == Element::YAxis || (scatter && element == Element::XAxis);
+    let ranged = matches!(element, Element::YAxis | Element::SecondAxis) || (scatter && element == Element::XAxis);
     for (id, value) in [
         (AXIS_MIN, axis.as_ref().and_then(|axis| axis.min)), (AXIS_MAX, axis.as_ref().and_then(|axis| axis.max)),
         (AXIS_UNIT, axis.as_ref().and_then(|axis| axis.unit)),
@@ -448,17 +680,37 @@ const ROW_HEIGHT: i32 = 22;
 const NAME_WIDTH: i32 = 96;
 const CELL_WIDTH: i32 = 74;
 
+/// Columns of the sheet for one series: its values, and the sizes of a 거품형.
+fn breadth(spec: &ChartSpec) -> usize {
+    if spec.kind == ChartKind::Bubble { 2 } else { 1 }
+}
+
+/// The series a column after the names is of, and whether it has the sizes.
+fn series_at(spec: &ChartSpec, column: usize) -> (usize, bool) {
+    let column = column.saturating_sub(1);
+    (column / breadth(spec), column % breadth(spec) == 1)
+}
+
 fn sheet_size(spec: &ChartSpec) -> Place {
-    (spec.categories.len() + 1, spec.series.len() + 1)
+    (spec.categories.len() + 1, spec.series.len() * breadth(spec) + 1)
+}
+
+fn new_series(spec: &ChartSpec, name: String) -> ChartSeries {
+    let blank = vec![None; spec.categories.len()];
+    let sizes = if spec.kind == ChartKind::Bubble { blank.clone() } else { Vec::new() };
+    ChartSeries { name, values: blank, sizes, ..ChartSeries::default() }
 }
 
 fn cell_text(spec: &ChartSpec, (row, column): Place) -> String {
     match (row, column) {
         (0, 0) => String::new(),
-        (0, column) => spec.series.get(column - 1).map(|series| series.name.clone()).unwrap_or_default(),
+        (0, column) if series_at(spec, column).1 => "거품 크기".to_owned(),
+        (0, column) => spec.series.get(series_at(spec, column).0).map(|series| series.name.clone()).unwrap_or_default(),
         (row, 0) => spec.categories.get(row - 1).cloned().unwrap_or_default(),
         (row, column) => {
-            spec.series.get(column - 1).and_then(|series| series.values.get(row - 1).copied().flatten()).map_or_else(String::new, shown)
+            let (index, sizes) = series_at(spec, column);
+            let cells = spec.series.get(index).map(|series| if sizes { &series.sizes } else { &series.values });
+            cells.and_then(|cells| cells.get(row - 1).copied().flatten()).map_or_else(String::new, shown)
         }
     }
 }
@@ -468,16 +720,19 @@ fn set_cell(spec: &mut ChartSpec, (row, column): Place, text: &str) -> bool {
     match (row, column) {
         (0, 0) => return text.trim().is_empty(),
         (0, column) => {
-            if let Some(series) = spec.series.get_mut(column - 1) {
+            let (index, sizes) = series_at(spec, column);
+            if let Some(series) = spec.series.get_mut(index).filter(|_| !sizes) {
                 series.name = text.trim().to_owned();
             }
         }
         (row, 0) => {
-            if spec.kind == ChartKind::Scatter && designs::typed_number(text).is_none() {
+            let value = designs::typed_number(text);
+            if spec.kind.measured() && value.is_none() {
                 return false;
             }
+            let measured = value.filter(|_| spec.kind.measured());
             if let Some(name) = spec.categories.get_mut(row - 1) {
-                *name = text.trim().to_owned();
+                *name = measured.map_or_else(|| text.trim().to_owned(), shown);
             }
         }
         (row, column) => {
@@ -485,7 +740,9 @@ fn set_cell(spec: &mut ChartSpec, (row, column): Place, text: &str) -> bool {
             if value.is_none() && !text.trim().is_empty() {
                 return false;
             }
-            if let Some(cell) = spec.series.get_mut(column - 1).and_then(|series| series.values.get_mut(row - 1)) {
+            let (index, sizes) = series_at(spec, column);
+            let cells = spec.series.get_mut(index).map(|series| if sizes { &mut series.sizes } else { &mut series.values });
+            if let Some(cell) = cells.and_then(|cells| cells.get_mut(row - 1)) {
                 *cell = value;
             }
         }
@@ -522,9 +779,11 @@ fn show_cell(window: HWND, state: &State) {
     let was = state.filling.replace(true);
     set_text(window, CELL_NAME, match (row, column) {
         (0, 0) => "",
+        (0, column) if series_at(&spec, column).1 => "",
         (0, _) => "계열 이름",
-        (_, 0) if spec.kind == ChartKind::Scatter => "가로 값",
+        (_, 0) if spec.kind.measured() => "가로 값",
         (_, 0) => "항목 이름",
+        (_, column) if series_at(&spec, column).1 => "거품 크기",
         _ => "값",
     });
     set_text(window, CELL, &cell_text(&spec, (row, column)));
@@ -532,9 +791,9 @@ fn show_cell(window: HWND, state: &State) {
         // EM_SETSEL: typing writes over the cell, as in a sheet.
         unsafe { SendMessageW(field, 0x00B1, Some(WPARAM(0)), Some(LPARAM(-1))) };
     }
-    enable(window, &[CELL], (row, column) != (0, 0));
+    enable(window, &[CELL], (row, column) != (0, 0) && (row > 0 || !series_at(&spec, column).1));
     enable(window, &[DROP_ROW], rows > 2);
-    enable(window, &[DROP_COLUMN], columns > 2);
+    enable(window, &[DROP_COLUMN], spec.series.len() > 1);
     state.filling.set(was);
     repaint(window, &[GRID]);
 }
@@ -557,14 +816,17 @@ fn move_cell(window: HWND, state: &State, (down, right): (i32, i32)) {
 fn change_sheet(window: HWND, state: &State, id: u16) {
     let (row, column) = state.cell.get();
     let mut spec = state.spec.borrow_mut();
-    let (rows, columns) = sheet_size(&spec);
+    let (rows, _) = sheet_size(&spec);
     match id {
         ADD_ROW if rows <= MAX_ROWS => {
             let at = row.min(rows - 1);
-            let name = if spec.kind == ChartKind::Scatter { rows.to_string() } else { format!("항목 {rows}") };
+            let name = if spec.kind.measured() { rows.to_string() } else { format!("항목 {rows}") };
             spec.categories.insert(at, name);
             for series in &mut spec.series {
                 series.values.insert(at, None);
+                if !series.sizes.is_empty() {
+                    series.sizes.insert(at, None);
+                }
                 if at < series.points.len() {
                     series.points.insert(at, Paint::Auto);
                 }
@@ -575,23 +837,29 @@ fn change_sheet(window: HWND, state: &State, id: u16) {
             spec.categories.remove(row - 1);
             for series in &mut spec.series {
                 series.values.remove(row - 1);
+                if row - 1 < series.sizes.len() {
+                    series.sizes.remove(row - 1);
+                }
                 if row - 1 < series.points.len() {
                     series.points.remove(row - 1);
                 }
             }
         }
-        ADD_COLUMN if columns <= MAX_SERIES => {
-            let at = column.min(columns - 1);
-            let values = vec![None; rows - 1];
-            spec.series.insert(at, ChartSeries { name: format!("계열 {columns}"), values, ..ChartSeries::default() });
-            state.cell.set((row, at + 1));
+        ADD_COLUMN if spec.series.len() < MAX_SERIES => {
+            let at = if column == 0 { 0 } else { (series_at(&spec, column).0 + 1).min(spec.series.len()) };
+            let made = new_series(&spec, format!("계열 {}", spec.series.len() + 1));
+            spec.series.insert(at, made);
+            state.cell.set((row, at * breadth(&spec) + 1));
         }
-        DROP_COLUMN if columns > 2 && column > 0 => {
-            spec.series.remove(column - 1);
+        DROP_COLUMN if spec.series.len() > 1 && column > 0 => {
+            let at = series_at(&spec, column).0;
+            spec.series.remove(at);
+            designs::set_second_axis(&mut spec);
         }
         TURN if spec.categories.len() <= MAX_SERIES => {
             let turned = spec.transposed();
             *spec = turned;
+            designs::set_second_axis(&mut spec);
             state.cell.set((column, row));
             state.top.set((0, 0));
         }
@@ -625,19 +893,21 @@ fn paste(window: HWND, state: &State) {
     let (top, left) = state.cell.get();
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut spec = state.spec.borrow_mut();
-    let need = ((top + rows.len()).min(MAX_ROWS + 1), (left + width).min(MAX_SERIES + 1));
+    let need = ((top + rows.len()).min(MAX_ROWS + 1), (left + width).min(MAX_SERIES * breadth(&spec) + 1));
     while spec.categories.len() + 1 < need.0 {
         let name = (spec.categories.len() + 1).to_string();
-        let name = if spec.kind == ChartKind::Scatter { name } else { format!("항목 {name}") };
+        let name = if spec.kind.measured() { name } else { format!("항목 {name}") };
         spec.categories.push(name);
         for series in &mut spec.series {
+            if series.sizes.len() == series.values.len() {
+                series.sizes.push(None);
+            }
             series.values.push(None);
         }
     }
-    let length = spec.categories.len();
-    while spec.series.len() + 1 < need.1 {
-        let name = format!("계열 {}", spec.series.len() + 1);
-        spec.series.push(ChartSeries { name, values: vec![None; length], ..ChartSeries::default() });
+    while spec.series.len() * breadth(&spec) + 1 < need.1 {
+        let made = new_series(&spec, format!("계열 {}", spec.series.len() + 1));
+        spec.series.push(made);
     }
     let mut skipped = 0;
     for (row, cells) in rows.iter().enumerate() {
@@ -687,9 +957,10 @@ fn draw_grid(window: HWND, drawn: &DRAWITEMSTRUCT, state: &State) {
             frame(drawn, cell, [217; 3]);
             if row == 0 && column > 0 {
                 // The series' own colour under its name.
-                let look = &spec.series[column - 1].look;
+                let index = series_at(&spec, column).0;
+                let look = &spec.series[index].look;
                 let (colour, _) = paint_colours(&look.fill);
-                let colour = if matches!(look.fill, Paint::Auto | Paint::None) { designs::COLOUR_SETS[0].1[(column - 1) % 6] } else { colour };
+                let colour = if matches!(look.fill, Paint::Auto | Paint::None) { designs::COLOUR_SETS[0].1[index % 6] } else { colour };
                 fill(drawn, RECT { left: cell.left + 1, top: cell.bottom - 4, right: cell.right - 1, bottom: cell.bottom - 1 }, colour);
             }
             let mut text: Vec<u16> = cell_text(&spec, (row, column)).encode_utf16().collect();
@@ -935,10 +1206,14 @@ fn command(window: HWND, state: &State, id: u16, code: u16) {
         // 종류
         (KIND_LIST, CHOSEN) => {
             if let Some(index) = list_selection(window, KIND_LIST) {
-                change(window, state, |spec| designs::apply_kind(spec, index));
+                let mut kept = Ok(());
+                change(window, state, |spec| kept = designs::apply_kind(spec, index));
                 state.filling.set(true);
                 fill_kinds(window, &state.spec.borrow());
                 state.filling.set(false);
+                if let Err(reason) = kept {
+                    set_text(window, STATUS, reason);
+                }
             }
         }
         (GAP | OVERLAP | HOLE, EN_CHANGE) => {
@@ -1009,6 +1284,12 @@ fn command(window: HWND, state: &State, id: u16, code: u16) {
                 _ => spec.y_axis.shown = on,
             });
         }
+        (TABLE | TABLE_KEYS, 0) => {
+            let on = checked(window, id);
+            change(window, state, |spec| if id == TABLE { spec.table.shown = on } else { spec.table.keys = on });
+            enable(window, &[TABLE_KEYS], checked(window, TABLE));
+        }
+        (5900..=5999, _) => series_command(window, state, id, code),
         // 디자인
         (LAYOUTS, CHOSEN) => {
             if let Some(index) = list_selection(window, LAYOUTS) {

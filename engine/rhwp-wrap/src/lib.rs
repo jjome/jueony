@@ -23,6 +23,9 @@ pub use rhwp::presentation::{
 };
 
 mod annotation_types;
+mod chart_draw;
+mod chart_part;
+mod chart_trend;
 mod ink;
 mod mirror;
 pub use annotation_types::*;

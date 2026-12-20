@@ -2,7 +2,9 @@
 //! formats and reopened, and must read the same. With `JUEONY_FEATURE_DOCS` the files are also
 //! left in that folder, to be opened in Hangul; what Hangul saves from `name.hwp` there as
 //! `name.hwp.han.hwp` is compared too when it is there.
-use rhwp_wrap::chart_spec::{ChartKind, ChartSeries, ChartSpec, LegendPlace, Paint, Stroke};
+use rhwp_wrap::chart_spec::{
+    ChartAxis, ChartKind, ChartSeries, ChartSpec, ChartTable, ErrorBars, LegendPlace, Paint, SecondPlot, Stacking, Stroke, Trend, TrendKind,
+};
 use rhwp_wrap::*;
 
 type Build = fn(&mut Document);
@@ -61,6 +63,23 @@ fn chart(kind: ChartKind) -> DrawnContent {
 fn put_chart(document: &mut Document, kind: ChartKind) {
     text(document, "차트");
     document.insert_drawn_content(&first(), 0, &chart(kind), PageLength(32_250), PageLength(18_750)).unwrap();
+}
+
+/// A chart of two series that `change` makes its own.
+fn put_changed_chart(document: &mut Document, change: impl FnOnce(&mut ChartSpec)) {
+    text(document, "차트");
+    let DrawnContent::Chart { mut spec, source } = chart(ChartKind::Column) else { unreachable!() };
+    spec.categories = vec!["1".into(), "2".into(), "3".into()];
+    change(&mut spec);
+    let content = DrawnContent::Chart { spec, source };
+    document.insert_drawn_content(&first(), 0, &content, PageLength(32_250), PageLength(18_750)).unwrap();
+}
+
+fn put_solid_chart(document: &mut Document, kind: ChartKind, stacking: Stacking) {
+    put_changed_chart(document, |spec| {
+        spec.set_kind(kind);
+        (spec.solid, spec.stacking) = (true, stacking);
+    });
 }
 
 fn drawn(document: &Document) -> String {
@@ -143,6 +162,34 @@ const FEATURES: &[(&str, Build, Read)] = &[
     ("chart-pie", |document| put_chart(document, ChartKind::Pie), drawn),
     ("chart-scatter", |document| put_chart(document, ChartKind::Scatter), drawn),
     ("chart-radar", |document| put_chart(document, ChartKind::Radar), drawn),
+    ("chart-solid-column", |document| put_solid_chart(document, ChartKind::Column, Stacking::None), drawn),
+    ("chart-solid-bar", |document| put_solid_chart(document, ChartKind::Bar, Stacking::Percent), drawn),
+    ("chart-solid-line", |document| put_solid_chart(document, ChartKind::Line, Stacking::None), drawn),
+    ("chart-solid-area", |document| put_solid_chart(document, ChartKind::Area, Stacking::Stacked), drawn),
+    ("chart-solid-pie", |document| put_solid_chart(document, ChartKind::Pie, Stacking::None), drawn),
+    ("chart-pie-of-pie", |document| put_changed_chart(document, |spec| {
+        spec.set_kind(ChartKind::Pie);
+        spec.second_plot = SecondPlot::Pie;
+    }), drawn),
+    ("chart-bubble", |document| put_changed_chart(document, |spec| spec.set_kind(ChartKind::Bubble)), drawn),
+    ("chart-stock", |document| put_changed_chart(document, |spec| {
+        let close = spec.series[0].clone();
+        spec.series.push(close);
+        spec.set_kind(ChartKind::Stock);
+        for series in &mut spec.series {
+            series.look.line.paint = Paint::None;
+        }
+    }), drawn),
+    ("chart-mixed", |document| put_changed_chart(document, |spec| {
+        spec.set_kind(ChartKind::Combo);
+        spec.series[1].second = true;
+        spec.second_axis = ChartAxis { shown: true, max: Some(10.0), ..ChartAxis::default() };
+    }), drawn),
+    ("chart-marks", |document| put_changed_chart(document, |spec| {
+        spec.table = ChartTable { shown: true, keys: true };
+        spec.series[0].trend = Some(Trend { kind: TrendKind::Linear, forward: 0.5, equation: true, ..Trend::default() });
+        spec.series[1].errors = Some(ErrorBars::default());
+    }), drawn),
     ("text-art", |document| {
         text(document, "글맵시");
         let look = TextArtLook {

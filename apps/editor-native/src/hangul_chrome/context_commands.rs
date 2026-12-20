@@ -6,9 +6,9 @@ use crate::document_menu::MenuCommand as M;
 
 /// 입력 > 차트.
 pub(crate) const CHART_INSERT: &[M] = &[M::InsertChart, M::InsertChartFromTable];
-/// 차트 구성 추가: 제목, 축 제목, 값, 눈금선 and 범례.
+/// 차트 구성 추가: 제목, 축 제목, 값, 눈금선, 범례, 데이터 표, 추세선 and 오차 막대.
 pub(crate) const CHART_PARTS: &[M] = &[M::ChartTitle, M::ChartAxisTitles, M::ChartLabels, M::ChartGridLines, M::ChartLegendNone, M::ChartLegendRight,
-    M::ChartLegendLeft, M::ChartLegendTop, M::ChartLegendBottom, M::ChartParts];
+    M::ChartLegendLeft, M::ChartLegendTop, M::ChartLegendBottom, M::ChartDataTable, M::ChartSeries, M::ChartParts];
 /// 차트 레이아웃.
 pub(crate) const CHART_LAYOUTS: &[M] = &[M::ChartLayout1, M::ChartLayout2, M::ChartLayout3, M::ChartLayout4, M::ChartLayout5, M::ChartLayout6,
     M::ChartLayout7, M::ChartLayout8, M::ChartDesign];

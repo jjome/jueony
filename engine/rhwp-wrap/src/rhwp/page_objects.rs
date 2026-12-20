@@ -48,7 +48,7 @@ fn holds_chart(core: &DocumentCore, ole: &::rhwp::model::shape::OleShape) -> boo
         .and_then(|index| core.document().bin_data_content.get(index))
         .and_then(|asset| asset.data.load_limited(32 * 1024 * 1024))
         .and_then(|bytes| ::rhwp::parser::ole_container::parse_ole_container(&bytes))
-        .is_some_and(|container| container.has_ooxml_chart())
+        .is_some_and(|container| container.has_ooxml_chart() || super::legacy_chart::holds_legacy_chart(&container))
 }
 
 fn kind_of(core: &DocumentCore, control: &Control) -> Option<PageObjectKind> {

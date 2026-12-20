@@ -87,6 +87,7 @@ impl ShownFacts<'_> {
                 M::ChartAxisTitles => spec.x_axis.title.shown && spec.y_axis.title.shown,
                 M::ChartLabels => spec.labels.shown(),
                 M::ChartGridLines => spec.y_axis.grid,
+                M::ChartDataTable => spec.table.shown,
                 M::ChartLegendNone => spec.legend.is_none(),
                 M::ChartLegendRight => matches!(spec.legend, Some(LegendPlace::Right)),
                 M::ChartLegendLeft => matches!(spec.legend, Some(LegendPlace::Left)),

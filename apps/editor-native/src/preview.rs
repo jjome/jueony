@@ -8682,6 +8682,14 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         Some(target)
     }
 
+    /// The document as it stands now, as a file of its own to give away: under its own passwords.
+    pub(crate) fn protected_copy(&self, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        if self.protection().distribution.is_some() {
+            return Err(DocumentError::ProtectedDocument);
+        }
+        self.editor.encode_companion(self.version, format)
+    }
+
     pub fn browse_page(&mut self, direction: PageDirection) -> Result<bool, DocumentError> {
         let displayed = self.page().map_or(0, |page| page.index);
         let count = self.page_count()?;

@@ -157,7 +157,8 @@ pub(super) fn leaves_screen(command: &FileCommand) -> bool {
 pub(super) fn needs_whole_document(command: MenuCommand) -> bool {
     use MenuCommand as M;
     matches!(command,
-        M::SaveHangul97 | M::SavePhoneCopy | M::SavePasswordCopy | M::SaveHwpSumCopy | M::SaveDistribution | M::EditDistribution
+        M::SendLetter | M::SendBrowser | M::SendWebFolder
+        | M::SaveHangul97 | M::SavePhoneCopy | M::SavePasswordCopy | M::SaveHwpSumCopy | M::SaveDistribution | M::EditDistribution
         | M::ChangeDistributionPassword | M::ChangeDocumentPassword | M::ConvertPdf | M::ConvertPictures | M::SavePagesAsPictures
         | M::CurrentDocumentHistory | M::DocumentVersions | M::CompareDocuments | M::PrivacyProtect | M::PrivacyRelease
         | M::XmlFormCreate | M::XmlDocumentOpen | M::XmlDocumentSave | M::BrailleDocument | M::DaisySave | M::MakeMailMerge

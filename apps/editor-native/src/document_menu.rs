@@ -927,6 +927,10 @@ pub(crate) enum MenuCommand {
     /// 파일 › DAISY 문서: DAISY로 저장하기 and DAISY 스타일 가져오기.
     DaisySave = 12030,
     DaisyStyles = 12031,
+    /// 파일 › 보내기: 편지로 보내기, 웹 브라우저로 보내기 and 웹 서버로 올리기 (`window_send`).
+    SendLetter = 12040,
+    SendBrowser = 12041,
+    SendWebFolder = 12042,
     /// 찾아가기 (Alt+G): a page, section, line, style, 조판 부호 or bookmark.
     GoTo = 2492,
     /// The scroll bar's 이전·다음 찾아가기 buttons and what they move by.
@@ -1976,6 +1980,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::BrailleSettings, w!("점자로 바꾸기 설정(&O)...")),
         (MenuCommand::DaisySave, w!("DAISY로 저장하기(&S)...")),
         (MenuCommand::DaisyStyles, w!("DAISY 스타일 가져오기(&I)")),
+        (MenuCommand::SendLetter, w!("편지로 보내기(&M)...")),
+        (MenuCommand::SendBrowser, w!("웹 브라우저로 보내기(&B)")),
+        (MenuCommand::SendWebFolder, w!("웹 서버로 올리기(&W)...")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -2765,6 +2772,9 @@ mod tests {
             (11300, MenuCommand::SaveBlock),
             (11301, MenuCommand::SaveHangul97),
             (11302, MenuCommand::SavePhoneCopy),
+            (12040, MenuCommand::SendLetter),
+            (12041, MenuCommand::SendBrowser),
+            (12042, MenuCommand::SendWebFolder),
             (11303, MenuCommand::ConvertPdf),
             (11304, MenuCommand::ConvertPictures),
             (1801, MenuCommand::ImportDocxCopy),

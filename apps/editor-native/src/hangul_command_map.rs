@@ -206,6 +206,8 @@ const fn mapped(
     HangulCommand { id, area, name, hangul_keys, context, commands, access, activation, coverage, note }
 }
 
+/// A row for a Hangul command Jueony does not have; every row has something now.
+#[allow(dead_code)]
 const fn missing(
     id: u16, area: HangulArea, name: &'static str, hangul_keys: &'static str, context: HangulContext,
     note: &'static str,
@@ -245,7 +247,9 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "한글의 CCL 넣기·공공누리 넣기 창에서 고른 조건의 표시를 캐럿 자리에 글자로 넣는다. 그림 표시는 없다."),
     mapped(17, A::File, "점자 변환", "", X::Document, &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings], "파일 > 점자로 바꾸기",
         C::Always, V::Full, ""),
-    missing(18, A::File, "한컴독스·메일·웹 보내기", "", X::Document, "외부 서비스로 보내지 않는다."),
+    mapped(18, A::File, "한컴독스·메일·웹 보내기", "", X::Document, &[M::SendLetter, M::SendBrowser, M::SendWebFolder], "파일 > 보내기", C::Always, V::Partial,
+        "편지는 사본을 첨부한 새 편지를 기본 메일 프로그램에서 열기만 하고 보내지 않는다. 웹 문서는 브라우저에서 열거나 그림 파일과 함께 고른 폴더에 저장한다. \
+         한컴독스와 FTP 올리기는 없다."),
     mapped(19, A::File, "인쇄 미리 보기", "", X::Document, &[M::PrintPreview], "파일 메뉴", C::Always, V::Full, ""),
     mapped(20, A::File, "인쇄", "Alt+P / Ctrl+P", X::Document,
         &[M::Print, M::PrintWatermark, M::SavePagesAsPictures, M::PrintFit, M::PrintOrdered, M::PrintTwoUp, M::PrintFourUp], "Alt+P / Ctrl+P", C::Always, V::Full, ""),
@@ -357,8 +361,8 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(72, A::Insert, "글상자", "Ctrl+N,B", X::Document,
         &[M::ShapeTextBox, M::ShapeVerticalTextBox, M::EditTextBox, M::ViewTextBoxParagraphs], "Ctrl+N,B / Enter / P / F2",
         C::ObjectSelected, V::Partial, "Ctrl+N,B는 쪽 위를 끌어 가로 글상자를 그린다. 세로 글상자는 도형 메뉴로 넣는다."),
-    mapped(73, A::Insert, "멀티미디어", "", X::Document, &[M::InsertVideo, M::InsertSound, M::PlayVideo], "입력 > 멀티미디어", C::BodyText, V::Partial,
-        "동영상은 파일을 포함하거나 연결하고 웹 태그도 넣는다. 소리는 아이콘 개체로 넣는다. 녹음은 없다."),
+    mapped(73, A::Insert, "멀티미디어", "", X::Document, &[M::InsertVideo, M::InsertSound, M::PlayVideo], "입력 > 멀티미디어", C::BodyText, V::Full,
+        "동영상은 파일을 포함하거나 연결하고 웹 태그도 넣는다. 소리는 아이콘 개체로 넣고, 소리 넣기 창에서 마이크로 녹음할 수 있다."),
     mapped(74, A::Insert, "수식", "Ctrl+N,M", X::Document, &[M::InsertEquation, M::EditEquation, M::DeleteEquation, M::InspectEquation],
         "Ctrl+N,M", C::BodyText, V::Full, ""),
     mapped(75, A::Insert, "글맵시", "", X::Document, &[M::InsertTextArt, M::EditTextArt, M::TextArtLeft, M::TextArtRight, M::TextArtCenter,
@@ -844,7 +848,7 @@ mod tests {
         let row = |id: usize| &HANGUL_COMMANDS[id - 1];
         // Rows once listed as missing (or narrower) whose Hangul commands Jueony has since gained.
         for (id, command) in [
-            (31, MenuCommand::RemoveControlCodes), (36, MenuCommand::GoTo), (59, MenuCommand::BodyBookmarks),
+            (18, MenuCommand::SendLetter), (31, MenuCommand::RemoveControlCodes), (36, MenuCommand::GoTo), (59, MenuCommand::BodyBookmarks),
             (64, MenuCommand::ShapeRectangle), (70, MenuCommand::InsertChart), (72, MenuCommand::ShapeTextBox),
             (78, MenuCommand::InsertFormCheckBox), (82, MenuCommand::InputHelperOverlap), (83, MenuCommand::RomanizeSelection),
             (92, MenuCommand::InsertBodyMemo), (93, MenuCommand::InsertCrossReference), (96, MenuCommand::CharacterShapeDialog),
@@ -869,10 +873,6 @@ mod tests {
         }
         for listed in HANGUL_COMMANDS.iter().filter(|listed| listed.id != 38) {
             assert!(!listed.note.contains("연속키가 없다"), "B{:03} still says its chord is missing", listed.id);
-        }
-        // Still missing in Jueony: the rows keep a reason and no route.
-        for id in [18] {
-            assert_eq!(row(id).coverage, Coverage::None, "B{id:03}");
         }
     }
 

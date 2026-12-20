@@ -9,10 +9,54 @@ struct Writer<'a> {
     out: String,
     notes: Vec<(String, String)>,
     lists: Vec<(usize, u8)>,
+    /// The picture files written beside the page; None when the pictures are inside it.
+    beside: Option<Beside>,
+}
+
+/// The pictures of a page in files of their own.
+struct Beside {
+    /// The folder as the page names it.
+    folder: String,
+    files: Vec<(String, Vec<u8>)>,
+}
+
+impl Beside {
+    /// The address of a picture; one that is shown again keeps its file.
+    fn address(&mut self, data: Vec<u8>, extension: &str) -> String {
+        let place = self.files.iter().position(|(_, kept)| *kept == data).unwrap_or_else(|| {
+            self.files.push((format!("image{}.{extension}", self.files.len() + 1), data));
+            self.files.len() - 1
+        });
+        format!("{}/{}", self.folder, self.files[place].0)
+    }
 }
 
 pub fn write(flow: &Flow) -> String {
-    let mut writer = Writer { flow, out: String::new(), notes: Vec::new(), lists: Vec::new() };
+    write_page(flow, None).out
+}
+
+/// The page with its pictures as files for `folder`, which lies beside it: the page and each
+/// file's name and bytes.
+pub fn write_beside(flow: &Flow, folder: &str) -> (String, Vec<(String, Vec<u8>)>) {
+    let writer = write_page(flow, Some(Beside { folder: address_part(folder), files: Vec::new() }));
+    (writer.out, writer.beside.map(|beside| beside.files).unwrap_or_default())
+}
+
+/// A folder's name as part of a web address.
+fn address_part(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn write_page(flow: &Flow, beside: Option<Beside>) -> Writer<'_> {
+    let mut writer = Writer { flow, out: String::new(), notes: Vec::new(), lists: Vec::new(), beside };
     let page = flow.sections.first().map(|section| section.page.clone()).unwrap_or_default();
     let base = flow.sections.iter().flat_map(|section| &section.blocks).find_map(|block| match block {
         Block::Paragraph(paragraph) if !paragraph.is_empty() => Some(paragraph.look.clone()),
@@ -57,7 +101,7 @@ pub fn write(flow: &Flow) -> String {
         writer.out.push_str("</section>\n");
     }
     writer.out.push_str("</body>\n</html>\n");
-    writer.out
+    writer
 }
 
 fn points(length: i32) -> String {
@@ -262,9 +306,13 @@ impl Writer<'_> {
             Some(_) => ";display:block",
             None => "",
         };
+        let source = match &mut self.beside {
+            Some(beside) => beside.address(data, &extension),
+            None => format!("data:{};base64,{}", super::hwpx_write::media_type(&extension), base64(&data)),
+        };
         if let Some(link) = &picture.link { let _ = write!(self.out, "<a href=\"{}\">", escape(link)); }
-        let _ = write!(self.out, "<img alt=\"{}\" style=\"width:{}pt;height:{}pt{float}\" src=\"data:{};base64,{}\">",
-            escape(&picture.description), points(picture.width), points(picture.height), super::hwpx_write::media_type(&extension), base64(&data));
+        let _ = write!(self.out, "<img alt=\"{}\" style=\"width:{}pt;height:{}pt{float}\" src=\"{source}\">",
+            escape(&picture.description), points(picture.width), points(picture.height));
         if picture.link.is_some() { self.out.push_str("</a>"); }
     }
 
@@ -334,4 +382,26 @@ pub fn from_base64(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_go_inside_the_page_or_beside_it() {
+        let png = vec![0x89, b'P', b'N', b'G', 1, 2, 3];
+        let picture = || Inline::Picture(FlowPicture { image: 0, width: 1000, height: 1000, ..FlowPicture::default() });
+        let paragraph = FlowParagraph { inlines: vec![picture(), picture()], ..FlowParagraph::default() };
+        let flow = Flow {
+            sections: vec![FlowSection { blocks: vec![Block::Paragraph(paragraph)], ..FlowSection::default() }],
+            images: vec![FlowImage { data: png.clone(), extension: "png".into() }],
+            ..Flow::default()
+        };
+        assert_eq!(write(&flow).matches("src=\"data:image/png;base64,").count(), 2);
+        let (page, files) = write_beside(&flow, "글 1_files");
+        assert_eq!(files, vec![("image1.png".to_owned(), png)], "a picture shown twice is one file");
+        assert_eq!(page.matches("src=\"%EA%B8%80%201_files/image1.png\"").count(), 2);
+        assert!(!page.contains("base64,"));
+    }
 }

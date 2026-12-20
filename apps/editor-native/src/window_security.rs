@@ -7,6 +7,7 @@
 use super::*;
 use crate::security_level::{self, Act, Decision};
 use crate::security_password_dialog::{self as passwords, Ask};
+use jueony_editor_native::document_security::DistributionLimits;
 use zeroize::Zeroizing;
 
 const WRONG_PASSWORD: &str = "암호가 맞지 않습니다.";
@@ -15,7 +16,62 @@ fn bytes(password: &str) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(password.as_bytes().to_vec())
 }
 
+/// What 복사 제한 forbids besides the clipboard: commands that remember the text of the document
+/// for another one, keep it in a list of this program, or show it in a box it can be copied from.
+fn takes_content(command: MenuCommand) -> bool {
+    use MenuCommand::*;
+    matches!(command,
+        Copy | Cut | CopyPage | CaptureBodyPageText | CaptureInlinePng | CapturePngBodyPage | RegisterCommonSnippet | ExpandPhrase
+            | InputHelperPhrases | InputHelperRomanRegister | RegisterHanjaWord | SpellingCheck | ReadSelection | ReadDeepNestedCell
+            | EditFootnote | EditEndnote | ViewBodyEndnote | ViewDirectCellEndnote | ViewCellFootnote | NextCellFootnote
+            | ViewTextBoxFootnote | ViewTextBoxParagraphs | InspectEquation | EditEquation | EditTextBox | EditHeader | EditFooter
+            | EditBodyMemo | EditObjectCaption | EditFirstTableCaption | EditMergedPrimaryParagraph | EditMergedPrimaryFieldText
+            | EditBodyInputField | EditStoredTableFormula)
+        || format!("{command:?}").starts_with("Model")
+}
+
+/// The commands that make another file or document of the one in view, which a 배포용 문서 never
+/// becomes.
+fn makes_another_document(command: MenuCommand) -> bool {
+    use MenuCommand::*;
+    matches!(command,
+        SavePagesAsPictures | SavePicture | SaveAllPictures | SaveObjectAsPicture | RegisterDrawingPiece | SaveNotes | XmlDocumentSave
+            | BrailleDocument | BrailleSelection | DaisySave | ExportPdf | SaveBlock | SaveHangul97 | SavePhoneCopy | ConvertPdf
+            | ConvertPictures | SavePasswordCopy | SaveHwpSumCopy | ExportReviewBundle | MakeMailMerge | MakeContents
+            | ExportParagraphStyle | ExportPortableParagraphStyles | ExportPortableParagraphStyleBundle | ExportParagraphOutlineBinding
+            | TranslateDocument | DocumentVersions)
+}
+
 impl WindowState {
+    /// What a 배포용 문서 says to `command`, or None when it may run. It also sets whether the
+    /// clipboard takes anything from this document.
+    pub(super) fn refused_by_distribution(&self, command: MenuCommand) -> Option<&'static str> {
+        let limits = match self.preview.try_borrow() {
+            Ok(preview) => preview.protection().distribution,
+            // A document that cannot be asked now gives nothing away.
+            Err(_) => Some(DistributionLimits { no_copy: true, no_print: true }),
+        };
+        let no_copy = limits.is_some_and(|limits| limits.no_copy);
+        crate::clipboard::set_copy_blocked(no_copy);
+        if no_copy && takes_content(command) {
+            return Some(if format!("{command:?}").starts_with("Model") || command == MenuCommand::SpellingCheck {
+                "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다."
+            } else {
+                "복사를 제한한 배포용 문서입니다."
+            });
+        }
+        (limits.is_some() && makes_another_document(command)).then_some("배포용 문서는 다른 파일로 저장할 수 없습니다.")
+    }
+
+    /// Whether text of the document may be shown in a box, where it could be selected and copied.
+    pub(super) fn text_view_allowed(&self, hwnd: HWND) -> bool {
+        let allowed = self.preview.try_borrow().is_ok_and(|preview| preview.copy_allowed());
+        if !allowed {
+            self.set_notice(hwnd, "복사를 제한한 배포용 문서입니다. 이 내용은 쪽에서 읽으세요.");
+        }
+        allowed
+    }
+
     fn security_busy(&self, hwnd: HWND) -> bool {
         self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
     }
@@ -273,7 +329,7 @@ impl WindowState {
                 return show_file_error(hwnd, "저장하는 동안 문서가 바뀌었습니다. 다시 시도하세요.");
             }
             match self.document_file_session().publish_distribution_copy(&target, &password, limits) {
-                Ok(()) => self.set_notice(hwnd, "배포용 문서로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다."),
+                Ok(()) => self.set_notice(hwnd, "배포용 문서를 HWP 파일로 저장했습니다. 편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다."),
                 Err(error) => show_file_error(hwnd, file_error_message(error)),
             }
         });
@@ -409,5 +465,24 @@ impl WindowState {
         let opened = unsafe { ShellExecuteW(hwnd, w!("open"), PCWSTR(wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
         // ShellExecute reports success with a value above 32.
         self.set_notice(hwnd, if opened > 32 { "연결된 파일을 열었습니다." } else { "연결된 파일을 열지 못했습니다." });
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[test]
+    fn a_limited_document_keeps_its_content_from_every_kind_of_copy() {
+        for command in [MenuCommand::Copy, MenuCommand::CopyPage, MenuCommand::RegisterCommonSnippet, MenuCommand::ModelRewrite, MenuCommand::EditFootnote] {
+            assert!(takes_content(command), "{command:?}");
+        }
+        for command in [MenuCommand::ExportPdf, MenuCommand::SaveBlock, MenuCommand::ConvertPictures, MenuCommand::MakeMailMerge] {
+            assert!(makes_another_document(command), "{command:?}");
+        }
+        // What opens it with its password, moves in it or looks things up in it stays.
+        for command in [MenuCommand::EditDistribution, MenuCommand::ChangeDistributionPassword, MenuCommand::Find, MenuCommand::NextPage, MenuCommand::Print] {
+            assert!(!takes_content(command) && !makes_another_document(command), "{command:?}");
+        }
     }
 }

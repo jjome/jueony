@@ -434,6 +434,9 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some((sheet, fill)) = choice else { return };
+        if fill && self.preview.borrow().protection().distribution.is_some() {
+            return self.set_notice(hwnd, "배포용 문서의 내용은 다른 문서로 가져갈 수 없습니다.");
+        }
         // 현재 문서에서 내용을 가져다 채움: the text of the document shown now.
         let text = if fill { self.preview.borrow().body_plain_text() } else { None };
         if !self.create_document_tab(hwnd, None) {

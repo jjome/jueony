@@ -324,11 +324,15 @@ impl Host {
     }
 
     /// Whether another file may be made from the document: never from a 배포용 문서.
-    pub(super) fn check_export(&self, version: DocumentVersion) -> Result<(), DocumentError> {
+    pub(crate) fn check_export(&self, version: DocumentVersion) -> Result<(), DocumentError> {
         match self.document_protection(version).distribution {
             Some(_) => Err(DocumentError::ProtectedDocument),
             None => Ok(()),
         }
+    }
+
+    pub(crate) fn check_copy(&self, version: DocumentVersion) -> Result<(), DocumentError> {
+        if self.copy_allowed(version) { Ok(()) } else { Err(DocumentError::ProtectedDocument) }
     }
 
     pub(super) fn check_print(&self, version: DocumentVersion) -> Result<(), DocumentError> {
@@ -337,6 +341,13 @@ impl Host {
 
     pub(crate) fn private_fields(&self, version: DocumentVersion) -> Result<Vec<PrivateField>, DocumentError> {
         Ok(self.engine().private_fields(self.current_document(version)?.engine_document()))
+    }
+
+    /// The parts of `bytes` at `place` that 선택 글자 보호 can put behind a mask.
+    pub(crate) fn protectable_text(
+        &self, version: DocumentVersion, place: &crate::story_edits::StoryAddress, bytes: &std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        Ok(self.engine().protectable_text(self.current_document(version)?.engine_document(), place, bytes))
     }
 
     pub(crate) fn protect_private(

@@ -1445,6 +1445,7 @@ impl Jueony {
         destination: DocumentVersion,
         at: TextPosition,
     ) -> Result<BodyPageTextCopyPreview, DocumentError> {
+        self.host.check_copy(source)?;
         let plan = self.host.preview_body_page_removal(source, page)?;
         let source_paragraph = plan.paragraph();
         if source.document == destination.document

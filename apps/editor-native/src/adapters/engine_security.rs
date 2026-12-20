@@ -61,6 +61,12 @@ impl DocumentSecurityEngine for RhwpWrap {
         document.private_fields().into_iter().map(|field| PrivateField { sealed: field.sealed, shown: field.shown }).collect()
     }
 
+    fn protectable_text(
+        &self, document: &Document, place: &crate::story_edits::StoryAddress, bytes: &std::ops::Range<usize>,
+    ) -> Vec<std::ops::Range<usize>> {
+        document.protectable_text(place, bytes)
+    }
+
     fn protect_private(&self, document: &mut Document, details: &[PrivateDetail]) -> Result<(), DocumentError> {
         let details: Vec<rhwp_wrap::PrivateDetail> = details.iter().map(|detail| rhwp_wrap::PrivateDetail {
             place: match &detail.place {

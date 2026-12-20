@@ -142,7 +142,7 @@ static DISTRIBUTE_CONTROLS: [Control; 11] = [
     c(NO_COPY, Kind::Check, [32, 140, 300, 22], "복사 제한(&O)"),
     status(172),
     c(0, Kind::Status, [16, 206, 440, 36],
-        "배포용 문서는 읽기 전용으로 열립니다. 지금 편집하는 문서는 그대로 두고 HWP 사본을 만듭니다."),
+        "읽기 전용으로 열리는 HWP 파일(*.hwp)을 따로 만듭니다. HWPX 형식의 배포용 문서는 만들 수 없습니다.\n지금 편집하는 문서는 그대로 두며, 문서 이력은 배포용 문서에 넣지 않습니다."),
 ];
 
 static DISTRIBUTE_CHANGE: Layout = Layout { width: 470, height: 290, controls: &DISTRIBUTE_CHANGE_CONTROLS, decor: &[] };

@@ -11,8 +11,9 @@ use ::rhwp::model::document::Document as Model;
 use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::serializer::distribution;
 
-use super::{authenticated_document, story_change, EngineDocument};
-use super::story_edit::StoryAddress as StoryPlace;
+use super::{authenticated_document, kept_versions, story_change, EngineDocument};
+use super::story_edit::{byte_scalar, scalar_byte, StoryAddress as StoryPlace};
+use super::story_flow::{Flow, Item};
 use crate::{
     BodyParagraph, CellParagraph, DocumentEdit, DocumentFormat, EditDocumentError, EncodeDocumentError,
     OpenDocumentError, TableAddress, TextRange,
@@ -77,7 +78,11 @@ pub fn open_password_document(
             document.encode(DocumentFormat::Hwp).map_err(|_| OpenDocumentError::OpenFailed)?
         }
     };
-    crate::open_document(&plain)
+    let mut document = crate::open_document(&plain)?;
+    if format == DocumentFormat::Hwpx {
+        kept_versions::unseal(document.inner.core.document_mut(), password);
+    }
+    Ok(document)
 }
 
 fn engine_document(core: ::rhwp::DocumentCore, format: DocumentFormat) -> EngineDocument {
@@ -191,7 +196,70 @@ fn plain_line(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(char::is_control)
 }
 
+/// Whether a protected original can go back: one line, which may hold tabs and 줄 나눔.
+fn original_line(text: &str) -> bool {
+    !text.is_empty() && !text.chars().any(|ch| ch.is_control() && ch != '\t' && ch != '\n')
+}
+
+/// Takes away the preview text and picture, which would still show what is protected now.
+fn forget_preview(model: &mut Model) {
+    model.preview = None;
+    model.extra_streams.retain(|(path, _)| path != "/PrvText" && path != "/PrvImage");
+    model.hwpx_aux_entries.retain(|(path, _)| !path.starts_with("Preview/"));
+}
+
 impl EngineDocument {
+    /// The stretches of the characters `bytes` at `place` that 선택 글자 보호 can put behind a mask:
+    /// what stands between objects, field edges, tabs and 줄 나눔, without what is protected already.
+    fn protectable_text(&self, place: &StoryPlace, bytes: &std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+        let Some(paragraph) = story_change::paragraph_at(&self.core, place) else { return Vec::new() };
+        let text = &paragraph.text;
+        let (Some(start), Some(end)) = (byte_scalar(text, bytes.start), byte_scalar(text, bytes.end)) else { return Vec::new() };
+        let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut open = false;
+        let mut take = |at: usize, ch: char, plain: bool| {
+            let taken = plain && (start..end).contains(&at) && !ch.is_control() && ch != '\u{fffc}';
+            if taken {
+                if open {
+                    runs.last_mut().into_iter().for_each(|run| run.end = at + 1);
+                } else {
+                    runs.push(at..at + 1);
+                }
+            }
+            open = taken;
+        };
+        match Flow::read(paragraph) {
+            Some(flow) => {
+                let mut private: Vec<usize> = Vec::new();
+                let mut at = 0;
+                for slot in &flow.slots {
+                    match &slot.item {
+                        Item::Char { ch, .. } => {
+                            take(at, *ch, private.is_empty());
+                            at += 1;
+                        }
+                        Item::Control { id, item, blank, .. } => {
+                            if matches!(item.as_ref(), Control::Field(field) if field.field_type == FieldType::PrivateInfoSecurity) {
+                                private.push(*id);
+                            }
+                            take(at, '\0', false);
+                            at += usize::from(*blank);
+                        }
+                        other => {
+                            if let Item::End { id, .. } = other {
+                                private.retain(|field| field != id);
+                            }
+                            take(at, '\0', false);
+                        }
+                    }
+                }
+            }
+            None => text.chars().enumerate().for_each(|(at, ch)| take(at, ch, true)),
+        }
+        runs.into_iter().map(|run| scalar_byte(text, run.start)..scalar_byte(text, run.end))
+            .filter(|bytes| !text[bytes.clone()].trim().is_empty()).collect()
+    }
+
     /// The document as a file only its password opens.
     fn encode_protected(&self, format: DocumentFormat, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {
         if password.is_empty() {
@@ -202,7 +270,10 @@ impl EngineDocument {
         }
         // The package is written as an ordinary save writes it and then encrypted, so a document
         // whose stored IDs an ordinary save keeps can be protected too.
-        let plain = self.encode(format)?;
+        let plain = match kept_versions::sealed(self.whole(), format, password) {
+            Some(sealed) => self.holding(&sealed).encode(format)?,
+            None => self.encode(format)?,
+        };
         let bytes = ::rhwp::password_crypto::encrypt_hwpx_package(&plain, password)
             .map_err(|_| EncodeDocumentError::SerializationFailed)?;
         super::verify_password_protected_copy(&bytes, format, password)
@@ -261,12 +332,23 @@ impl EngineDocument {
         if !plain_line(&detail.shown) || !plain_line(&detail.sealed) || detail.bytes.is_empty() {
             return Err(InvalidRange);
         }
-        let home = match &detail.place {
-            PrivatePlace::Story(place) => {
-                return self.atomic_edit(|core| {
-                    story_change::cover_with_field(core, place, &detail.bytes, private_field(&detail.sealed), &detail.shown)
-                });
+        let cover = |document: &mut Self, place: &StoryPlace| document.atomic_edit(|core| {
+            story_change::cover_with_field(core, place, &detail.bytes, private_field(&detail.sealed), &detail.shown)
+        });
+        // Beside other controls only the first way keeps every place; the engine's own field
+        // commands take the paragraphs it cannot rewrite.
+        let place = match &detail.place {
+            PrivatePlace::Story(place) => return cover(&mut *self, place),
+            &PrivatePlace::Body(at) => Some(StoryPlace { section: at.section, master: None, root: at.paragraph, steps: Vec::new() }),
+            &PrivatePlace::Cell(at) => self.cell_story_address(at),
+        };
+        if let Some(place) = place {
+            if cover(&mut *self, &place).is_ok() {
+                return Ok(());
             }
+        }
+        let home = match &detail.place {
+            PrivatePlace::Story(_) => return Err(UnsupportedContent),
             &PrivatePlace::Body(at) => Home::Body { section: at.section, paragraph: at.paragraph },
             &PrivatePlace::Cell(at) => {
                 let TableAddress { anchor, control } = at.table;
@@ -322,9 +404,11 @@ impl EngineDocument {
     /// Puts `original` where the protected detail `found` stands, as ordinary text.
     fn release_one(&mut self, found: &Found, original: &str) -> Result<(), EditDocumentError> {
         use EditDocumentError::{EditFailed, UnsupportedContent};
-        let Some(home) = home_of(self.core.document(), &found.place) else {
-            return self.atomic_edit(|core| story_change::uncover_field(core, &found.place, found.control, original));
-        };
+        let uncovered = self.atomic_edit(|core| story_change::uncover_field(core, &found.place, found.control, original));
+        if uncovered.is_ok() {
+            return uncovered;
+        }
+        let Some(home) = home_of(self.core.document(), &found.place) else { return uncovered };
         // The engine removes only 누름틀 fields, so the field becomes one first.
         let mut staged = self.core.document().clone();
         let paragraph = paragraph_at(&mut staged, home).ok_or(EditFailed)?;
@@ -400,7 +484,17 @@ impl crate::Document {
 
     /// The document as a 배포용 문서 (HWP only), checked by opening it again.
     pub fn encode_distribution(&self, password: &str, limits: DistributionLimits) -> Result<Vec<u8>, EncodeDocumentError> {
-        let plain = self.encode(DocumentFormat::Hwp)?;
+        let whole = self.inner.whole();
+        // A 배포용 문서 protects only the body: the earlier versions, which hold it in the clear,
+        // and the 쓰기 암호 of the document it was made from stay out.
+        let plain = if whole.history_versions().is_empty() && self.write_protection().is_none() {
+            self.encode(DocumentFormat::Hwp)?
+        } else {
+            let mut copy = whole.without_history();
+            copy.extra_streams.retain(|(path, _)| path != HWP_WRITE_RECORD);
+            copy.hwpx_aux_entries.retain(|(path, _)| path != HWPX_WRITE_RECORD);
+            self.inner.detached(&copy).encode(DocumentFormat::Hwp)?
+        };
         distribution::encode_distribution_document(&plain, password, limits.no_copy, limits.no_print)
             .map_err(|_| EncodeDocumentError::SerializationFailed)
     }
@@ -434,6 +528,11 @@ impl crate::Document {
         }).collect()
     }
 
+    /// The stretches of the characters `bytes` at `place` that [`Self::protect_private`] takes.
+    pub fn protectable_text(&self, place: &crate::StoryAddress, bytes: &std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+        self.inner.protectable_text(place, bytes)
+    }
+
     /// Puts each detail behind its mask as one change. `details` may come in any order.
     pub fn protect_private(&mut self, details: &[PrivateDetail]) -> Result<(), EditDocumentError> {
         if details.is_empty() {
@@ -448,12 +547,16 @@ impl crate::Document {
             PrivatePlace::Story(place) => place.steps.len(),
         };
         ordered.sort_by_key(|detail| std::cmp::Reverse((depth(&detail.place), detail.bytes.start)));
-        self.inner.private_edit(|document| ordered.into_iter().try_for_each(|detail| document.place_private(detail)))
+        self.inner.private_edit(|document| {
+            ordered.into_iter().try_for_each(|detail| document.place_private(detail))?;
+            forget_preview(document.core.document_mut());
+            Ok(())
+        })
     }
 
     /// Puts the originals back: one entry per `private_fields` detail, None keeps it protected.
     pub fn release_private(&mut self, originals: &[Option<String>]) -> Result<(), EditDocumentError> {
-        if self.inner.private_found().len() != originals.len() || originals.iter().flatten().any(|text| !plain_line(text)) {
+        if self.inner.private_found().len() != originals.len() || originals.iter().flatten().any(|text| !original_line(text)) {
             return Err(EditDocumentError::InvalidRange);
         }
         self.inner.private_edit(|document| {
@@ -500,7 +603,7 @@ impl crate::Document {
             .filter(|(path, _)| path.trim_start_matches('/') == "Scripts/DefaultJScript")
             .flat_map(|(_, stream)| default_script(stream)).collect();
         for (path, bytes) in &model.hwpx_aux_entries {
-            if path == HWPX_WRITE_RECORD || bytes.len() > MAX_SCRIPT_BYTES {
+            if path == HWPX_WRITE_RECORD || path == kept_versions::SEALED_PARTS || bytes.len() > MAX_SCRIPT_BYTES {
                 continue;
             }
             let Some(name) = path.strip_prefix("Scripts/") else { continue };
@@ -514,5 +617,81 @@ impl crate::Document {
             }
         }
         scripts
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, KeptVersion, NewDocument};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+
+    fn written(text: &str) -> crate::Document {
+        let mut document = new_document(NewDocument::A4Portrait).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: text }).unwrap();
+        document
+    }
+
+    fn with_version(text: &str) -> crate::Document {
+        let mut document = written(text);
+        let version = KeptVersion { time: [2026, 12, 0, 21, 9, 0, 0, 0], author: "가온".into(), ..Default::default() };
+        document.keep_version(version, DocumentFormat::Hwp).unwrap();
+        document
+    }
+
+    fn holds(bytes: &[u8], text: &str) -> bool {
+        bytes.windows(text.len()).any(|part| part == text.as_bytes())
+    }
+
+    #[test]
+    fn the_password_of_a_document_covers_its_versions() {
+        let document = with_version("첫 판");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = document.encode_protected(format, b"password").unwrap();
+            match format {
+                DocumentFormat::Hwp => {
+                    let mut file = ::rhwp::parser::cfb_reader::CfbReader::open(&bytes).unwrap();
+                    let version = file.read_stream_raw("/DocHistory/JueonyVersion1").unwrap();
+                    assert!(!version.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]));
+                }
+                DocumentFormat::Hwpx => assert!(!holds(&bytes, "DocHistory/")),
+            }
+            assert!(open_password_document(&bytes, format, b"another").is_err());
+            let opened = open_password_document(&bytes, format, b"password").unwrap();
+            assert_eq!(opened.kept_versions(), document.kept_versions(), "{format:?}");
+            assert!(opened.version_bytes(1).is_some(), "{format:?}");
+            assert!(opened.document_scripts().is_empty(), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_distribution_document_leaves_the_versions_out() {
+        let document = with_version("첫 판");
+        let limits = DistributionLimits { no_copy: true, no_print: true };
+        let bytes = document.encode_distribution("password", limits).unwrap();
+        let (opened, read) = open_distribution_document(&bytes).unwrap();
+        assert_eq!(read, limits);
+        assert!(opened.kept_versions().is_empty());
+        assert_eq!(document.kept_versions().len(), 1, "the document itself keeps them");
+        assert!(release_distribution_document(&bytes, "another").is_err());
+        let released = release_distribution_document(&bytes, "password").unwrap();
+        assert_eq!(released.story_paragraphs()[0].text, "첫 판");
+    }
+
+    #[test]
+    fn what_is_protected_already_is_not_taken_again() {
+        let mut document = written("가나 다라");
+        let place = StoryPlace { section: 0, master: None, root: 0, steps: Vec::new() };
+        assert_eq!(document.protectable_text(&place, &(0..13)), [0..13]);
+        document.protect_private(&[PrivateDetail {
+            place: PrivatePlace::Story(place.clone()), bytes: 0..6, sealed: "sealed".into(), shown: "**".into(),
+        }]).unwrap();
+        let text = document.story_paragraphs()[0].text.clone();
+        assert_eq!(text, "** 다라");
+        assert_eq!(document.protectable_text(&place, &(0..text.len())), [2..9]);
+        document.release_private(&[Some("가나".into())]).unwrap();
+        assert_eq!(document.story_paragraphs()[0].text, "가나 다라");
+        assert!(document.private_fields().is_empty());
     }
 }

@@ -93,6 +93,14 @@ impl Jueony {
         self.host.print_allowed(version)
     }
 
+    /// The parts of the characters `bytes` at `place` that [`Self::protect_private`] takes: what
+    /// stands between objects, field edges and tabs, without what is protected already.
+    pub fn protectable_text(
+        &self, version: DocumentVersion, place: &crate::story_edits::StoryAddress, bytes: &std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.host.protectable_text(version, place, bytes)
+    }
+
     /// The protected personal details of the document, in order.
     pub fn private_fields(&self, version: DocumentVersion) -> Result<Vec<PrivateField>, DocumentError> {
         self.host.private_fields(version)

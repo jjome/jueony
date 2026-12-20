@@ -191,7 +191,7 @@ impl WindowState {
 
     pub(super) fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
         // On the page; the boxes below are for a note that cannot be edited there.
-        if self.edit_note_here(hwnd, Some(kind)) {
+        if self.edit_note_here(hwnd, Some(kind)) || !self.text_view_allowed(hwnd) {
             return;
         }
         // With a body text box selected, the footnote command opens that box's footnote.

@@ -639,7 +639,7 @@ impl WindowState {
     }
 
     pub(super) fn view_text_box_paragraphs(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+        if !self.text_view_allowed(hwnd) || self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
         let group_is_selected = self.group_text_highlight.borrow().is_some();

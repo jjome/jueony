@@ -480,18 +480,21 @@ pub(super) fn cover_with_field(
     let paragraph = paragraph_at(core, place).ok_or(EditDocumentError::ParagraphNotFound)?;
     let scalars = byte_scalar(&paragraph.text, bytes.start).zip(byte_scalar(&paragraph.text, bytes.end));
     let (start, end) = scalars.ok_or(EditDocumentError::InvalidRange)?;
+    if start >= end {
+        return Err(EditDocumentError::InvalidRange);
+    }
     let mut flow = Flow::read(paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
-    let first = flow.text_slot(start);
-    let shape = flow.slots.get(first).map_or(flow.end_shape, |slot| slot.shape);
-    if flow.slots[first..flow.text_slot(end)].iter().any(|slot| !slot.is_text()) || !flow.replace_text(start, end, "") {
+    // From the first character to the last one: what stands beside them stays beside the field.
+    let (first, last) = (flow.text_slot(start), flow.text_slot(end - 1));
+    if last >= flow.slots.len() || flow.slots[first..=last].iter().any(|slot| !matches!(slot.item, Item::Char { .. })) {
         return Err(EditDocumentError::UnsupportedContent);
     }
-    let slot = flow.insertion_slot(start);
+    let shape = flow.slots[first].shape;
     let id = flow.fresh_id();
     let mut new = vec![field_slot(id, field, shape)];
     new.extend(text_slots(shown, shape));
     new.push(Slot { item: Item::End { id, end_field_id: 0 }, shape });
-    flow.slots.splice(slot..slot, new);
+    flow.slots.splice(first..=last, new);
     flow.write(paragraph_at_mut(core, place).ok_or(EditDocumentError::EditFailed)?);
     core.relayout_story_places_native(std::slice::from_ref(place), false);
     Ok(())

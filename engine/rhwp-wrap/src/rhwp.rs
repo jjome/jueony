@@ -2891,7 +2891,10 @@ fn collect_preview(
     match &node.node_type {
         // Vertical text comes one character per run, each in its place in the column.
         RenderNodeType::TextRun(run) if include_content && (run.rotation == 0.0 || run.is_vertical) => {
-            let text = run.display_or_text();
+            // The engine marks the places of objects with U+FFFC, of no width: they are no letters.
+            let shown = run.display_or_text();
+            let letters = shown.contains('\u{FFFC}').then(|| shown.replace('\u{FFFC}', ""));
+            let text = letters.as_deref().unwrap_or(shown);
             if let Some(overlap) = run.char_overlap.as_ref().filter(|_| !run.text.is_empty() && page.simple_shapes.len() < 4096) {
                 // 글자 겹치기: its shape under the letters, each letter where Hangul draws it.
                 char_overlap::collect_page_items(node, run, overlap, page);

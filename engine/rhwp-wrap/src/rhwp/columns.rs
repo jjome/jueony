@@ -400,6 +400,8 @@ impl EngineDocument {
             apply(columns);
             // The widths match the count, so the engine keeps them while it lays the pages out again.
             core.set_column_def_native(index, u16::from(count), column_kind, false, spacing).map_err(|_| failed)?;
+            // The widths stood in the definition already, so the engine saw none change.
+            core.relayout_section_body_native(index);
             let document = core.document();
             let updated = document.sections.get(index).ok_or(failed)?;
             // The lines are built again for the new widths, or kept when the engine lays them

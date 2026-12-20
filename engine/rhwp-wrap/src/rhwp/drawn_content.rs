@@ -318,14 +318,15 @@ impl EngineDocument {
                     let (art, mut drawing) = new_text_art(look);
                     drawing.shape_attr = component(width, height, TEXT_ART_ID);
                     let (right, bottom) = (width.0 as i32, height.0 as i32);
-                    ShapeObject::Rectangle(RectangleShape {
+                    let drawn = RectangleShape {
                         common: placed(width, height, TEXT_ART_ID, "글맵시입니다."),
                         drawing,
                         round_rate: 0,
                         x_coords: [0, right, right, 0],
                         y_coords: [0, 0, bottom, bottom],
                         text_art: Some(Box::new(art)),
-                    })
+                    };
+                    ShapeObject::Rectangle(TextArt::settled(&drawn).unwrap_or(drawn))
                 }
             };
             let control = core.insert_shape_by_path_native(located.section, located.parent, &located.steps, offset, shape)
@@ -335,6 +336,8 @@ impl EngineDocument {
                 if let Some(before) = &kept {
                     keep_stored_added(core, located.section, before, (located.parent, control));
                 }
+                // The paragraphs below that stand beside it give way too.
+                core.relayout_changed_objects_native(&[(located.section, located.parent, control, true)], true, false).map_err(|_| EditFailed)?;
             } else {
                 keep_records(core, located.section, kept.as_ref());
             }

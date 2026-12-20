@@ -124,7 +124,7 @@ fn format_query_rejects_invalid_utf8_or_missing_body_positions() {
 }
 
 #[test]
-fn a_paragraph_with_a_table_is_unchanged_after_formatting_rejection() {
+fn formatting_no_text_beside_a_table_changes_nothing() {
     let mut document = sample();
     document.apply(DocumentEdit::InsertTable {
         at: TextPosition { paragraph: BODY, byte: TEXT.len() },
@@ -135,9 +135,9 @@ fn a_paragraph_with_a_table_is_unchanged_after_formatting_rejection() {
     let anchor = layout.pages[0].table_cells[0].table.anchor;
     let before = FORMATS.map(|format| document.encode(format).unwrap());
     let position = TextPosition { paragraph: anchor, byte: 0 };
-    assert_eq!(document.body_character_format_at(position), Err(CharacterFormatQueryError::UnsupportedContent));
+    assert!(document.body_character_format_at(position).is_ok());
     let format = CharacterFormat { weight: None, slant: Some(FontSlant::Italic) };
     let selected = TextRange { paragraph: anchor, bytes: 0..0 };
-    assert_eq!(document.set_body_character_format(selected, format), Err(EditDocumentError::UnsupportedContent));
+    assert!(document.set_body_character_format(selected, format).is_ok_and(|edit| !edit.changed));
     assert_eq!(FORMATS.map(|kind| document.encode(kind).unwrap()), before);
 }

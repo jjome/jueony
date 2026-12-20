@@ -16,6 +16,11 @@ pub(crate) fn objects_as_pictures(bytes: &[u8]) -> Option<(Vec<u8>, usize)> {
     rhwp_wrap::objects_as_pictures(bytes)
 }
 
+/// The streams `names` of a compound file, as Word 97-2003 documents are; none when it is not one.
+pub(crate) fn compound_streams(bytes: &[u8], names: &[&str]) -> Option<Vec<Option<Vec<u8>>>> {
+    rhwp_wrap::compound_streams(bytes, names)
+}
+
 /// 번역: the text of every paragraph of the document in `bytes`, in the parts it goes back in between
 /// its objects, fields and 글자 모양.
 pub fn translation_texts(bytes: &[u8]) -> Option<Vec<Vec<String>>> {

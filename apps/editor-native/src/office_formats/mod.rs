@@ -4,6 +4,8 @@
 use std::path::Path;
 
 mod codepage;
+mod doc_parts;
+mod doc_read;
 mod docx_read;
 mod docx_write;
 pub mod flow;
@@ -161,7 +163,7 @@ pub fn import(bytes: &[u8], path: &Path) -> Result<Converted, &'static str> {
         // A package says what it is, whatever its name says.
         docx_read::read(bytes).or_else(|| odt_read::read(bytes))
     } else if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
-        return Err("Word 97-2003의 이진 문서(*.doc)는 열 수 없습니다. Word에서 *.docx나 *.rtf로 저장한 뒤 여세요.");
+        Some(doc_read::read(bytes)?)
     } else if OfficeFormat::of(path) == Some(OfficeFormat::Html) {
         Some(html_read::read(bytes, path.parent()))
     } else {

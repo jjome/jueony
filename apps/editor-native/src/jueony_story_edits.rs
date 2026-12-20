@@ -33,6 +33,12 @@ impl Jueony {
         self.host.story_text_place(version, at)
     }
 
+    /// The caption a paragraph stands in, to open on its editing screen; None for one that has none
+    /// (the object is in a group, a 머리말/꼬리말 or a 바탕쪽).
+    pub fn story_caption_place(&self, version: DocumentVersion, at: &StoryAddress) -> Result<Option<crate::TextBoxPlace>, DocumentError> {
+        self.host.story_caption_place(version, at)
+    }
+
     /// Where each line of the body starts.
     pub fn body_line_starts(&self, version: DocumentVersion) -> Result<Vec<TextPosition>, DocumentError> {
         self.host.body_line_starts(version)

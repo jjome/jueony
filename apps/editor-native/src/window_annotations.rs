@@ -81,8 +81,18 @@ unsafe extern "system" fn edit_proc(window: HWND, message: u32, word: WPARAM, pa
         }
         return LRESULT(0);
     }
+    // Ctrl+L (다시 찾기) goes on from the box; leaving it takes what was typed first.
+    if message == WM_KEYDOWN && word.0 == usize::from(b'L') && pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL.0)
+        && !pressed(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0)
+    {
+        if let Ok(parent) = unsafe { GetParent(window) } {
+            let _ = unsafe { SetFocus(Some(parent)) };
+            let _ = unsafe { PostMessageW(Some(parent), WM_COMMAND, WPARAM(crate::document_menu::MenuCommand::FindNext as usize), LPARAM(0)) };
+        }
+        return LRESULT(0);
+    }
     // Its letter is not typed.
-    if message == WM_CHAR && word.0 == 0x13 {
+    if message == WM_CHAR && matches!(word.0, 0x0C | 0x13) {
         return LRESULT(0);
     }
     if message == WM_NCDESTROY {
@@ -124,14 +134,25 @@ impl WindowState {
     // ---- the box text is typed in ---------------------------------------------------------------
 
     pub(super) fn open_box_editor(&self, hwnd: HWND, typed: Typed, text: &str, bounds: WindowBox) {
+        self.open_box_editor_at(hwnd, typed, text, bounds, None);
+        let edit = EDITOR.with_borrow(|editor| editor.as_ref().map(|editor| editor.edit));
+        if let Some(edit) = edit {
+            let _ = unsafe { SetFocus(Some(edit)) };
+        }
+    }
+
+    /// The same without taking the keys: `found`, UTF-16 units of the text with CR LF, is marked in it
+    /// (the caret stands at the end without one).
+    fn open_box_editor_at(&self, hwnd: HWND, typed: Typed, text: &str, bounds: WindowBox, found: Option<std::ops::Range<usize>>) {
         self.finish_box_editor(hwnd);
         let Ok(module) = (unsafe { GetModuleHandleW(None) }) else { return };
         let one_line = match &typed {
             Typed::Memo(_) => false,
             Typed::Form(place) => !self.preview.borrow().form_at(place).is_some_and(|form| form.data.number("MultiLine", 0) != 0),
         };
-        // ES_AUTOHSCROLL, or ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN.
-        let style = if one_line { 0x0080 } else { 0x0004 | 0x0040 | 0x1000 };
+        // ES_AUTOHSCROLL, or ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN; ES_NOHIDESEL keeps found
+        // words marked while the keys go to 찾기.
+        let style = if one_line { 0x0080 } else { 0x0004 | 0x0040 | 0x1000 } | if found.is_some() { 0x0100 } else { 0 };
         let area = pixels(hwnd, bounds);
         let edit = unsafe {
             CreateWindowExW(
@@ -147,15 +168,50 @@ impl WindowState {
             SendMessageW(edit, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
             let _ = SetWindowTextW(edit, PCWSTR(shown.as_ptr()));
             let _ = SetWindowSubclass(edit, Some(edit_proc), 1, 0);
-            // EM_SETSEL: the caret after the text.
-            SendMessageW(edit, 0x00B1, Some(WPARAM(shown.len() - 1)), Some(LPARAM(shown.len() as isize - 1)));
+            // EM_SETSEL: the caret after the text, or the found words; EM_SCROLLCARET shows them.
+            let marked = found.unwrap_or(shown.len() - 1..shown.len() - 1);
+            SendMessageW(edit, 0x00B1, Some(WPARAM(marked.start)), Some(LPARAM(marked.end as isize)));
+            SendMessageW(edit, 0x00B7, None, None);
         }
         if let Typed::Memo(field) = &typed {
             marks::set_typed_memo(Some(*field));
         }
         EDITOR.set(Some(BoxEditor { edit, font, typed, original: text.to_owned() }));
-        let _ = unsafe { SetFocus(Some(edit)) };
         invalidate(hwnd);
+    }
+
+    /// 찾기 stopped in a memo: its box opens with the words found marked, and takes the keys with
+    /// `focus`, when the search has ended. False when the memo's box is not on the page.
+    pub(super) fn show_found_memo(&self, hwnd: HWND, memo: &MemoView, found: std::ops::Range<usize>, focus: bool) -> bool {
+        if !self.active_document_allows_cell_edit() {
+            return false;
+        }
+        let open = EDITOR.with_borrow(|editor| editor.as_ref().filter(|editor| editor.typed == Typed::Memo(memo.field_id)).map(|editor| editor.edit));
+        let edit = open.or_else(|| {
+            let bounds = self.painted_memo_box(hwnd, memo.field_id)?;
+            self.open_box_editor_at(hwnd, Typed::Memo(memo.field_id), &memo.text, room_to_type(bounds), Some(found));
+            EDITOR.with_borrow(|editor| editor.as_ref().map(|editor| editor.edit))
+        });
+        if let Some(edit) = edit.filter(|_| focus) {
+            let _ = unsafe { SetFocus(Some(edit)) };
+        }
+        edit.is_some()
+    }
+
+    /// Where the box of a memo is drawn, memos shown and the page painted for it.
+    fn painted_memo_box(&self, hwnd: HWND, field: u32) -> Option<WindowBox> {
+        if !crate::hangul_chrome::view_flag("메모") {
+            crate::hangul_chrome::toggle_view_flag("메모");
+            self.refresh_chrome();
+        }
+        marks::set_typed_memo(Some(field));
+        invalidate(hwnd);
+        let _ = unsafe { UpdateWindow(hwnd) };
+        let found = memo_boxes::memo_box(field);
+        if found.is_none() {
+            marks::set_typed_memo(None);
+        }
+        found
     }
 
     /// Takes what was typed in the open box into the document and closes the box.
@@ -253,15 +309,7 @@ impl WindowState {
         if !self.active_document_allows_cell_edit() {
             return self.set_notice(hwnd, "보호된 문서에서는 메모를 고칠 수 없습니다.");
         }
-        if !crate::hangul_chrome::view_flag("메모") {
-            crate::hangul_chrome::toggle_view_flag("메모");
-            self.refresh_chrome();
-        }
-        marks::set_typed_memo(Some(memo.field_id));
-        invalidate(hwnd);
-        let _ = unsafe { UpdateWindow(hwnd) };
-        let Some(bounds) = memo_boxes::memo_box(memo.field_id) else {
-            marks::set_typed_memo(None);
+        let Some(bounds) = self.painted_memo_box(hwnd, memo.field_id) else {
             return self.set_notice(hwnd, "메모 상자가 있는 쪽을 열고 다시 고치세요.");
         };
         self.open_box_editor(hwnd, Typed::Memo(memo.field_id), &memo.text, room_to_type(bounds));

@@ -54,6 +54,7 @@ pub(crate) mod story_evidence;
 mod master_page;
 mod story_screens;
 mod text_box_screen;
+mod caption_screen;
 mod note_screens;
 mod page_number_beside;
 mod page_background;
@@ -122,6 +123,7 @@ pub use object_look::{
 };
 mod object_turns;
 mod object_arrange;
+mod box_links;
 pub use object_arrange::ObjectAlignment;
 mod table_caption_create;
 mod table_placement_edit;

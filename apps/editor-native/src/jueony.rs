@@ -1841,6 +1841,12 @@ impl Jueony {
         self.host.object_points(version, object)
     }
 
+    /// The drawing objects in the groups of a page: the group, the number a 연결선 end names one by
+    /// and its box.
+    pub fn group_leaf_places(&self, version: DocumentVersion, page: u32) -> Vec<(BodyObjectAddress, usize, crate::PageRect)> {
+        self.host.group_leaf_places(version, page)
+    }
+
     /// 개체 보호하기 on one object, or with None (and `locked` false) 모든 보호 개체 해제하기.
     pub fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,

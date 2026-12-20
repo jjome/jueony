@@ -496,6 +496,33 @@ impl EngineDocument {
         })
     }
 
+    /// The caption the paragraph at `at` stands in, when its object is drawn with an address of its
+    /// own: in the body, a cell, a text box or a note, not inside a group.
+    pub(crate) fn story_caption_place(&self, at: &StoryAddress) -> Option<crate::TextBoxPlace> {
+        if at.master.is_some() {
+            return None;
+        }
+        let (&(control, list, _), outer) = at.steps.split_last()?;
+        let mut steps = Vec::with_capacity(outer.len());
+        let mut host = super::body_paragraph(&self.core, BodyParagraph { section: at.section, paragraph: at.root })?;
+        for &(control, list, paragraph) in outer {
+            let item = host.controls.get(control)?;
+            let plain = match item {
+                Control::Table(table) => list < table.cells.len(),
+                Control::Shape(shape) => list == 0 && shape.drawing().is_some_and(|drawing| drawing.text_box.is_some()),
+                Control::Footnote(_) | Control::Endnote(_) => true,
+                _ => false,
+            };
+            if !plain {
+                return None;
+            }
+            steps.push(crate::ObjectStep { control, cell: list, paragraph });
+            host = story_lists(item).into_iter().nth(list)?.get(paragraph)?;
+        }
+        (kind_of(host.controls.get(control)?, list) == StoryKind::Caption).then_some(())?;
+        crate::TextBoxPlace::caption(&crate::ObjectPath { section: at.section, paragraph: at.root, steps, control })
+    }
+
     /// Whether every character of each range, and its paragraph, has `format`. An empty range
     /// looks at the paragraph and the character there.
     pub(crate) fn story_format_matches(&self, ranges: &[(StoryAddress, std::ops::Range<usize>)], format: &StoryFormat) -> Vec<bool> {

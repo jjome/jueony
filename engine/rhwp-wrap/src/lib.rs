@@ -3241,6 +3241,12 @@ impl Document {
         self.inner.object_points(object)
     }
 
+    /// The drawing objects in the groups on page `page`: the group, the number a [`ConnectorEnd`]
+    /// names one by and its box in page DIPs. Lines are left out.
+    pub fn group_leaf_places(&self, page: u32) -> Vec<(BodyObjectAddress, usize, Rect)> {
+        self.inner.group_leaf_places(page)
+    }
+
     /// Moves, resizes, turns, reshapes or draws body objects as one edit; the objects to choose.
     pub fn edit_object_geometry(&mut self, edit: &ObjectEdit) -> Result<Vec<BodyObjectAddress>, EditDocumentError> {
         self.inner.edit_object_geometry(edit)
@@ -5698,6 +5704,12 @@ impl Document {
         self.inner.link_text_boxes(from, to)
     }
 
+    /// 글상자 연결 between boxes that may be in groups: the text of the chain `from` is in goes on in
+    /// the empty box `to`, when both stand in the same body, cell, 글상자 or note.
+    pub fn link_text_box_places(&mut self, from: TextBoxPlace, to: TextBoxPlace) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.link_text_box_places(from, to)
+    }
+
     /// 글상자 연결 끊기 after `object`.
     pub fn unlink_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.unlink_text_box(object)
@@ -5779,6 +5791,11 @@ impl Document {
     /// The caret's own address of a paragraph in the body, a cell or a body text box.
     pub fn story_text_place(&self, at: &StoryAddress) -> Option<CommentParagraph> {
         self.inner.story_text_place(at)
+    }
+
+    /// The caption the paragraph at `at` stands in, for its editing screen.
+    pub fn story_caption_place(&self, at: &StoryAddress) -> Option<TextBoxPlace> {
+        self.inner.story_caption_place(at)
     }
 
     /// Whether the paragraph at `place` can be rewritten by a [`StoryEdit`].

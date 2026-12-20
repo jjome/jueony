@@ -13,13 +13,12 @@ use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::model::shape::{ShapeObject, TextBox, TextWrap};
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
+use super::box_links::chain_head;
+use super::caption_screen;
 use super::object_geometry::grow_height;
 use super::page_objects::{held_paragraphs, path_control, text_boxes, DrawnTextBox};
 use super::EngineDocument;
 use crate::{ObjectPath, PageObjectKind, Rect, TextBoxPlace};
-
-/// The most boxes a chain of linked ones is followed through.
-const MAX_CHAIN: usize = 256;
 
 impl TextBoxPlace {
     pub(super) fn path(&self) -> ObjectPath {
@@ -27,7 +26,7 @@ impl TextBoxPlace {
     }
 }
 
-fn shape<'a>(model: &'a Model, place: &TextBoxPlace) -> Option<&'a ShapeObject> {
+pub(super) fn shape<'a>(model: &'a Model, place: &TextBoxPlace) -> Option<&'a ShapeObject> {
     let mut paragraph = model.sections.get(place.anchor.section)?.paragraphs.get(place.anchor.paragraph)?;
     for step in place.steps() {
         paragraph = held_paragraphs(paragraph.controls.get(step.control)?, step.cell)?.get(step.paragraph)?;
@@ -53,7 +52,7 @@ fn held_paragraphs_mut(control: &mut Control, cell: usize) -> Option<&mut Vec<Pa
     }
 }
 
-fn shape_mut<'a>(model: &'a mut Model, place: &TextBoxPlace) -> Option<&'a mut ShapeObject> {
+pub(super) fn shape_mut<'a>(model: &'a mut Model, place: &TextBoxPlace) -> Option<&'a mut ShapeObject> {
     let mut paragraph = model.sections.get_mut(place.anchor.section)?.paragraphs.get_mut(place.anchor.paragraph)?;
     for step in place.steps() {
         paragraph = held_paragraphs_mut(paragraph.controls.get_mut(step.control)?, step.cell)?.get_mut(step.paragraph)?;
@@ -67,41 +66,36 @@ fn shape_mut<'a>(model: &'a mut Model, place: &TextBoxPlace) -> Option<&'a mut S
     Some(shape)
 }
 
-fn box_in(shape: &ShapeObject) -> Option<&TextBox> {
+pub(super) fn box_in(shape: &ShapeObject) -> Option<&TextBox> {
     shape.drawing()?.text_box.as_ref()
 }
 
-/// The first box of the chain `place` is linked into; itself when it is in none.
-fn chain_head(model: &Model, place: TextBoxPlace) -> TextBoxPlace {
-    let mut head = place;
-    if !place.steps().is_empty() || !place.children().is_empty() {
-        return head;
-    }
-    let Some(section) = model.sections.get(place.anchor.section) else { return head };
-    for _ in 0..MAX_CHAIN {
-        let own = shape(model, &head).and_then(box_in).map_or(0, |text_box| text_box.link().0);
-        if own == 0 {
-            break;
-        }
-        let before = section.paragraphs.iter().enumerate().find_map(|(index, paragraph)| {
-            let control = paragraph.controls.iter().position(|control| {
-                matches!(control, Control::Shape(shape) if box_in(shape).is_some_and(|text_box| text_box.link().1 == own))
-            })?;
-            TextBoxPlace::new(&ObjectPath { section: place.anchor.section, paragraph: index, steps: Vec::new(), control }, &[])
+/// Goes down to the first box of a group, its children's numbers in `children`; a box is its own.
+pub(super) fn first_box(shape: &ShapeObject, children: &mut Vec<usize>) -> bool {
+    if let ShapeObject::Group(group) = shape {
+        return group.children.iter().enumerate().any(|(index, child)| {
+            children.push(index);
+            let found = first_box(child, children);
+            if !found {
+                children.pop();
+            }
+            found
         });
-        match before {
-            Some(before) if before != place => head = before,
-            _ => break,
-        }
     }
-    head
+    box_in(shape).is_some()
 }
 
 pub(super) fn paragraphs<'a>(model: &'a Model, place: &TextBoxPlace) -> Option<&'a Vec<Paragraph>> {
+    if place.is_caption() {
+        return caption_screen::paragraphs(model, place);
+    }
     box_in(shape(model, &chain_head(model, *place))?).map(|text_box| &text_box.paragraphs)
 }
 
 pub(super) fn paragraphs_mut<'a>(model: &'a mut Model, place: &TextBoxPlace) -> Option<&'a mut Vec<Paragraph>> {
+    if place.is_caption() {
+        return caption_screen::paragraphs_mut(model, place);
+    }
     let head = chain_head(model, *place);
     shape_mut(model, &head)?.drawing_mut()?.text_box.as_mut().map(|text_box| &mut text_box.paragraphs)
 }
@@ -123,7 +117,7 @@ pub(super) struct BoxArea {
     pub(super) turn: i32,
 }
 
-fn units(pixels: f64) -> i32 {
+pub(super) fn units(pixels: f64) -> i32 {
     (pixels * 75.0).round() as i32
 }
 
@@ -151,6 +145,9 @@ impl EngineDocument {
     }
 
     pub(super) fn text_box_on_page(&self, place: TextBoxPlace, page: u32) -> bool {
+        if place.is_caption() {
+            return self.captioned_object(&place, page).is_some();
+        }
         self.drawn_text_box(&chain_head(self.core.document(), place), page).is_some()
     }
 
@@ -176,25 +173,12 @@ impl EngineDocument {
     }
 
     pub(crate) fn text_box_of(&self, path: &ObjectPath) -> Option<TextBoxPlace> {
-        fn first(shape: &ShapeObject, children: &mut Vec<usize>) -> bool {
-            if let ShapeObject::Group(group) = shape {
-                return group.children.iter().enumerate().any(|(index, child)| {
-                    children.push(index);
-                    let found = first(child, children);
-                    if !found {
-                        children.pop();
-                    }
-                    found
-                });
-            }
-            box_in(shape).is_some()
-        }
         if !matches!(self.object_kind(path), Some(PageObjectKind::TextBox | PageObjectKind::Group)) {
             return None;
         }
         let Control::Shape(shape) = path_control(&self.core, path)? else { return None };
         let mut children = Vec::new();
-        if !first(shape, &mut children) {
+        if !first_box(shape, &mut children) {
             return None;
         }
         TextBoxPlace::new(path, &children).map(|place| chain_head(self.core.document(), place))
@@ -213,6 +197,8 @@ impl EngineDocument {
             match path_control(&self.core, &outer) {
                 Some(Control::Shape(shape)) => shape.common().locked,
                 Some(Control::Table(table)) => table.common.locked,
+                Some(Control::Picture(picture)) => picture.common.locked,
+                Some(Control::Equation(equation)) => equation.common.locked,
                 _ => false,
             }
         })
@@ -220,6 +206,9 @@ impl EngineDocument {
 
     /// Where the lines of the box at `place` run on page `page`, and its turned frame.
     pub(super) fn text_box_area(&self, place: TextBoxPlace, page: u32, (paper_width, paper_height): (u32, u32)) -> Option<BoxArea> {
+        if place.is_caption() {
+            return self.caption_area(&place, page, (paper_width, paper_height));
+        }
         let place = chain_head(self.core.document(), place);
         let drawn = self.drawn_text_box(&place, page)?;
         let text_box = box_in(shape(self.core.document(), &place)?)?;
@@ -253,7 +242,7 @@ impl EngineDocument {
     /// for vertical lines) to the paper's end. Gives the 글자 방향 of the section.
     pub(super) fn text_box_paper(&self, place: TextBoxPlace, page: &mut PageDef, area: [u32; 4], (width, height): (u32, u32)) -> u8 {
         let place = chain_head(self.core.document(), place);
-        let direction = shape(self.core.document(), &place).and_then(box_in).map_or(0, direction);
+        let direction = shape(self.core.document(), &place).filter(|_| !place.is_caption()).and_then(box_in).map_or(0, direction);
         let [left, top, right, bottom] = area;
         if direction == 0 {
             (page.margin_left, page.margin_top) = (left, top);
@@ -277,6 +266,9 @@ impl EngineDocument {
 /// After the box at `place` took its paragraphs: a box written across grows with them. Gives
 /// the body paragraph to lay out again and whether the box stands in its line.
 pub(super) fn grow_to_text(model: &mut Model, place: TextBoxPlace) -> Option<(usize, usize, bool)> {
+    if place.is_caption() {
+        return None;
+    }
     let place = chain_head(model, place);
     let body = place.steps().is_empty();
     let shape = shape_mut(model, &place)?;
@@ -296,6 +288,12 @@ pub(super) fn grow_to_text(model: &mut Model, place: TextBoxPlace) -> Option<(us
     let inline = common.treat_as_char;
     grow_height(shape, wanted);
     body.then_some((place.anchor.section, place.anchor.paragraph, inline))
+}
+
+/// The size of the object whose text the screen of `place` edits.
+pub(super) fn size_of(model: &Model, place: TextBoxPlace) -> Option<(u32, u32)> {
+    let common = shape(model, &chain_head(model, place))?.common();
+    Some((common.width, common.height))
 }
 
 /// Takes the stored records of the section a box was edited in away.

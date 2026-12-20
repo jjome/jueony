@@ -50,6 +50,11 @@ fn same_place(
     use crate::{CommentParagraph, TypedStory};
     match story {
         TypedStory::Screen { target, .. } => match (&target.paragraph, target.note()) {
+            (CommentParagraph::Whole(crate::EditedStory::TextBox(place)), _) if place.is_caption() => {
+                let captions = |document| crate::adapters::RhwpWrap::story_paragraphs(document).into_iter()
+                    .filter(|info| info.kind == crate::story_edits::StoryKind::Caption).map(|info| (info.place, info.text)).collect::<Vec<_>>();
+                captions(live) == captions(copy)
+            }
             (CommentParagraph::Whole(crate::EditedStory::TextBox(place)), _) =>
                 engine.text_box_of(live, &place.path()) == engine.text_box_of(copy, &place.path()),
             (CommentParagraph::Whole(_), _) => engine.document_stories(live) == engine.document_stories(copy),

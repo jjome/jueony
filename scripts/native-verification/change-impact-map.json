@@ -74,7 +74,7 @@
     },
     "wrapper-it-page-objects": {
       "layer": "wrapper", "kind": "cargo-test", "crate": "rhwp-wrap", "manifest": "engine/rhwp-wrap/Cargo.toml",
-      "lib": false, "bins": [], "tests": ["layout_after_edits", "page_setup", "pictures", "direct_body_rectangle_pair"], "filters": [], "ignored": false,
+      "lib": false, "bins": [], "tests": ["caption_screen", "layout_after_edits", "linked_objects", "page_setup", "pictures", "direct_body_rectangle_pair"], "filters": [], "ignored": false,
       "needs": ["prepared-engine", "mingw"],
       "description": "Wrapper page setup, picture and rectangle integration tests."
     },

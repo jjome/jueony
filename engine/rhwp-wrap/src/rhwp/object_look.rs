@@ -934,12 +934,16 @@ impl EngineDocument {
                 let resized = (old.width, old.height, old.text_box) != (look.width, look.height, look.text_box);
                 relayout_inner(core, *object, resized)?;
             }
-            if changes.iter().all(|(object, _, _)| object.is_inner()) {
-                return Ok(());
-            }
             let places: Vec<(usize, usize, usize, bool)> = changes.iter().filter(|(object, _, _)| !object.is_inner())
                 .map(|(object, old, look)| (object.anchor.section, object.anchor.paragraph, object.control, moves(old, look))).collect();
-            core.relayout_changed_objects_native(&places, flow, resized).map_err(|_| EditFailed)
+            if !places.is_empty() {
+                core.relayout_changed_objects_native(&places, flow, resized).map_err(|_| EditFailed)?;
+            }
+            // 연결선 go with an object moved or resized here as with one that was dragged.
+            if changes.iter().any(|(_, old, look)| moves(old, look)) {
+                super::object_geometry::follow_connectors(core, &mut [], false)?;
+            }
+            Ok(())
         })?;
         Ok(AppliedEdit { changed: true, affected_from: first.anchor, insertion_end: None })
     }

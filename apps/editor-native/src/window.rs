@@ -1334,6 +1334,10 @@ unsafe extern "system" fn window_proc(
         WM_SETCURSOR if state.table_pointer(hwnd, wparam, lparam) => return LRESULT(1),
         // Ctrl down or up shows or takes away the hand over an object's link at once (12-19).
         WM_KEYDOWN | windows::Win32::UI::WindowsAndMessaging::WM_KEYUP if state.refresh_link_pointer(hwnd, message, wparam, lparam) => {}
+        // 글상자 연결: the next press names the box the text goes on in; Esc gives up.
+        WM_LBUTTONDOWN if state.link_text_box_click(hwnd, lparam) => {}
+        WM_KEYDOWN if wparam.0 == usize::from(windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE.0)
+            && state.cancel_text_box_link(hwnd) => (),
         // A click beside the text box being edited goes back to the document first.
         WM_LBUTTONDOWN if state.leave_text_box_on_click(hwnd, lparam) => {}
         WM_LBUTTONDOWN if state.begin_drawn_text_box(hwnd, lparam) => {}

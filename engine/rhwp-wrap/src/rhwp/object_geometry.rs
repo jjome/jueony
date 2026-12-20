@@ -3,17 +3,26 @@
 //!
 //! 엔진 패치 `…-zzzzzzi`의 `geometry.rs`가 개체를 다른 문단으로 옮기고 복사하며 다시 조판한다.
 
+use std::collections::BTreeSet;
+
+use ::rhwp::document_core::story_lists;
 use ::rhwp::model::{
     control::Control,
+    paragraph::Paragraph,
     raw_provenance::record_digest,
-    shape::{CommonObjAttr, CurveShape, HorzAlign, HorzRelTo, LinkLineType, ShapeComponentAttr, ShapeObject, TextWrap, VertAlign, VertRelTo},
+    shape::{
+        CommonObjAttr, ConnectorControlPoint, CurveShape, HorzAlign, HorzRelTo, LineShape, LinkLineType, ShapeComponentAttr, ShapeObject, TextWrap,
+        VertAlign, VertRelTo,
+    },
     style::FillType,
     Point,
 };
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
 
+use super::box_links::same_list;
 use super::inner_address::{object_control, object_control_mut, relayout_inner, steps_of};
+use super::page_objects::{held_paragraphs, leaf_of, leaf_of_mut, listed_with_leaves};
 use super::{body_paragraph, EngineDocument};
 use crate::{BodyObjectAddress, BodyParagraph, CommentParagraph, EditDocumentError, ObjectPath, ObjectStep, Rect};
 
@@ -73,6 +82,9 @@ pub enum DrawnKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConnectorEnd {
     pub object: BodyObjectAddress,
+    /// A drawing object in the group `object`, by its number as `Document::group_leaf_places`
+    /// gives it.
+    pub leaf: Option<usize>,
     pub side: u8,
 }
 
@@ -384,44 +396,123 @@ fn side_point(place: Rect, side: u8) -> (i32, i32) {
     (units(x), units(y))
 }
 
-fn known_number(core: &DocumentCore, object: BodyObjectAddress) -> Option<u32> {
-    let alias = |id: u32| (id != 0).then_some((id & 0x3FFF_FFFF) + 1);
-    match control_at(core, object)? {
-        Control::Shape(shape) => shape.drawing().map(|drawing| drawing.inst_id).filter(|id| *id != 0)
-            .or_else(|| alias(shape.common().instance_id)),
-        Control::Picture(picture) => Some(picture.instance_id).filter(|id| *id != 0)
-            .or_else(|| alias(picture.common.instance_id)),
-        _ => None,
+/// The object's own number (0 when it has none) and the one of its frame.
+fn numbers_of(shape: &ShapeObject) -> (u32, u32) {
+    let own = match shape {
+        ShapeObject::Picture(picture) => picture.instance_id,
+        _ => shape.drawing().map_or(0, |drawing| drawing.inst_id),
+    };
+    (own, shape.common().instance_id)
+}
+
+fn known_number(core: &DocumentCore, object: BodyObjectAddress, leaf: Option<usize>) -> Option<u32> {
+    let (own, frame) = match control_at(core, object)? {
+        Control::Shape(shape) => numbers_of(match leaf {
+            Some(leaf) => leaf_of(shape, leaf)?,
+            None => shape,
+        }),
+        Control::Picture(picture) if leaf.is_none() => (picture.instance_id, picture.common.instance_id),
+        _ => return None,
+    };
+    Some(own).filter(|id| *id != 0).or_else(|| (frame != 0).then_some((frame & 0x3FFF_FFFF) + 1))
+}
+
+/// Every number objects under `paragraphs` go by: the largest of their frames', and their own.
+fn used_numbers(paragraphs: &[Paragraph], frames: &mut u32, own: &mut BTreeSet<u32>) {
+    fn in_shape(shape: &ShapeObject, frames: &mut u32, own: &mut BTreeSet<u32>) {
+        let (number, frame) = numbers_of(shape);
+        own.insert(number);
+        *frames = (*frames).max(frame & 0x3FFF_FFFF);
+        if let ShapeObject::Group(group) = shape {
+            for child in &group.children {
+                in_shape(child, frames, own);
+            }
+        }
+    }
+    for control in paragraphs.iter().flat_map(|paragraph| &paragraph.controls) {
+        match control {
+            Control::Shape(shape) => in_shape(shape, frames, own),
+            Control::Picture(picture) => {
+                own.insert(picture.instance_id);
+                *frames = (*frames).max(picture.common.instance_id & 0x3FFF_FFFF);
+            }
+            _ => *frames = (*frames).max(common_of(control).map_or(0, |common| common.instance_id & 0x3FFF_FFFF)),
+        }
+        for list in story_lists(control) {
+            used_numbers(list, frames, own);
+        }
     }
 }
 
 /// The number a 연결선 names this object by; a shape without one gets a new one.
-fn subject_number(core: &mut DocumentCore, object: BodyObjectAddress) -> Option<u32> {
-    if let Some(id) = known_number(core, object) {
+fn subject_number(core: &mut DocumentCore, end: ConnectorEnd) -> Option<u32> {
+    if let Some(id) = known_number(core, end.object, end.leaf) {
         return Some(id);
     }
-    let used = 1 + core.document().sections.iter().flat_map(|section| &section.paragraphs).flat_map(|paragraph| &paragraph.controls)
-        .filter_map(common_of).map(|common| common.instance_id & 0x3FFF_FFFF).max().unwrap_or(0);
-    let shape = shape_mut(core, object).ok()?;
+    let (mut frames, mut own) = (0, BTreeSet::new());
+    for section in &core.document().sections {
+        used_numbers(&section.paragraphs, &mut frames, &mut own);
+        for master in &section.section_def.master_pages {
+            used_numbers(&master.paragraphs, &mut frames, &mut own);
+        }
+    }
+    let mut used = frames + 1;
+    while own.contains(&(used + 1)) {
+        used += 1;
+    }
+    let mut shape = shape_mut(core, end.object).ok()?;
+    if let Some(leaf) = end.leaf {
+        shape = leaf_of_mut(shape, leaf)?;
+    }
     shape.common_mut().instance_id = 0x4000_0000 | used;
     if let Some(drawing) = shape.drawing_mut() {
         drawing.inst_id = used + 1;
     }
-    known_number(core, object)
+    known_number(core, end.object, end.leaf)
 }
 
-/// Whether the object answers to `number` in a connector.
-fn answers_to(control: &Control, number: u32) -> bool {
-    if number == 0 {
-        return false;
+/// Whether the object, or drawing object `leaf` of the group it is, answers to `number` in a
+/// connector.
+fn answers_to(control: &Control, leaf: Option<usize>, number: u32) -> bool {
+    let (own, frame) = match control {
+        Control::Shape(shape) => {
+            let Some(shape) = leaf.map_or(Some(shape.as_ref()), |leaf| leaf_of(shape, leaf)) else { return false };
+            if matches!(shape, ShapeObject::Line(_)) {
+                return false;
+            }
+            numbers_of(shape)
+        }
+        Control::Picture(picture) if leaf.is_none() => (picture.instance_id, picture.common.instance_id),
+        _ => return false,
+    };
+    number != 0 && (own == number || (frame != 0 && (frame == number || (frame & 0x3FFF_FFFF) + 1 == number)))
+}
+
+/// Routes a bent or curved connector between its ends, which it leaves by sides `from` and `to`
+/// (0 위, 1 오른쪽, 2 아래, 3 왼쪽); a straight one has no points of its own. The points are the ones
+/// the engine's own routing gives a connector of the body.
+fn route(line: &mut LineShape, from: u32, to: u32) {
+    let (start, end) = ((line.start.x, line.start.y), (line.end.x, line.end.y));
+    let Some(connector) = line.connector.as_mut() else { return };
+    if !connector.link_type.is_stroke() && !connector.link_type.is_arc() {
+        connector.control_points.clear();
+        return;
     }
-    let alias = |id: u32| id != 0 && (id == number || (id & 0x3FFF_FFFF) + 1 == number);
-    match control {
-        Control::Shape(shape) => !matches!(shape.as_ref(), ShapeObject::Line(_))
-            && (shape.drawing().is_some_and(|drawing| drawing.inst_id == number) || alias(shape.common().instance_id)),
-        Control::Picture(picture) => picture.instance_id == number || alias(picture.common.instance_id),
-        _ => false,
-    }
+    let middle = ((start.0 + end.0) / 2, (start.1 + end.1) / 2);
+    let level = |side: u32| side == 1 || side == 3;
+    let turns = match (level(from), level(to)) {
+        (true, true) => vec![(middle.0, start.1), (middle.0, end.1)],
+        (true, false) if connector.link_type.is_arc() => vec![(middle.0, start.1), (end.0, middle.1)],
+        (false, true) if connector.link_type.is_arc() => vec![(start.0, middle.1), (middle.0, end.1)],
+        (true, false) => vec![(end.0, start.1)],
+        (false, true) => vec![(start.0, end.1)],
+        // Out by the same side, a bent line turns as between two sides.
+        (false, false) if connector.link_type.is_stroke() && from == to => vec![(middle.0, start.1), (middle.0, end.1)],
+        (false, false) => vec![(start.0, middle.1), (end.0, middle.1)],
+    };
+    let point = |(x, y): (i32, i32), point_type: u16| ConnectorControlPoint { x, y, point_type };
+    connector.control_points = std::iter::once(point(start, 3)).chain(turns.into_iter().map(|turn| point(turn, 2)))
+        .chain(std::iter::once(point(end, 26))).collect();
 }
 
 /// Lays a line or connector between two points on the paper and routes a bent one.
@@ -446,9 +537,8 @@ fn set_line(core: &mut DocumentCore, object: BodyObjectAddress, start: (i32, i32
             if connector.end_subject_id != 0 { connector.end_subject_index } else { u32::from(natural_side(end, start)) },
         ))
     };
-    if let Some((from, to)) = sides.filter(|_| !object.is_inner()) {
-        let BodyParagraph { section, paragraph } = object.anchor;
-        core.recalculate_connector_routing(section, paragraph, object.control, from, to);
+    if let (Some((from, to)), ShapeObject::Line(line)) = (sides, shape_mut(core, object)?) {
+        route(line, from, to);
     }
     Ok(())
 }
@@ -466,12 +556,20 @@ fn reanchor(
             *address = moved;
             continue;
         }
-        if address.anchor == from.anchor && address.control > from.control {
-            address.control -= 1;
+        // An object inside another is found through the body's control that holds it.
+        let anchor = address.anchor;
+        let mut path = address.path();
+        let outer = match path.steps.first_mut() {
+            Some(step) => &mut step.control,
+            None => &mut path.control,
+        };
+        if anchor == from.anchor && *outer > from.control {
+            *outer -= 1;
         }
-        if address.anchor == to && address.control >= index {
-            address.control += 1;
+        if anchor == to && *outer >= index {
+            *outer += 1;
         }
+        *address = path.address();
     }
     Ok(moved)
 }
@@ -507,43 +605,97 @@ fn shift(core: &mut DocumentCore, object: BodyObjectAddress, dx: i32, dy: i32) -
     set_offsets(core, object, horizontal, vertical, "")
 }
 
-/// The body's connectors with an end on an object.
+fn is_fixed(control: &Control) -> bool {
+    let Control::Shape(shape) = control else { return false };
+    let ShapeObject::Line(line) = shape.as_ref() else { return false };
+    line.connector.as_ref().is_some_and(|connector| connector.start_subject_id != 0 || connector.end_subject_id != 0)
+}
+
+/// The connectors with an end on an object among `paragraphs` and in the cells, text boxes and
+/// notes there; `path` is the way to the list. 머리말/꼬리말 and 바탕쪽 are bodies of their own while
+/// they are edited.
+fn connectors_in(paragraphs: &[Paragraph], path: &mut ObjectPath, found: &mut Vec<BodyObjectAddress>) {
+    for (index, host) in paragraphs.iter().enumerate() {
+        match path.steps.last_mut() {
+            Some(step) => step.paragraph = index,
+            None => path.paragraph = index,
+        }
+        for (control, item) in host.controls.iter().enumerate() {
+            if is_fixed(item) {
+                found.push(ObjectPath { control, ..path.clone() }.address());
+            }
+            let lists = match item {
+                Control::Table(table) => table.cells.len(),
+                Control::Shape(_) | Control::Footnote(_) | Control::Endnote(_) => 1,
+                _ => 0,
+            };
+            for cell in 0..lists {
+                let Some(list) = held_paragraphs(item, cell) else { continue };
+                path.steps.push(ObjectStep { control, cell, paragraph: 0 });
+                connectors_in(list, path, found);
+                path.steps.pop();
+            }
+        }
+    }
+}
+
 fn fixed_connectors(core: &DocumentCore) -> Vec<BodyObjectAddress> {
     let mut connectors = Vec::new();
     for (section, body) in core.document().sections.iter().enumerate() {
-        for (paragraph, host) in body.paragraphs.iter().enumerate() {
-            for (control, item) in host.controls.iter().enumerate() {
-                let Control::Shape(shape) = item else { continue };
-                let ShapeObject::Line(line) = shape.as_ref() else { continue };
-                if line.connector.as_ref().is_some_and(|connector| connector.start_subject_id != 0 || connector.end_subject_id != 0) {
-                    connectors.push(BodyObjectAddress { anchor: BodyParagraph { section, paragraph }, control });
-                }
-            }
-        }
+        let mut path = ObjectPath { section, paragraph: 0, steps: Vec::new(), control: 0 };
+        connectors_in(&body.paragraphs, &mut path, &mut connectors);
     }
     connectors
 }
 
-/// 연결선 follow the objects their ends are on. `chosen` keeps naming the same objects.
-fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjectAddress]) -> Result<(), Failure> {
+/// An object, or a drawing object in a group, where it is laid out.
+struct Laid {
+    object: BodyObjectAddress,
+    leaf: Option<usize>,
+    page: u32,
+    place: Rect,
+}
+
+/// Where every object a connector can be fixed to is laid out, page by page.
+fn laid_objects(core: &DocumentCore) -> Vec<Laid> {
+    let mut all = Vec::new();
+    for page in 0..core.page_count() {
+        let Ok(tree) = core.build_page_render_tree(page) else { continue };
+        let mut body = Vec::new();
+        collect_places(&tree.root, page, &mut body);
+        all.extend(body.into_iter().map(|(object, page, place)| Laid { object, leaf: None, page, place }));
+        let (objects, leaves) = listed_with_leaves(core, &tree.root);
+        all.extend(objects.into_iter().filter(|item| item.owner.is_inner()).map(|item| Laid { object: item.owner, leaf: None, page, place: item.bounds }));
+        all.extend(leaves.into_iter().map(|(object, leaf, place)| Laid { object, leaf: Some(leaf), page, place }));
+    }
+    all
+}
+
+/// 연결선 follow the objects their ends are on. `chosen` keeps naming the same objects. Without
+/// `may_reanchor` a connector of the body stays on its page, so that no address changes.
+pub(super) fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjectAddress], may_reanchor: bool) -> Result<(), Failure> {
     let mut connectors = fixed_connectors(core);
+    if connectors.is_empty() {
+        return Ok(());
+    }
+    let mut places = laid_objects(core);
+    let mut changed = false;
     for index in 0..connectors.len() {
         let object = connectors[index];
-        let mut places = Vec::new();
-        for page in 0..core.page_count() {
-            if let Ok(tree) = core.build_page_render_tree(page) {
-                collect_places(&tree.root, page, &mut places);
-            }
+        // A line laid out again may have moved what stands in the text around it.
+        if std::mem::take(&mut changed) {
+            places = laid_objects(core);
         }
-        let Some(&(_, own_page, own)) = places.iter().find(|(known, _, _)| *known == object) else { continue };
+        let Some((own_page, own)) = places.iter().find(|laid| laid.object == object && laid.leaf.is_none()).map(|laid| (laid.page, laid.place))
+        else { continue };
         let (page, from, to, anchor) = {
             let Some(Control::Shape(shape)) = control_at(core, object) else { continue };
             let ShapeObject::Line(line) = shape.as_ref() else { continue };
             let Some(connector) = line.connector.as_ref() else { continue };
             let here = |point: Point| (units(own.x) + point.x, units(own.y) + point.y);
             let subject = |number: u32, side: u32| places.iter()
-                .find(|(known, _, _)| control_at(core, *known).is_some_and(|control| answers_to(control, number)))
-                .map(|(known, page, place)| (*page, side_point(*place, side.min(3) as u8), known.anchor));
+                .find(|laid| control_at(core, laid.object).is_some_and(|control| answers_to(control, laid.leaf, number)))
+                .map(|laid| (laid.page, side_point(laid.place, side.min(3) as u8), laid.object.anchor));
             let start = subject(connector.start_subject_id, connector.start_subject_index);
             let end = subject(connector.end_subject_id, connector.end_subject_index);
             // Ends on two pages cannot be joined; the connector waits as it is.
@@ -560,6 +712,14 @@ fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjectAddress]) 
             (page, from, to, anchor)
         };
         let mut object = object;
+        if page != own_page && (object.is_inner() || !may_reanchor) {
+            continue;
+        }
+        changed = true;
+        if object.is_inner() {
+            inner_line(core, object, from, to)?;
+            continue;
+        }
         if page != own_page {
             let offset = body_paragraph(core, anchor).map_or(0, |paragraph| paragraph.text.chars().count());
             let count = connectors.len();
@@ -579,10 +739,39 @@ fn end_numbers(core: &mut DocumentCore, ends: [Option<ConnectorEnd>; 2]) -> Resu
     let mut numbers = [(0, 0); 2];
     for (slot, fixed) in numbers.iter_mut().zip(ends) {
         if let Some(fixed) = fixed {
-            *slot = (subject_number(core, fixed.object).ok_or(Failure::UnsupportedContent)?, u32::from(fixed.side.min(3)));
+            *slot = (subject_number(core, fixed).ok_or(Failure::UnsupportedContent)?, u32::from(fixed.side.min(3)));
         }
     }
     Ok(numbers)
+}
+
+/// The object beside which a new connector between `ends` belongs: in their own cell, 글상자 or
+/// note when all of them stand there. None for the body, also for ends in two different places.
+fn connector_host(ends: [Option<ConnectorEnd>; 2]) -> Option<ObjectPath> {
+    let mut paths = ends.into_iter().flatten().map(|end| end.object.path());
+    let first = paths.next().filter(|path| !path.steps.is_empty())?;
+    paths.all(|path| same_list(&path, &first)).then_some(first)
+}
+
+/// Takes the connector at `object` in the body into the paragraph that holds `host`, its ends
+/// staying where they are on the paper.
+fn put_beside(
+    core: &mut DocumentCore, object: BodyObjectAddress, host: &ObjectPath, start: (i32, i32), end: (i32, i32),
+) -> Result<BodyObjectAddress, Failure> {
+    let BodyParagraph { section, paragraph } = object.anchor;
+    let (item, record) = core.take_object_native(section, paragraph, &[], object.control).map_err(|_| Failure::EditFailed)?;
+    core.relayout_objects_native(&[(section, paragraph)], false);
+    let holder = super::page_objects::path_paragraph(core, host).ok_or(Failure::InvalidRange)?;
+    let offset = holder.control_text_positions().get(host.control).copied().unwrap_or(0);
+    let control = core.put_object_native(host.section, host.paragraph, &steps_of(host), offset, item, record).map_err(|_| Failure::EditFailed)?;
+    let object = ObjectPath { control, ..host.clone() }.address();
+    // From its paragraph's corner first, so that what is drawn says how far it has to go.
+    let common = shape_mut(core, object)?.common_mut();
+    place_on_paper(common, 0, 0);
+    (common.horz_rel_to, common.vert_rel_to) = (HorzRelTo::Para, VertRelTo::Para);
+    relayout_inner(core, object, true)?;
+    inner_line(core, object, start, end)?;
+    Ok(object)
 }
 
 /// The paper points of a polygon, curve or line from its own drawing, when it is not turned.
@@ -698,10 +887,9 @@ impl EngineDocument {
                     vec![*object]
                 }
                 ObjectEdit::LineEnds { object, start, end, start_on, end_on } => {
-                    if !object.is_inner() && matches!(control_at(core, *object).and_then(kind_of), Some(ObjectKind::Connector)) {
-                        let [from, to] = end_numbers(core, [*start_on, *end_on])?;
-                        let BodyParagraph { section, paragraph } = object.anchor;
-                        core.update_connector_subject_ids(section, paragraph, object.control, from.0, from.1, to.0, to.1);
+                    if matches!(control_at(core, *object).and_then(kind_of), Some(ObjectKind::Connector)) {
+                        let named = end_numbers(core, [*start_on, *end_on])?;
+                        fix_ends(shape_mut(core, *object)?, named)?;
                     }
                     if object.is_inner() {
                         inner_line(core, *object, *start, *end)?;
@@ -723,9 +911,7 @@ impl EngineDocument {
                 ObjectEdit::Picture { page, left, top, width, height, bytes } =>
                     vec![put_picture(core, *page, (*left, *top), (*width, *height), bytes)?],
             };
-            if chosen.iter().all(|object| !object.is_inner()) {
-                follow_connectors(core, &mut chosen)?;
-            }
+            follow_connectors(core, &mut chosen, true)?;
             Ok(chosen)
         })
     }
@@ -1212,6 +1398,10 @@ fn draw(core: &mut DocumentCore, shape: &DrawnShape) -> Result<BodyObjectAddress
         DrawnKind::Connector { start, end, .. } => end_numbers(core, [start, end])?,
         _ => [(0, 0); 2],
     };
+    let host = match shape.kind {
+        DrawnKind::Connector { start, end, .. } => connector_host([start, end]),
+        _ => None,
+    };
     let reply = core.create_shape_control_native(
         anchor.section, anchor.paragraph, 0, width, height, left.max(0) as u32, top.max(0) as u32, false, "InFrontOfText", name, false, false, &local,
     ).map_err(|_| Failure::EditFailed)?;
@@ -1219,6 +1409,9 @@ fn draw(core: &mut DocumentCore, shape: &DrawnShape) -> Result<BodyObjectAddress
     super::control_codes::repoint_field_ranges(core, anchor, &links)?;
     let object = BodyObjectAddress { anchor, control };
     finish_drawing(shape_mut(core, object)?, shape.kind, (width as i32, height as i32), first, last, named)?;
+    if let Some(host) = host {
+        return put_beside(core, object, &host, first, last);
+    }
     if line {
         set_line(core, object, first, last)?;
     } else {
@@ -1227,6 +1420,15 @@ fn draw(core: &mut DocumentCore, shape: &DrawnShape) -> Result<BodyObjectAddress
     }
     core.relayout_objects_native(&[(anchor.section, anchor.paragraph)], false);
     Ok(object)
+}
+
+/// Fixes the ends of a connector on the objects and sides `named`.
+fn fix_ends(shape: &mut ShapeObject, named: [(u32, u32); 2]) -> Result<(), Failure> {
+    let ShapeObject::Line(line) = shape else { return Err(Failure::UnsupportedContent) };
+    let connector = line.connector.as_mut().ok_or(Failure::UnsupportedContent)?;
+    (connector.start_subject_id, connector.start_subject_index) = named[0];
+    (connector.end_subject_id, connector.end_subject_index) = named[1];
+    Ok(())
 }
 
 /// What the engine's own new shape does not know: corners, direction, quarter, fill and ends.

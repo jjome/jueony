@@ -95,6 +95,10 @@ impl WindowState {
         if super::window_story_tools::repeats_go_to() {
             return self.browse_place(hwnd, !reverse);
         }
+        self.finish_box_editor(hwnd);
+        if !self.leave_screen_to_search(hwnd) {
+            return;
+        }
         let mut inputs = self.find_inputs.borrow_mut();
         let Some((document, mut direction)) = inputs.last_search else { return; };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return; };
@@ -111,11 +115,48 @@ impl WindowState {
             inputs.last_search = Some((document, direction));
         }
         jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
+        preview.go_on_from_entered_place(inputs.scope, &inputs.query);
         let bounds = jueony_editor_native::search::with_search_options(crate::find_dialog::last_options(), || {
             preview.find_in_scope(inputs.scope, &inputs.query, direction)
         });
         drop(inputs);
         self.finish_find(hwnd, preview, bounds);
+        // With no dialog in front the words found in a memo or a caption open there at once.
+        let searching = self.find_dialog_is_open();
+        if !self.open_found_memo(hwnd, !searching) && !searching {
+            use jueony_editor_native::story_edits::StoryKind;
+            let in_caption = self.preview.try_borrow().is_ok_and(|preview| matches!(preview.found_story(), Some((StoryKind::Caption, ..))));
+            if in_caption {
+                self.enter_found_story(hwnd);
+            }
+        }
+    }
+
+    /// 다시 찾기 on the screen of a story of the document that was searched: the screen closes as its
+    /// 닫기 does and the search goes on in the document. False when it cannot close now.
+    fn leave_screen_to_search(&self, hwnd: HWND) -> bool {
+        if !self.hidden_comment_screen_open() {
+            return true;
+        }
+        let Some((searched, _)) = self.find_inputs.borrow().last_search else { return true };
+        let shown = self.preview.try_borrow().ok().map(|preview| preview.document_version().document);
+        let waiting = self.waiting_document(|preview| preview.document_version().document);
+        shown == Some(searched) || waiting != Some(searched) || self.close_hidden_comment_screen(hwnd)
+    }
+
+    /// The box of the memo the search stopped in, with the words found marked; with `focus` it is
+    /// typed in. False when the search stopped elsewhere or the box cannot open.
+    fn open_found_memo(&self, hwnd: HWND, focus: bool) -> bool {
+        use jueony_editor_native::story_edits::StoryKind;
+        let found = self.preview.try_borrow().ok().and_then(|preview| {
+            let (kind, place, bytes) = preview.found_story()?;
+            if kind != StoryKind::Memo {
+                return None;
+            }
+            preview.keep_entered_place(&place, &bytes);
+            preview.memo_of_story(&place, &bytes)
+        });
+        found.is_some_and(|(memo, units)| self.show_found_memo(hwnd, &memo, units, focus))
     }
 
     pub(super) fn route_find_dialog(&self, message: &MSG) -> bool {
@@ -195,8 +236,8 @@ impl WindowState {
         closed
     }
 
-    /// The search ends in a 머리말/꼬리말, 바탕쪽, 글상자, 숨은 설명 or note: its editing screen opens with the
-    /// found text selected, as Hangul leaves the caret there.
+    /// The search ends in a 머리말/꼬리말, 바탕쪽, 글상자, 캡션, 숨은 설명 or note: its editing screen opens with
+    /// the found text selected, as Hangul leaves the caret there. A memo's box takes the keys.
     pub(super) fn enter_found_story(&self, hwnd: HWND) {
         use jueony_editor_native::note_editing::BodyNoteKind;
         use jueony_editor_native::{CommentParagraph, EditedStory, HiddenCommentAddress, Paragraph};
@@ -205,13 +246,22 @@ impl WindowState {
             return;
         }
         let Some((kind, place, bytes)) = self.preview.try_borrow().ok().and_then(|preview| preview.found_story()) else { return };
+        if kind == StoryKind::Memo {
+            self.open_found_memo(hwnd, true);
+            return;
+        }
+        let caption = match kind {
+            StoryKind::Caption => self.preview.try_borrow().ok().and_then(|preview| preview.caption_of_story(&place)),
+            _ => None,
+        };
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            preview.keep_entered_place(&place, &bytes);
             preview.clear_cell_search();
         }
         let anchor = Paragraph { section: place.section, index: place.root };
         let index = match place.steps.last() {
             // What stands in a table or box on the screen is found again there.
-            Some(step) if place.steps.len() == 1 => step.2,
+            Some(step) if place.steps.len() == 1 || caption.is_some() => step.2,
             None if place.master.is_some() => place.root,
             _ => return,
         };
@@ -219,6 +269,13 @@ impl WindowState {
         let opened = match kind {
             // The search chose the box already.
             StoryKind::TextBox => self.open_chosen_text_box(hwnd),
+            StoryKind::Caption => {
+                let opened = caption.is_some_and(|caption| self.open_text_box_screen(hwnd, caption, None));
+                if !opened {
+                    self.set_notice(hwnd, "이 캡션의 편집 화면을 열 수 없습니다.");
+                }
+                opened
+            }
             StoryKind::MasterPage => place.master.is_some_and(|master| {
                 self.open_story_screen(hwnd, EditedStory::MasterPage { section: place.section, index: master })
             }),
@@ -287,6 +344,8 @@ impl WindowState {
             return true;
         }
         self.cancel_text_drag(hwnd);
+        // The box of a memo found before closes; what was typed there goes in first.
+        self.finish_box_editor(hwnd);
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
         let mut inputs = self.find_inputs.borrow_mut();
         let document = preview.document_version().document;
@@ -314,6 +373,7 @@ impl WindowState {
         });
         drop(inputs);
         self.finish_find(hwnd, preview, bounds);
+        self.open_found_memo(hwnd, false);
         true
     }
 

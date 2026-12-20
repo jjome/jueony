@@ -81,12 +81,16 @@ impl Versions for OpenVersions<'_> {
         version.author = name;
         version.description = description;
         version.locked = locked;
-        self.state.keep_version(&version).map_err(|_| "이 문서는 지금 버전으로 저장할 수 없습니다.")
+        self.state.keep_version(&version).map_err(|_| "문서를 버전으로 저장할 수 없거나 이전 버전을 함께 남길 수 없어 저장하지 않았습니다.")
     }
 
     fn remove(&self, number: u32) -> std::result::Result<(), &'static str> {
         self.state.preview.borrow_mut().change_tracking(|editor, version| editor.remove_version(version, number))
-            .map(|_| ()).map_err(|_| "버전을 지울 수 없습니다.")
+            .map(|_| ()).map_err(|_| "버전을 지울 수 없습니다.")?;
+        if self.list().iter().any(|version| version.number == number) {
+            return Err("이 버전을 지우면 더 오래된 버전을 열 수 없게 되어 지우지 않았습니다.");
+        }
+        Ok(())
     }
 
     fn set_auto_save(&self, on: bool) -> std::result::Result<(), &'static str> {
@@ -395,7 +399,15 @@ impl WindowState {
                     return self.set_notice(hwnd, "선택한 버전의 내용을 읽을 수 없습니다.");
                 };
                 let format = if bytes.starts_with(b"PK") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
-                if self.open_reviewed_document_copy(hwnd, &bytes, format) {
+                let opened = self.preview.borrow().kept_version_document(&bytes, format);
+                let Ok(opened) = opened else {
+                    return self.set_notice(hwnd, "선택한 버전을 열 수 없습니다.");
+                };
+                if self.tab_change_blocked(hwnd) || !self.drain_tsf(hwnd, true) {
+                    return;
+                }
+                self.persist_document_view_before_transition(hwnd);
+                if self.publish_document_tab(hwnd, opened) {
                     self.set_notice(hwnd, format!("버전 {number}을 새 탭에 열었습니다. 원래 문서는 그대로입니다."));
                 }
                 return;

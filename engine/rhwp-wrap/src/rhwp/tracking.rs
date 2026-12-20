@@ -15,7 +15,7 @@ use ::rhwp::model::track_change::{
 };
 use ::rhwp::DocumentCore;
 
-use super::{EngineCheckpoint, EngineDocument};
+use super::{kept_versions, EngineCheckpoint, EngineDocument};
 use crate::{DocumentFormat, EditDocumentError, EncodeDocumentError};
 
 /// What the chosen view leaves out.
@@ -412,8 +412,18 @@ impl EngineDocument {
         (index != start).then(|| text.char_indices().nth(index).map_or(text.len(), |(at, _)| at))
     }
 
+    /// As [`Self::detached`], written with the stored IDs this document keeps for its HWPX files.
+    pub(super) fn holding(&self, document: &Document) -> Self {
+        let mut copy = self.detached(document);
+        if self.track.full.is_none() {
+            copy.bound_hwpx_body_ids.clone_from(&self.bound_hwpx_body_ids);
+            copy.bound_hwpx_column_ids.clone_from(&self.bound_hwpx_column_ids);
+        }
+        copy
+    }
+
     /// A document of its own holding `document`, to write it to a file.
-    fn detached(&self, document: &Document) -> Self {
+    pub(super) fn detached(&self, document: &Document) -> Self {
         Self {
             core: self.core.detached_tracked(document),
             checkpoints: Vec::new(), field_typing: None,
@@ -469,10 +479,17 @@ impl EngineDocument {
         }).collect()
     }
 
-    fn change_whole(&mut self, change: impl Fn(&mut Document)) {
-        change(self.core.document_mut());
+    /// Takes the kept versions of `whole`.
+    fn take_history(&mut self, whole: Document) {
+        let (streams, parts, header) = (whole.extra_streams, whole.hwpx_aux_entries, whole.header);
+        let give = |document: &mut Document| {
+            document.extra_streams.clone_from(&streams);
+            document.hwpx_aux_entries.clone_from(&parts);
+            document.header = header.clone();
+        };
+        give(self.core.document_mut());
         if let Some(full) = self.track.full.as_mut() {
-            change(Arc::make_mut(full));
+            give(Arc::make_mut(full));
         }
     }
 
@@ -483,48 +500,22 @@ impl EngineDocument {
             number: 0, time: version.time, author: version.author, description: version.description,
             locked: version.locked, auto_save: version.auto_save, difference: None, file: Some(file),
         };
-        let mut whole = self.whole().clone();
-        whole.keep_version(version);
-        let (streams, parts, header) = (whole.extra_streams, whole.hwpx_aux_entries, whole.header);
-        self.change_whole(|document| {
-            document.extra_streams.clone_from(&streams);
-            document.hwpx_aux_entries.clone_from(&parts);
-            document.header = header.clone();
-        });
+        let whole = kept_versions::keep(self.whole(), version).ok_or(EncodeDocumentError::ContentLoss)?;
+        self.take_history(whole);
         Ok(())
     }
 
+    /// 버전 지우기; false when it is not there or the others could not all stay.
     pub(crate) fn remove_version(&mut self, number: u32) -> bool {
-        let mut whole = self.whole().clone();
-        if !whole.remove_version(number) {
-            return false;
-        }
-        let (streams, parts, header) = (whole.extra_streams, whole.hwpx_aux_entries, whole.header);
-        self.change_whole(|document| {
-            document.extra_streams.clone_from(&streams);
-            document.hwpx_aux_entries.clone_from(&parts);
-            document.header = header.clone();
-        });
+        let Some(whole) = kept_versions::remove(self.whole(), number) else { return false };
+        self.take_history(whole);
         true
     }
 
     /// 저장할 때 자동 저장 is kept with every version. Whether it changed.
     pub(crate) fn set_version_auto_save(&mut self, on: bool) -> bool {
-        let mut whole = self.whole().clone();
-        let mut versions = whole.history_versions();
-        if versions.is_empty() || versions.iter().all(|version| version.auto_save == on) {
-            return false;
-        }
-        for version in &mut versions {
-            version.auto_save = on;
-        }
-        let last = whole.history_last_document();
-        whole.set_history_versions(&versions, last.as_deref());
-        let (streams, parts) = (whole.extra_streams, whole.hwpx_aux_entries);
-        self.change_whole(|document| {
-            document.extra_streams.clone_from(&streams);
-            document.hwpx_aux_entries.clone_from(&parts);
-        });
+        let Some(whole) = kept_versions::set_auto_save(self.whole(), on) else { return false };
+        self.take_history(whole);
         true
     }
 

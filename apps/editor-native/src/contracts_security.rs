@@ -22,6 +22,10 @@ pub(crate) trait DocumentSecurityEngine: DocumentEngine {
     fn set_write_protection(&self, document: &mut Self::Document, record: Option<&str>);
 
     fn private_fields(&self, document: &Self::Document) -> Vec<PrivateField>;
+    /// The stretches of the characters `bytes` at `place` that can be protected.
+    fn protectable_text(
+        &self, document: &Self::Document, place: &crate::story_edits::StoryAddress, bytes: &std::ops::Range<usize>,
+    ) -> Vec<std::ops::Range<usize>>;
     fn protect_private(&self, document: &mut Self::Document, details: &[PrivateDetail]) -> Result<(), DocumentError>;
     fn release_private(&self, document: &mut Self::Document, originals: &[Option<String>]) -> Result<(), DocumentError>;
     fn reseal_private(&self, document: &mut Self::Document, sealed: &[Option<String>]) -> Result<(), DocumentError>;

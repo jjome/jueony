@@ -111,8 +111,10 @@ impl WindowState {
                 let text: Vec<u16> = format!("개인 정보 보호하기를 {done}번 했습니다.").encode_utf16().chain([0]).collect();
                 unsafe { MessageBoxW(Some(request.window), PCWSTR(text.as_ptr()), w!("개인 정보 보호하기"), MB_ICONWARNING) };
             }
+            let versions = !self.preview.borrow().kept_versions().is_empty();
             match (done, refused) {
                 (0, _) => "보호할 수 없는 위치가 있어 보호하지 않았습니다.".to_owned(),
+                (_, 0) if versions => format!("{done}개를 보호했습니다. 문서 이력의 이전 버전에는 그대로 있습니다."),
                 (_, 0) => format!("{done}개를 보호했습니다."),
                 _ => format!("{done}개를 보호했고 {refused}개는 보호할 수 없는 위치에 있습니다."),
             }
@@ -148,6 +150,9 @@ impl WindowState {
         self.sync_active_tsf(&mut self.preview.borrow_mut());
         self.refresh_file_view(hwnd);
         self.set_notice(hwnd, match result {
+            // 문서 이력 holds the document as it was.
+            Ok(_) if !self.preview.borrow().kept_versions().is_empty() =>
+                "선택한 글자를 보호했습니다. 문서 이력에 남긴 이전 버전에는 원래 글자가 그대로 있습니다.",
             Ok(_) => "선택한 글자를 보호했습니다. 개인 정보 보호 해제로 되돌릴 수 있습니다.",
             Err(_) => "선택한 글자에 보호할 수 없는 내용이 있어 보호하지 않았습니다.",
         });

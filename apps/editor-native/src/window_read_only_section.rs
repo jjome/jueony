@@ -10,6 +10,7 @@ pub(super) fn formats_selection(command: MenuCommand) -> bool {
         | TextColourBlack | TextColourRed | TextColourBlue | TextColourPurple | TextColourGreen | TextColourYellow | TextColourCyan | TextColourWhite
         | ParagraphLeft | ParagraphCenter | ParagraphRight | ParagraphJustify | ParagraphDistribute | ParagraphSplit
         | ParagraphFirstLineIndent | ParagraphSpacingAfter | SingleLineInput | KeepWithNextParagraph | ProtectParagraph
+        | PrivacyProtectSelection
         | ToggleNumbering | ToggleBullet | TogglePictureBullet | BulletDialog | PictureBulletDialog
         | ApplyStyle11 | ApplyStyle12 | ApplyStyle13 | ApplyStyle14 | ApplyStyle15 | ApplyStyle16 | ApplyStyle17 | ApplyStyle18 | ApplyStyle19 | ApplyStyle20)
 }

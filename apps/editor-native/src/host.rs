@@ -873,6 +873,7 @@ impl Host {
     fn stage_bound_hwp_sum_copy(
         &self, version: DocumentVersion, target: CellParagraph,
     ) -> Result<(std::fs::File, crate::view_preferences::VerifiedViewSource, BoundHwpSumCopy), FileError> {
+        self.check_export(version).map_err(FileError::Document)?;
         let document = self.current_document(version).map_err(FileError::Document)?;
         let file = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
         if file.format() != DocumentFormat::Hwp { return Err(FileError::FormatMismatch); }
@@ -1125,6 +1126,9 @@ impl Host {
     }
 
     pub(crate) fn clip_read(&self, version: DocumentVersion, read: crate::clip_model::ClipRead<'_>) -> Result<crate::clip_model::ClipPiece, DocumentError> {
+        if matches!(read, crate::clip_model::ClipRead::Piece(_)) {
+            self.check_copy(version)?;
+        }
         self.editing.clip_read(self.current_document(version)?, read)
     }
 
@@ -1701,6 +1705,7 @@ impl Host {
     }
 
     pub(crate) fn conversion_job(&self, version: DocumentVersion) -> Option<crate::ConversionJob> {
+        self.check_export(version).ok()?;
         self.engine().conversion_job(self.current_document(version).ok()?.engine_document())
     }
 
@@ -1710,6 +1715,7 @@ impl Host {
     }
 
     pub(crate) fn conversion_hwpx(&self, version: DocumentVersion) -> Option<Vec<u8>> {
+        self.check_export(version).ok()?;
         self.engine().conversion_hwpx(self.current_document(version).ok()?.engine_document())
     }
 
@@ -2459,6 +2465,7 @@ impl Host {
     pub(crate) fn export_png_page_transfer(
         &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress,
     ) -> Result<crate::adapters::engine_calls::PngBodyPageTransfer, DocumentError> {
+        self.check_copy(version)?;
         self.engine().export_png_page_transfer(self.current_document(version)?.engine_document(), page, owner)
     }
 
@@ -4932,6 +4939,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         {
             return Err(FileError::InvalidTarget);
         }
+        self.check_export(version).map_err(FileError::Document)?;
         let document = self.current_document(version).map_err(FileError::Document)?;
         let bytes = prepare(document.engine_document())?;
         let _verified_source = self.files.get(&version.document)
@@ -4946,6 +4954,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn export_paragraph_style_copy(
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
+        self.check_export(version).map_err(FileError::Document)?;
         let source = self.current_document(version).map_err(FileError::Document)?;
         save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
             self.editing.paragraph_style_copy(source, style, name)
@@ -4962,6 +4971,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         if password.is_empty() || password != confirmation {
             return Err(PasswordCopyError::InvalidConfirmation);
         }
+        self.check_export(version).map_err(FileError::Document)?;
         let document = self.current_document(version).map_err(FileError::Document)?;
         let source = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?;
         if source.format() != format || crate::file_storage::path_format(&path) != Some(format) {
@@ -4978,6 +4988,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     pub(crate) fn export_character_style_copy(
         &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
     ) -> Result<(SaveReceipt, u8), FileError> {
+        self.check_export(version).map_err(FileError::Document)?;
         let source = self.current_document(version).map_err(FileError::Document)?;
         save::save_copy(path, version, Some(DocumentFormat::Hwpx), |_| {
             self.editing.character_style_copy(source, style, name)

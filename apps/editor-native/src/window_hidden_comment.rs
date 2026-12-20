@@ -329,6 +329,11 @@ impl WindowState {
     /// `screen`, the editing screen of `target`, takes the document's place. False when the
     /// document has to stay for now.
     pub(super) fn show_story_screen(&self, hwnd: HWND, screen: Preview, target: HiddenCommentAddress) -> bool {
+        // The screen is a document of its own, which the limits of a 배포용 문서 would not reach.
+        if self.preview.borrow().protection().distribution.is_some() {
+            self.set_notice(hwnd, "배포용 문서의 내용은 편집 화면으로 열 수 없습니다. 쪽에서 읽으세요.");
+            return false;
+        }
         if self.tab_change_blocked(hwnd) || !self.drain_tsf(hwnd, true) {
             return false;
         }

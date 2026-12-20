@@ -80,20 +80,9 @@ impl WindowState {
             }
             self.release_read_only_section_selection(hwnd);
         }
-        // 복사 제한 of a 배포용 문서 covers every command that takes its content out.
-        let copy_allowed = self.preview.try_borrow().is_ok_and(|preview| preview.copy_allowed());
-        crate::clipboard::set_copy_blocked(!copy_allowed);
-        if !copy_allowed && format!("{command:?}").starts_with("Model") {
-            self.set_notice(hwnd, "복사를 제한한 배포용 문서의 내용은 AI에 보낼 수 없습니다.");
-            return true;
-        }
-        // Nor may another file be made of it.
-        if matches!(command, MenuCommand::SavePagesAsPictures | MenuCommand::SavePicture | MenuCommand::SaveAllPictures
-            | MenuCommand::SaveObjectAsPicture | MenuCommand::RegisterDrawingPiece | MenuCommand::SaveNotes
-            | MenuCommand::XmlDocumentSave | MenuCommand::BrailleDocument | MenuCommand::BrailleSelection | MenuCommand::DaisySave)
-            && self.preview.try_borrow().is_ok_and(|preview| preview.protection().distribution.is_some())
-        {
-            self.set_notice(hwnd, "배포용 문서는 다른 파일로 저장할 수 없습니다.");
+        // A 배포용 문서 refuses every command that takes its content out or makes another file of it.
+        if let Some(refused) = self.refused_by_distribution(command) {
+            self.set_notice(hwnd, refused);
             return true;
         }
         match command {

@@ -12,6 +12,7 @@ pub use picture_tools::{read_linked_pictures_on_open, DocumentPicture, DocumentV
 pub(crate) mod link_places;
 mod document_link;
 mod tracking;
+mod kept_versions;
 pub use tracking::{DocumentDifference, KeptVersion, TrackedChange, TrackingChoice, TrackingSession, TrackingView};
 mod compatible_document;
 #[cfg(test)]
@@ -1772,6 +1773,14 @@ impl EngineDocument {
         if let Some(whole) = self.detached_whole() {
             return whole.encode_password_protected_copy(format, password);
         }
+        // The engine leaves 문서 이력 outside the cipher.
+        match kept_versions::sealed(self.core.document(), format, password) {
+            Some(sealed) => self.holding(&sealed).encode_with_password(format, password),
+            None => self.encode_with_password(format, password),
+        }
+    }
+
+    fn encode_with_password(&self, format: DocumentFormat, password: &[u8]) -> Result<Vec<u8>, EncodeDocumentError> {
         self.check_encode_format(format)?;
         if password.is_empty() || (format == DocumentFormat::Hwpx && self.bound_hwpx_column_ids.is_some()) {
             return Err(EncodeDocumentError::SerializationFailed);
@@ -1836,6 +1845,7 @@ pub(super) fn authenticated_document(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<EngineDocument, OpenDocumentError> {
     let mut core = reopen_password_protected_copy(bytes, format, password)?;
+    kept_versions::unseal(core.document_mut(), password);
     core.fold_hwpx_charts();
     Ok(EngineDocument {
         core, checkpoints: Vec::new(), field_typing: None, page_hide_identity: Arc::new(()), opened_format: Some(format),

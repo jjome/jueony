@@ -89,6 +89,8 @@ impl Jueony {
 
     /// A kept version as an HWP or HWPX file.
     pub fn version_bytes(&self, version: DocumentVersion, number: u32) -> Result<Vec<u8>, DocumentError> {
+        // Like the document itself, a version of a 배포용 문서 becomes no other file.
+        self.host.check_export(version)?;
         let (editing, document) = self.host.tracked_document(version)?;
         editing.version_bytes(document, number)
     }

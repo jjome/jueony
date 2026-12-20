@@ -313,6 +313,16 @@ impl Preview {
         self.editor.version_bytes(self.version, number).ok()
     }
 
+    /// The bytes of a kept version as a new untitled document, under the 열기 암호 of this one.
+    pub(crate) fn kept_version_document(&self, bytes: &[u8], format: jueony_editor_native::DocumentFormat) -> Result<Self, DocumentError> {
+        let password = self.editor.password_for_copy(self.version);
+        let mut preview = Self::new_reviewed_document_copy(bytes, format)?;
+        if let Some(password) = &password {
+            preview.editor.protect_copy(preview.version, password)?;
+        }
+        Ok(preview)
+    }
+
     /// The document as a file of its own format, for 문서 비교 and 버전 비교.
     pub(crate) fn own_document_bytes(&self) -> Option<Vec<u8>> {
         self.editor.encode_document(self.version, self.preferred_format()).ok()

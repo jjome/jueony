@@ -801,6 +801,79 @@ index 9d84b43..7f30dd6 100644
                              if node.bbox.width <= f64::EPSILON
                                  && !text_run.text.is_empty()
                                  && text_run.text.chars().all(|ch| ch == '\u{fffc}')
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index 033bf74..73e2434 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -3376,11 +3376,68 @@ fn raw_slot_gaps(para: &Paragraph) -> Result<Vec<(u32, u32)>, HwpError> {
+ }
+ 
+ /// 문자열을 JSON 이스케이프한다.
++/// [jueony] 글 가운데나 뒤에 필드가 아닌 개체(그림·각주 등)가 있는 문단의 재계산. 아래의
++/// 일반 계산은 첫 글자 앞 컨트롤과 필드만 세어 그런 개체의 슬롯을 버린다. 개체는 지금 있는
++/// 글자 자리를 지키고, 필드는 범위대로 놓는다. 그런 개체가 없으면 손대지 않고 false.
++fn rebuild_beside_objects(para: &mut Paragraph) -> bool {
++    let chars: Vec<char> = para.text.chars().collect();
++    let len = chars.len();
++    if len == 0 || para.char_offsets.len() != len {
++        return false;
++    }
++    let mut positions = para.control_text_positions();
++    let is_field = |control: &Control| matches!(control, Control::Field(_));
++    if !para.controls.iter().zip(&positions).any(|(control, at)| *at > 0 && !is_field(control)) {
++        return false;
++    }
++    for range in &para.field_ranges {
++        if let Some(at) = positions.get_mut(range.control_idx) {
++            *at = range.start_char_idx;
++        }
++    }
++    let mut slots = vec![0u32; len + 1];
++    let mut wide = vec![false; len];
++    for (control, at) in para.controls.iter().zip(&positions) {
++        if matches!(control, Control::AutoNumber(_)) && chars.get(*at) == Some(&' ') {
++            wide[*at] = true;
++        } else {
++            slots[(*at).min(len)] += 1;
++        }
++    }
++    for at in para.field_ranges.iter().map(|range| range.end_char_idx)
++        .chain(para.orphan_field_ends.iter().map(|end| end.char_idx))
++        .chain(para.title_marks.iter().map(|mark| mark.char_idx))
++    {
++        slots[at.min(len)] += 1;
++    }
++    let mut offset = 0u32;
++    let mut offsets = Vec::with_capacity(len);
++    for (index, ch) in chars.iter().enumerate() {
++        offset += slots[index] * 8;
++        offsets.push(offset);
++        offset += if wide[index] { 8 } else { Paragraph::char_stream_len(*ch) };
++    }
++    let old = std::mem::replace(&mut para.char_offsets, offsets);
++    for shape in &mut para.char_shapes {
++        if shape.start_pos == 0 {
++            continue;
++        }
++        if let Some(index) = old.iter().position(|place| *place >= shape.start_pos) {
++            shape.start_pos = (shape.start_pos + para.char_offsets[index]).saturating_sub(old[index]);
++        }
++    }
++    para.char_count = offset + slots[len] * 8 + 1;
++    true
++}
++
+ /// 문단의 char_offsets를 컨트롤/필드/텍스트 배치 순서에 맞게 재생성한다.
+ ///
+ /// 원본 char_offsets에서 컨트롤 배치 패턴을 보존하면서,
+ /// 텍스트 길이 변경(필드 값 삽입)에 맞게 오프셋을 재계산한다.
+ pub(crate) fn rebuild_char_offsets(para: &mut Paragraph) {
++    if rebuild_beside_objects(para) {
++        return;
++    }
+     let text_chars: Vec<char> = para.text.chars().collect();
+     let text_len = text_chars.len();
+ 
 diff --git a/src/document_core/track_changes.rs b/src/document_core/track_changes.rs
 index 31867a2..3e2cffe 100644
 --- a/src/document_core/track_changes.rs
@@ -1048,6 +1121,48 @@ index b2dfb7f..8e17612 100644
 +    place[7..9].copy_from_slice(&(numbers.start_number as u16).to_le_bytes());
 +    tail
  }
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index 230cc38..d9541f7 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -2077,9 +2077,12 @@ impl Paragraph {
+         //    원본 문단에 남은 controls는 각각 8 code unit을 차지하므로 반영 필요
+         let kept_text_code_units: u32 = self.text.chars().map(Self::char_stream_len).sum();
+         let new_text_code_units: u32 = new_text.chars().map(Self::char_stream_len).sum();
+-        let ctrl_code_units: u32 = self.controls.len() as u32 * 8;
++        // [jueony] 필드 끝 표시도 각각 8 code unit 이다.
++        let ctrl_code_units: u32 =
++            (self.controls.len() + self.field_ranges.len() + self.orphan_field_ends.len()) as u32 * 8;
+         self.char_count = kept_text_code_units + ctrl_code_units + 1; // +1 for paragraph end marker
+-        let new_char_count = new_text_code_units + new_controls.len() as u32 * 8 + 1;
++        let new_char_count =
++            new_text_code_units + (new_controls.len() + new_field_ranges.len()) as u32 * 8 + 1;
+ 
+         // 7. has_para_text: 빈 문단(텍스트 없고 컨트롤 없음)이면 PARA_TEXT 불필요
+         //    HWP 프로그램은 cc=1(빈 문단)에 PARA_TEXT가 있으면 파일 손상으로 판단
+@@ -2171,7 +2174,10 @@ impl Paragraph {
+             * 8
+             // 문단 끝(빈 문단 포함)에 남은 제목 차례 표시도 8유닛씩 차지한다 — 문단 처음에서
+             // Enter 해 표시만 남은 위 문단에 아래 문단을 다시 붙이는 경우.
+-            + self.title_marks.iter().filter(|m| m.char_idx >= self_text_len).count() as u32 * 8;
++            + self.title_marks.iter().filter(|m| m.char_idx >= self_text_len).count() as u32 * 8
++            // [jueony] 문단 끝에서 닫히는 필드의 끝 표시도 갭에 들어 있지 않다.
++            + self.field_ranges.iter().filter(|r| r.end_char_idx >= self_text_len).count() as u32 * 8
++            + self.orphan_field_ends.iter().filter(|o| o.char_idx >= self_text_len).count() as u32 * 8;
+         let utf16_end: u32 = if !self.char_offsets.is_empty() {
+             let last = self.char_offsets.len() - 1;
+             let text_chars: Vec<char> = self.text.chars().collect();
+@@ -2294,7 +2300,9 @@ impl Paragraph {
+         //    split_at의 ctrl_code_units 계산과 정합. HWPX 직렬화가 char_count에서
+         //    컨트롤 수를 역산하므로 컨트롤 유닛 포함 필수.
+         self.char_count = self.text.chars().map(Self::char_stream_len).sum::<u32>()
+-            + self.controls.len() as u32 * 8
++            // [jueony] 필드 끝 표시는 컨트롤이 없는 8유닛 슬롯이다. 빠뜨리면 HWPX 저장이 슬롯 수를
++            // 잘못 세어 문단의 개체와 필드를 글 뒤로 몰아 썼다.
++            + (self.controls.len() + self.field_ranges.len() + self.orphan_field_ends.len()) as u32 * 8
+             + 1;
+ 
+         // 7. has_para_text: 병합 후 텍스트/컨트롤이 있으면 PARA_TEXT 필요
 diff --git a/src/model/text_art.rs b/src/model/text_art.rs
 index 30043d4..8766172 100644
 --- a/src/model/text_art.rs

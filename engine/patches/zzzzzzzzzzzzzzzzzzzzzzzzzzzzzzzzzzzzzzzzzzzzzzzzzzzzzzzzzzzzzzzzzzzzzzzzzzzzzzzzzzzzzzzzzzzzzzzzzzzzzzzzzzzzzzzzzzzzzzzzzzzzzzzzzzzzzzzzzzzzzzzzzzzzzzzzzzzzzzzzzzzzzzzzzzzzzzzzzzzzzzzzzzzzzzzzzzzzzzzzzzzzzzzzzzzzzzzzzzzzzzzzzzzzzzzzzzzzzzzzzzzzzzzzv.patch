@@ -1,8 +1,53 @@
 diff --git a/src/document_core/commands/clip_piece.rs b/src/document_core/commands/clip_piece.rs
-index 0ddfdb7..f98eb38 100644
+index 0ddfdb7..dff08cc 100644
 --- a/src/document_core/commands/clip_piece.rs
 +++ b/src/document_core/commands/clip_piece.rs
-@@ -370,6 +370,24 @@ impl DocumentCore {
+@@ -10,7 +10,7 @@ use super::*;
+ use crate::model::document::{Document, Section};
+ use crate::model::identity::walk::{walk, Node};
+ use crate::model::paragraph::{CharShapeRef, ColumnBreakType};
+-use crate::model::shape::ShapeObject;
++use crate::model::shape::{common_obj_offsets, ShapeObject};
+ use crate::model::style::{BorderFill, HeadType};
+ use crate::model::table::{Table, TableZone};
+ use crate::renderer::pagination::PageItem;
+@@ -262,6 +262,35 @@ fn set_page_break(para: &mut Paragraph, on: bool) {
+     para.invalidate_layout_inputs();
+ }
+ 
++/// A block of cells Hangul 2024 copies is a table of 7200 by 7200 whatever its cells are; pasting
++/// it, Hangul gives the table the size its cells make.
++fn size_copied_cells(table: &mut Table) {
++    if (table.common.width, table.common.height) != (7200, 7200) || table.cells.is_empty() {
++        return;
++    }
++    let width = table.get_column_widths().iter().sum::<u32>();
++    let mut rows = table.get_raw_row_heights();
++    for cell in table.cells.iter().filter(|cell| cell.row_span == 1) {
++        let text: i64 = cell.paragraphs.iter().filter_map(|paragraph| paragraph.line_segs.last())
++            .map(|line| i64::from(line.vertical_pos) + i64::from(line.line_height)).max().unwrap_or(0);
++        let padding = cell.effective_padding(&table.padding);
++        let needed = text + i64::from(padding.top) + i64::from(padding.bottom);
++        if let Some(row) = rows.get_mut(usize::from(cell.row)) {
++            *row = (*row).max(u32::try_from(needed).unwrap_or(0));
++        }
++    }
++    let height = rows.iter().sum::<u32>();
++    if width == 0 || height == 0 {
++        return;
++    }
++    table.common.width = width;
++    table.common.height = height;
++    if table.raw_ctrl_data.len() >= common_obj_offsets::HEIGHT.end {
++        table.raw_ctrl_data[common_obj_offsets::WIDTH].copy_from_slice(&width.to_le_bytes());
++        table.raw_ctrl_data[common_obj_offsets::HEIGHT].copy_from_slice(&height.to_le_bytes());
++    }
++}
++
+ impl DocumentCore {
+     fn clip_body_para(&self, section: usize, para: usize) -> Result<&Paragraph, HwpError> {
+         self.document.sections.get(section).and_then(|body| body.paragraphs.get(para)).ok_or_else(|| fail("문단 범위 초과"))
+@@ -370,6 +399,24 @@ impl DocumentCore {
          Ok(vec![control_paragraph(host, controls, shape)])
      }
  
@@ -27,6 +72,77 @@ index 0ddfdb7..f98eb38 100644
      /// The sample 모양 복사 keeps: one letter with the shapes at `at`, and with `cell` the cell
      /// `at` is in as a table of its own.
      pub fn clip_shape_sample_native(&self, at: &ClipPoint, cell: bool) -> Result<Vec<Paragraph>, HwpError> {
+@@ -457,6 +504,13 @@ impl DocumentCore {
+     /// `lead` says the first paragraph only holds the section's settings, as in our own pieces.
+     pub fn clip_load_document_native(&mut self, data: &[u8], lead: bool) -> Result<Vec<Paragraph>, HwpError> {
+         let mut source = DocumentCore::from_bytes(data)?;
++        for section in &mut source.document.sections {
++            for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
++                if let Control::Table(table) = control {
++                    size_copied_cells(table);
++                }
++            }
++        }
+         // HWPX and HWP keep some objects differently in the model: read the piece in the form
+         // this document has.
+         let wants_hwpx = matches!(self.source_format, crate::parser::FileFormat::Hwpx);
+diff --git a/src/document_core/commands/line_numbers.rs b/src/document_core/commands/line_numbers.rs
+index 427af33..bf2396b 100644
+--- a/src/document_core/commands/line_numbers.rs
++++ b/src/document_core/commands/line_numbers.rs
+@@ -200,6 +200,8 @@ impl DocumentCore {
+             }
+             let mut wanted = shape.clone();
+             wanted.suppress_line_numbers = skip;
++            // The stored record still says the old setting.
++            wanted.raw_data = None;
+             let found = self.document.doc_info.para_shapes.iter().position(|shape| *shape == wanted);
+             let next = match found {
+                 Some(next) => next,
+diff --git a/src/document_core/commands/multi_column_break.rs b/src/document_core/commands/multi_column_break.rs
+index 6c30299..6b14e07 100644
+--- a/src/document_core/commands/multi_column_break.rs
++++ b/src/document_core/commands/multi_column_break.rs
+@@ -3,7 +3,7 @@
+ //! 캐럿에서 본문 문단을 나누고 뒤 문단 머리에 새 `ColumnDef`를 둔다. 뒤 문단은
+ //! `MultiColumn` 나눔(HWP 나누기 비트 0x02)으로 새 단 영역을 시작한다. 새 단 정의는
+ //! 캐럿 문단까지 마지막으로 선언된 정의를 복사하고 단 수와 간격만 바꾼다.
+-//! 구역 나누기와 같이 개체·필드·범위 태그가 있는 문단은 거절한다.
++//! 개체가 든 문단도 쪽·단 나누기처럼 나눈다.
+ 
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+@@ -63,28 +63,13 @@ impl DocumentCore {
+             .get(para_idx)
+             .ok_or_else(|| invalid("본문 문단 인덱스가 범위를 벗어났습니다"))?;
+         let length = paragraph.text.chars().count();
+-        if char_offset > length {
++        // 나눌 자리는 쪽·단 나누기와 같이 개체도 한 자리로 센다.
++        if char_offset > length + paragraph.controls.len() {
+             return Err(invalid("본문 글자 위치가 범위를 벗어났습니다"));
+         }
+         if paragraph.char_offsets.len() != length {
+             return Err(invalid("문단의 문자 위치 정보가 완전하지 않습니다"));
+         }
+-        if !paragraph.field_ranges.is_empty()
+-            || !paragraph.range_tags.is_empty()
+-            || paragraph.controls.iter().any(|control| {
+-                !matches!(
+-                    control,
+-                    Control::SectionDef(_)
+-                        | Control::ColumnDef(_)
+-                        | Control::Header(_)
+-                        | Control::Footer(_)
+-                )
+-            })
+-        {
+-            return Err(invalid(
+-                "개체·필드·범위 태그가 있는 문단에서는 다단 설정을 나눌 수 없습니다",
+-            ));
+-        }
+         let mut columns = Self::find_column_def_for_paragraph(&section.paragraphs, para_idx);
+         columns.column_count = column_count;
+         columns.same_width = true;
 diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
 index dd229fe..6b31f54 100644
 --- a/src/document_core/commands/object_ops/char_overlap_story.rs
@@ -49,6 +165,18 @@ index dd229fe..6b31f54 100644
      /// 새 수식을 그 문단의 `char_offset` 자리에 글자처럼 넣고 컨트롤 번호를 돌려준다.
      #[allow(clippy::too_many_arguments)]
      pub fn insert_equation_by_path_native(
+diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
+index 3b89d34..f0ff053 100644
+--- a/src/document_core/commands/object_ops/equation.rs
++++ b/src/document_core/commands/object_ops/equation.rs
+@@ -677,6 +677,7 @@ impl DocumentCore {
+                 horz_rel_to: HorzRelTo::Para,
+                 text_wrap: TextWrap::TopAndBottom,
+                 hwp5_gen_shape_attr_bit26: true,
++                numbering_type: crate::model::shape::ObjectNumberingType::Equation,
+                 description: "수식입니다.".to_string(),
+                 ..Default::default()
+             },
 diff --git a/src/document_core/commands/object_ops/geometry.rs b/src/document_core/commands/object_ops/geometry.rs
 index 305b1ce..54c4092 100644
 --- a/src/document_core/commands/object_ops/geometry.rs
@@ -457,3 +585,1396 @@ index 73622f4..0812f80 100644
              if captioned && resized {
                  self.reflow_object_host_native(section_idx, para_idx, control_idx)?;
              }
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index c9e1bdb..c19f377 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -583,6 +583,9 @@ impl DocumentCore {
+                 })?
+             };
+             if should_migrate_to_inline {
++                // [Jueony] Beside text the picture may belong on a line of its own, and the line
++                // it stands on need not be the first.
++                reflow_text_para_after_floating |= !para.text.is_empty() && parent_para_idx < body_len;
+                 let crate::model::paragraph::Paragraph {
+                     line_segs,
+                     controls,
+@@ -1719,7 +1722,9 @@ impl DocumentCore {
+                 let common_attr: u32 = (2 << 3) | (3 << 8) | (4 << 15) | (2 << 18);
+                 let common = CommonObjAttr {
+                     ctrl_id: 0x67736F20,
+-                    attr: common_attr,
++                    // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
++                    attr: common_attr | (1 << 26),
++                    hwp5_gen_shape_attr_bit26: true,
+                     treat_as_char: false,
+                     vert_rel_to: VertRelTo::Para,
+                     horz_rel_to: HorzRelTo::Para,
+@@ -1804,7 +1809,9 @@ impl DocumentCore {
+             let common_attr: u32 = (4 << 15) | (2 << 18);
+             let common = CommonObjAttr {
+                 ctrl_id: 0x67736F20,
+-                attr: common_attr,
++                // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
++                attr: common_attr | (1 << 26),
++                hwp5_gen_shape_attr_bit26: true,
+                 treat_as_char: false,
+                 vert_rel_to: VertRelTo::Paper,
+                 horz_rel_to: HorzRelTo::Paper,
+@@ -1884,7 +1891,9 @@ impl DocumentCore {
+         let common_attr: u32 = (4 << 15) | (2 << 18);
+         let common = CommonObjAttr {
+             ctrl_id: 0x67736F20, // "gso " — GenShape
+-            attr: common_attr,
++            // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
++            attr: common_attr | (1 << 26),
++            hwp5_gen_shape_attr_bit26: true,
+             treat_as_char: false,
+             vert_rel_to: VertRelTo::Paper,
+             horz_rel_to: HorzRelTo::Paper,
+@@ -2717,7 +2726,9 @@ mod issue_1151_v2_tac_toggle_tests {
+         let pic = Picture {
+             common: CommonObjAttr {
+                 ctrl_id: 0x67736F20,
+-                attr: common_attr,
++                // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
++                attr: common_attr | (1 << 26),
++                hwp5_gen_shape_attr_bit26: true,
+                 treat_as_char: false,
+                 vert_rel_to: VertRelTo::Paper,
+                 horz_rel_to: HorzRelTo::Paper,
+diff --git a/src/document_core/commands/text_direction.rs b/src/document_core/commands/text_direction.rs
+index f3dbb30..b2b52b8 100644
+--- a/src/document_core/commands/text_direction.rs
++++ b/src/document_core/commands/text_direction.rs
+@@ -30,7 +30,7 @@ impl DocumentCore {
+         let definition = &mut target.section_def;
+         definition.text_direction = direction;
+         definition.vertical_header = vertical_header && direction != 0;
+-        definition.flags = (definition.flags & !0x0007_0000) | (u32::from(direction) << 16);
++        definition.flags &= !0x0007_0000;
+         vertical_writing::sync_section(definition);
+         let (header, flags, writing) = (definition.vertical_header, definition.flags, definition.page_def.writing);
+         for control in target.paragraphs.iter_mut().take(1).flat_map(|paragraph| &mut paragraph.controls) {
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+index 0b8e905..6a59f65 100644
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -2020,8 +2020,10 @@ fn materialize_section_def_ctrl_tail(
+     // 바탕쪽 수의 함수가 아니다(바탕쪽 1인데 1·4, 바탕쪽 2인데 0 이 공존). 결정 요인이
+     // 미확정이므로 종전 정답지(exam_kor 계열)에서 유도된 이 규칙을 **넓히지도 좁히지도
+     // 않고** 그대로 둔다. 확장 tail 이 아닌 경우엔 자리 자체가 없다.
+-    if extra.len() == EXTENDED_SECTION_DEF_TAIL && section_def.master_pages.len() >= 3 {
+-        extra[2..4].copy_from_slice(&1u16.to_le_bytes());
++    // [Jueony] 한글 2024로 재어 보니(2026-12-20) 마지막 쪽·임의 쪽 바탕쪽의 개수다.
++    if extra.len() == EXTENDED_SECTION_DEF_TAIL {
++        let count = crate::model::header_footer::MasterPage::extension_count(&section_def.master_pages);
++        extra[2..4].copy_from_slice(&count.to_le_bytes());
+     }
+ 
+     if section_def.raw_ctrl_extra != extra {
+@@ -2208,7 +2210,10 @@ fn materialize_text_box_hwp5_envelope(text_box: &mut TextBox, report: &mut Adapt
+         extra[0..2].copy_from_slice(&char_shape_count.to_le_bytes());
+         extra[2..4].copy_from_slice(&range_tag_count.to_le_bytes());
+         extra[4..6].copy_from_slice(&line_seg_count.to_le_bytes());
+-        extra[6..10].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
++        // The ID the HWPX file gave the paragraph stays: a cross reference names a heading by it.
++        let id = para.raw_header_extra.get(6..10).filter(|id| id.iter().any(|byte| *byte != 0));
++        let id: [u8; 4] = id.and_then(|id| id.try_into().ok()).unwrap_or(0x8000_0000_u32.to_le_bytes());
++        extra[6..10].copy_from_slice(&id);
+ 
+         para.raw_header_extra = extra;
+         report.text_box_para_header_tail_materialized += 1;
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index 9d84b43..7f30dd6 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -924,10 +924,16 @@ impl DocumentCore {
+                         && text_run.cell_context.is_none()
+                     {
+                         let char_count = effective_char_count(text_run);
++                        // [Jueony] A run starts at its place among the letters; the caret place
++                        // also counts the note marks before it. Right after a mark the mark
++                        // itself answers.
++                        let marks = footnote_marker_positions.iter().filter(|(_, place)| *place < offset).count();
++                        let after_mark = footnote_marker_positions.iter().any(|(_, place)| place + 1 == offset);
++                        let offset = offset - marks;
+ 
+                         // 커서가 이 TextRun 범위 안에 있는지 확인
+                         // char_start <= offset <= char_start + char_count
+-                        if offset >= char_start && offset <= char_start + char_count {
++                        if offset >= char_start && offset <= char_start + char_count && !(after_mark && offset == char_start + char_count) {
+                             if node.bbox.width <= f64::EPSILON
+                                 && !text_run.text.is_empty()
+                                 && text_run.text.chars().all(|ch| ch == '\u{fffc}')
+diff --git a/src/document_core/track_changes.rs b/src/document_core/track_changes.rs
+index 31867a2..3e2cffe 100644
+--- a/src/document_core/track_changes.rs
++++ b/src/document_core/track_changes.rs
+@@ -1762,6 +1762,19 @@ impl DocumentCore {
+     }
+ }
+ 
++/// The body with every change applied and no mark left, for the BodyText beside ViewText.
++pub(crate) fn final_sections(document: &Document) -> Option<Vec<crate::model::document::Section>> {
++    let mut copy = document.clone();
++    resolve_document(&mut copy, &TrackChoice::All, true).ok()?;
++    (copy.sections.len() == document.sections.len()).then(|| {
++        for section in &mut copy.sections {
++            section.raw_stream = None;
++            section.raw_provenance = None;
++        }
++        copy.sections
++    })
++}
++
+ fn resolve_document(document: &mut Document, choice: &TrackChoice, apply: bool) -> Result<(bool, Vec<TrackPlace>), ()> {
+     let records = document.doc_info.track_records();
+     let mut resolve = Resolve { records: &records, apply, choice, touched: Vec::new(), changed: false, failed: false };
+diff --git a/src/model/header_footer.rs b/src/model/header_footer.rs
+index 0461354..ab822f5 100644
+--- a/src/model/header_footer.rs
++++ b/src/model/header_footer.rs
+@@ -123,3 +123,37 @@ mod tests {
+         assert_eq!(footer.apply_to, HeaderFooterApply::Both);
+     }
+ }
++
++/// [Jueony] What HWP says about a 바탕쪽 after its list header's size, as Hangul 2024 writes it
++/// (measured 2026-12-20): u16 kind (0 양쪽/홀수/짝수, 3 마지막 쪽, 4 임의 쪽), u16 page of 임의 쪽,
++/// u16 options (bit 0 겹치게 하기, bit 1 맨 위로 보내기).
++impl MasterPage {
++    /// The whole 34-byte list header for what the model says.
++    pub fn hwp_list_header(&self) -> Vec<u8> {
++        let mut header = Vec::with_capacity(34);
++        header.extend_from_slice(&(self.paragraphs.len() as u16).to_le_bytes());
++        header.extend_from_slice(&[0; 6]);
++        header.extend_from_slice(&self.text_width.to_le_bytes());
++        header.extend_from_slice(&self.text_height.to_le_bytes());
++        header.extend_from_slice(&[self.text_ref, self.num_ref]);
++        let named = self.is_extension && self.ext_flags & 0x04 != 0;
++        let kind: u16 = match (self.is_extension, named) {
++            (false, _) => 0,
++            (true, false) => 3,
++            (true, true) => 4,
++        };
++        let number = if named { self.hwpx_page_number.unwrap_or(0) } else { 0 };
++        let options = u16::from(self.is_extension && !self.replace_base) | if self.page_front { 2 } else { 0 };
++        for value in [kind, number, options] {
++            header.extend_from_slice(&value.to_le_bytes());
++        }
++        header.resize(34, 0);
++        header
++    }
++
++    /// How many of a section's 바탕쪽 are for the last or a named page: HWP counts them in the
++    /// section record.
++    pub fn extension_count(pages: &[MasterPage]) -> u16 {
++        pages.iter().filter(|page| page.is_extension).count() as u16
++    }
++}
+diff --git a/src/model/line_number_store.rs b/src/model/line_number_store.rs
+index b2dfb7f..8e17612 100644
+--- a/src/model/line_number_store.rs
++++ b/src/model/line_number_store.rs
+@@ -1,25 +1,47 @@
+-//! [Jueony -zzzzzzd] 줄 번호 in HWP files.
++//! [Jueony -zzzzzzd] 줄 번호 in HWP files, as Hangul 2024 writes it (measured 2026-12-20).
+ //!
+-//! The binary section record of HWP 5.0.4.0 and later ends in nine bytes after its earlier
+-//! fields, the size of the four numbers HWPX writes in `hp:lineNumberShape`
+-//! (restartType u8, countBy u16, distance i32, startNumber u16). Those bytes carry the numbers
+-//! of a shown line numbering. What the record has no known place for (a hidden numbering's
+-//! values, 현재 문단 건너뜀 of a paragraph shape) goes to a stream of our own, which Hangul
+-//! leaves alone, so a file reopens here with every setting.
+-use super::control::Control;
+-use super::document::{Document, LineNumberSettings, SectionDef};
+-use serde::{Deserialize, Serialize};
++//! Bit 24 of the section record's attributes shows the numbers. The record's last nine bytes
++//! (HWP 5.0.4.0 and later) are restartType u8, countBy u16, distance i32 and startNumber u16; they
++//! stay when the numbers are hidden. 현재 문단 건너뜀 is bit 6 of a paragraph shape's second
++//! attributes.
++use super::document::{LineNumberSettings, SectionDef};
+ 
+-pub const HWP_STREAM: &str = "/JueonyLineNumbers";
++/// The section attribute that shows the line numbers.
++pub const SHOWN: u32 = 1 << 24;
++/// The paragraph shape attribute (the second word) that leaves a paragraph out.
++pub const SKIPPED: u32 = 1 << 6;
+ /// Where the nine bytes start in the bytes after the section record's known fields.
+ const TAIL_AT: usize = 10;
+ const TAIL_LEN: usize = 9;
+ 
+-#[derive(Serialize, Deserialize)]
+-struct Envelope {
+-    version: u32,
+-    sections: Vec<(bool, u32, u32, i32, u32)>,
+-    skipped_shapes: Vec<usize>,
++/// Where the section record's own 글자 방향 is in those bytes: the direction (1 영문 눕힘, 2 영문 세움)
++/// in bits 1 and 2, 머리말/꼬리말에 세로쓰기 적용 in bit 4.
++const DIRECTION_AT: usize = 8;
++const VERTICAL_HEADER: u8 = 1 << 4;
++
++/// The direction and 머리말/꼬리말에 세로쓰기 적용 of a section record.
++pub fn read_direction(flags: u32, tail: &[u8]) -> (u8, bool) {
++    let stored = tail.get(DIRECTION_AT).copied().unwrap_or(0);
++    // The published description has the direction in bits 16 to 18 of the attributes, where
++    // Hangul 2024 writes nothing.
++    let direction = match stored >> 1 & 3 {
++        0 => (flags >> 16 & 3) as u8,
++        direction => direction,
++    };
++    (direction.min(2), direction != 0 && stored & VERTICAL_HEADER != 0)
++}
++
++/// `tail` with the section's direction in it.
++pub fn write_direction(definition: &SectionDef, mut tail: Vec<u8>) -> Vec<u8> {
++    let wanted = definition.text_direction << 1 | if definition.vertical_header { VERTICAL_HEADER } else { 0 };
++    if wanted == 0 && tail.len() <= DIRECTION_AT {
++        return tail;
++    }
++    if tail.len() < TAIL_AT {
++        tail.resize(TAIL_AT, 0);
++    }
++    tail[DIRECTION_AT] = tail[DIRECTION_AT] & !(0b110 | VERTICAL_HEADER) | wanted;
++    tail
+ }
+ 
+ fn valid(numbers: &LineNumberSettings) -> bool {
+@@ -29,82 +51,45 @@ fn valid(numbers: &LineNumberSettings) -> bool {
+         && (0..=14_173).contains(&numbers.distance)
+ }
+ 
+-/// The numbers the record's last bytes hold; `None` when they are all zero or out of range.
+-pub fn read_tail(tail: &[u8]) -> Option<LineNumberSettings> {
+-    let bytes = tail.get(TAIL_AT..TAIL_AT + TAIL_LEN)?;
+-    let numbers = LineNumberSettings {
+-        enabled: true,
++/// The line numbering a section record says; the start values when its last bytes are empty or
++/// out of range.
++pub fn read(flags: u32, tail: &[u8]) -> LineNumberSettings {
++    let enabled = flags & SHOWN != 0;
++    let stored = tail.get(TAIL_AT..TAIL_AT + TAIL_LEN).map(|bytes| LineNumberSettings {
++        enabled,
+         restart_type: u32::from(bytes[0]),
+         count_by: u32::from(u16::from_le_bytes([bytes[1], bytes[2]])),
+         distance: i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]),
+         start_number: u32::from(u16::from_le_bytes([bytes[7], bytes[8]])),
+-    };
+-    valid(&numbers).then_some(numbers)
++    }).filter(valid);
++    stored.unwrap_or(LineNumberSettings { enabled, ..LineNumberSettings::default() })
+ }
+ 
+-/// `tail` with the section's line numbering in its last bytes. A tail that never held one and
+-/// has none to hold stays as it is.
++/// The record's attributes with the numbers shown or hidden.
++pub fn write_flags(definition: &SectionDef, flags: u32) -> u32 {
++    if definition.line_numbers.enabled { flags | SHOWN } else { flags & !SHOWN }
++}
++
++/// `tail` with the section's line numbering in its last bytes. A tail that says the same already
++/// stays as it is.
+ pub fn write_tail(definition: &SectionDef, tail: &[u8]) -> Vec<u8> {
+     let mut tail = tail.to_vec();
+     let numbers = &definition.line_numbers;
+-    if numbers.enabled && valid(numbers) {
+-        if tail.len() < TAIL_AT + TAIL_LEN {
+-            tail.resize(TAIL_AT + TAIL_LEN, 0);
+-        }
+-        let place = &mut tail[TAIL_AT..TAIL_AT + TAIL_LEN];
+-        place[0] = numbers.restart_type as u8;
+-        place[1..3].copy_from_slice(&(numbers.count_by as u16).to_le_bytes());
+-        place[3..7].copy_from_slice(&numbers.distance.to_le_bytes());
+-        place[7..9].copy_from_slice(&(numbers.start_number as u16).to_le_bytes());
+-    } else if read_tail(&tail).is_some() {
+-        tail[TAIL_AT..TAIL_AT + TAIL_LEN].fill(0);
+-    }
+-    tail
+-}
+-
+-/// The stream, when the document has something the section records cannot say.
+-pub fn encode(document: &Document) -> Option<Vec<u8>> {
+-    let skipped_shapes: Vec<usize> = document.doc_info.para_shapes.iter().enumerate()
+-        .filter(|(_, shape)| shape.suppress_line_numbers)
+-        .map(|(index, _)| index)
+-        .collect();
+-    let hidden = document.sections.iter()
+-        .any(|section| !section.section_def.line_numbers.enabled && section.section_def.line_numbers != LineNumberSettings::default());
+-    if skipped_shapes.is_empty() && !hidden {
+-        return None;
+-    }
+-    let sections = document.sections.iter().map(|section| {
+-        let numbers = &section.section_def.line_numbers;
+-        (numbers.enabled, numbers.restart_type, numbers.count_by, numbers.distance, numbers.start_number)
+-    }).collect();
+-    serde_json::to_vec(&Envelope { version: 1, sections, skipped_shapes }).ok()
+-}
+-
+-pub fn decode(document: &mut Document, bytes: &[u8]) {
+-    // A damaged stream never keeps the document from opening.
+-    let Ok(data) = serde_json::from_slice::<Envelope>(bytes) else { return };
+-    if data.version != 1 {
+-        return;
+-    }
+-    for index in data.skipped_shapes {
+-        if let Some(shape) = document.doc_info.para_shapes.get_mut(index) {
+-            shape.suppress_line_numbers = true;
+-        }
+-    }
+-    if data.sections.len() != document.sections.len() {
+-        return;
++    let same = |tail: &[u8]| {
++        let stored = read(0, tail);
++        (stored.restart_type, stored.count_by, stored.distance, stored.start_number)
++            == (numbers.restart_type, numbers.count_by, numbers.distance, numbers.start_number)
++    };
++    if !valid(numbers) || (same(&tail) && (!numbers.enabled || tail.len() >= TAIL_AT + TAIL_LEN && tail[TAIL_AT] != 0)) {
++        return tail;
+     }
+-    for (section, (enabled, restart_type, count_by, distance, start_number)) in document.sections.iter_mut().zip(data.sections) {
+-        // A file Hangul saved again after us may show or hide its numbers: the record wins.
+-        if enabled || section.section_def.line_numbers.enabled {
+-            continue;
+-        }
+-        let numbers = LineNumberSettings { enabled, restart_type, count_by, distance, start_number };
+-        for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
+-            if let Control::SectionDef(definition) = control {
+-                definition.line_numbers = numbers.clone();
+-            }
+-        }
+-        section.section_def.line_numbers = numbers;
++    if tail.len() < TAIL_AT + TAIL_LEN {
++        tail.resize(TAIL_AT + TAIL_LEN, 0);
+     }
++    let place = &mut tail[TAIL_AT..TAIL_AT + TAIL_LEN];
++    place[0] = numbers.restart_type as u8;
++    place[1..3].copy_from_slice(&(numbers.count_by as u16).to_le_bytes());
++    place[3..7].copy_from_slice(&numbers.distance.to_le_bytes());
++    place[7..9].copy_from_slice(&(numbers.start_number as u16).to_le_bytes());
++    tail
+ }
+diff --git a/src/model/text_art.rs b/src/model/text_art.rs
+index 30043d4..0a7a4fe 100644
+--- a/src/model/text_art.rs
++++ b/src/model/text_art.rs
+@@ -50,7 +50,26 @@ pub const SHAPE_NAMES: [&str; 55] = [
+ ];
+ /// HWPX `align` names; a name's place is its HWP code.
+ pub const ALIGN_NAMES: [&str; 5] = ["LEFT", "RIGHT", "CENTER", "FULL", "TABLE"];
+-pub const SHADOW_NAMES: [&str; 3] = ["NONE", "PARALLEL", "CONTINUOUS"];
++
++/// HWPX `type` names of a shadow, of a 글맵시 (the first three) and of a drawing object; a name's
++/// place is its HWP code. The spelling is Hangul's (measured 2026-12-20).
++pub const SHADOW_NAMES: [&str; 15] = [
++    "NONE", "PARELLEL_LEFTTOP", "PARELLEL_RIGHTTOP", "PARELLEL_LEFTBOTTOM", "PARELLEL_RIGHTBOTTOM",
++    "SHEAR_LEFTTOP", "SHEAR_RIGHTTOP", "SHEAR_LEFTBOTTOM", "SHEAR_RIGHTBOTTOM",
++    "PERS_LEFTTOP", "PERS_RIGHTTOP", "PERS_LEFTBOTTOM", "PERS_RIGHTBOTTOM", "SCALE_NARROW", "SCALE_ENLARGE",
++];
++
++/// The code of a shadow's name, also by the names files had before Hangul's were known.
++pub fn shadow_code(name: &str) -> u32 {
++    match name {
++        "LEFT_TOP" | "PARALLEL" => 1,
++        "RIGHT_TOP" | "CONTINUOUS" => 2,
++        "LEFT_BOTTOM" => 3,
++        "RIGHT_BOTTOM" => 4,
++        "CENTER" | "INSIDE" | "OUTSIDE" => 5,
++        name => code_of(&SHADOW_NAMES, name),
++    }
++}
+ 
+ /// The name of `code` in `names`, or the first one.
+ pub fn name_of(names: &[&'static str], code: u32) -> &'static str {
+diff --git a/src/model/track_change.rs b/src/model/track_change.rs
+index b5133f0..20094ec 100644
+--- a/src/model/track_change.rs
++++ b/src/model/track_change.rs
+@@ -108,6 +108,11 @@ pub struct TrackPassword {
+ const SPIN: u32 = 1024;
+ 
+ impl TrackPassword {
++    fn is_whole(&self) -> bool {
++        use base64::Engine as _;
++        base64::engine::general_purpose::STANDARD.decode(&self.hash).is_ok_and(|hash| hash.len() == 20)
++    }
++
+     pub fn new(password: &str) -> Option<Self> {
+         use base64::Engine as _;
+         let mut salt = [0_u8; 16];
+@@ -201,8 +206,9 @@ impl DocInfo {
+             String::from_utf16_lossy(&units)
+         };
+         let password = TrackPassword { hash: text(4), salt: text(516) };
+-        // Any bytes there that Jueony does not read as its own still mean protection.
+-        (data.get(4..).is_some_and(|rest| rest.iter().any(|byte| *byte != 0))).then_some(password)
++        // Hangul leaves memory it never set in this record of an unprotected document (the blank
++        // template has some), so only a real SHA-1 hash in base64 means protection.
++        password.is_whole().then_some(password)
+     }
+ 
+     pub fn set_track_setting(&mut self, flags: u32, password: Option<&TrackPassword>) {
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+index 1d83f76..3deeff9 100644
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -84,6 +84,7 @@ pub fn parse_body_text_section(data: &[u8]) -> Result<Section, BodyTextError> {
+ 
+     let mut section = Section::default();
+     let mut idx = 0;
++    let mut memos = memo_tail::MemoLists::new();
+ 
+     while idx < records.len() {
+         if records[idx].tag_id == tags::HWPTAG_PARA_HEADER {
+@@ -96,7 +97,14 @@ pub fn parse_body_text_section(data: &[u8]) -> Result<Section, BodyTextError> {
+                 idx += 1;
+             }
+ 
+-            let para_records = &records[start..idx];
++            // The last paragraph of the section also holds its memos.
++            let own;
++            let para_records = if idx == records.len() {
++                (own, memos) = memo_tail::split(&records[start..idx])?;
++                &own[..]
++            } else {
++                &records[start..idx]
++            };
+             let paragraph = parse_paragraph(para_records)?;
+ 
+             // 구역 정의 추출
+@@ -106,18 +114,13 @@ pub fn parse_body_text_section(data: &[u8]) -> Result<Section, BodyTextError> {
+                 }
+             }
+ 
+-            // A final root that owns only MEMO_LIST records is a storage
+-            // carrier, not a body paragraph. Consume it only after every list
+-            // has a unique matching Memo field and all children were parsed.
+-            if idx != records.len()
+-                || !memo_tail::attach(&mut section.paragraphs, &paragraph, para_records)? {
+-                section.paragraphs.push(paragraph);
+-            }
++            section.paragraphs.push(paragraph);
+         } else {
+             idx += 1;
+         }
+     }
+ 
++    memo_tail::attach(&mut section.paragraphs, memos);
+     link_orphan_field_ends(&mut section.paragraphs);
+ 
+     // 확장 바탕쪽 파싱: 마지막 문단 이후의 LIST_HEADER (level=1)
+@@ -125,7 +128,7 @@ pub fn parse_body_text_section(data: &[u8]) -> Result<Section, BodyTextError> {
+     // level=1로 태그되어 마지막 문단의 자식으로 오인됨.
+     // 전체 레코드를 재스캔하여 마지막 PARA_HEADER(level=0) 이후의 LIST_HEADER(level=1)를 추출.
+     {
+-        let all_records = Record::read_all(data).unwrap_or_default();
++        let (all_records, _) = memo_tail::split(&Record::read_all(data).unwrap_or_default())?;
+         let last_para0_idx = all_records
+             .iter()
+             .rposition(|r| r.tag_id == tags::HWPTAG_PARA_HEADER && r.level == 0);
+@@ -935,9 +938,7 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
+         sd.raw_ctrl_extra = ctrl_data[consumed..].to_vec();
+     }
+     // [Jueony -zzzzzzd] 줄 번호
+-    if let Some(numbers) = crate::model::line_number_store::read_tail(&sd.raw_ctrl_extra) {
+-        sd.line_numbers = numbers;
+-    }
++    sd.line_numbers = crate::model::line_number_store::read(sd.flags, &sd.raw_ctrl_extra);
+ 
+     // 숨기기 플래그 (flags에서 추출)
+     // HWP 5.0 spec table 119: bit 0..5 are first-page hide flags.
+@@ -950,7 +951,8 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
+     sd.first_page_border = sd.flags & 0x0100 != 0;
+     sd.first_page_fill = sd.flags & 0x0200 != 0;
+     sd.hide_empty_line = sd.flags & 0x00080000 != 0; // bit 19: 빈 줄 감추기
+-    sd.text_direction = ((sd.flags >> 16) & 0x07) as u8; // [Jueony -zzzzzzk] bit 16-18: 글자 방향
++    // [Jueony -zzzzzzk] 글자 방향
++    (sd.text_direction, sd.vertical_header) = crate::model::line_number_store::read_direction(sd.flags, &sd.raw_ctrl_extra);
+     sd.page_num_type = ((sd.flags >> 20) & 0x03) as u8; // bit 20-21: 쪽 번호 종류 (0=이어서, 1=홀수, 2=짝수)
+ 
+     // 자식 레코드에서 PAGE_DEF, FOOTNOTE_SHAPE, PAGE_BORDER_FILL 파싱
+@@ -1082,10 +1084,13 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
+         // Task #347: ext_flags 비트로 확장 여부 판별 (bit 1) — 휴리스틱(같은 apply_to 중복)
+         // 단독으로는 ext_flags=0x03 같은 케이스(첫 등록 + 확장 표시)를 놓침.
+         // 비트 + 휴리스틱 OR 조합으로 보강.
++        // [Jueony] Hangul 2024 (measured): the value is a kind, 3 마지막 쪽 and 4 임의 쪽; the page
++        // number and the options (1 겹치게 하기, 2 맨 위로 보내기) follow it. In the model 임의 쪽 is
++        // 7, as the HWPX reader has it.
++        let ext_flags = if ext_flags == 4 { 0x07 } else { ext_flags };
+         let overlap = ext_flags & 0x01 != 0;
+-        // [Jueony] 구역 임의 쪽 (bit 2) keeps its page number after the flags; bit 3 is 맨 위로
+-        // 보내기 and bit 4 an overlap asked for by 겹치게 하기 (bit 0 is set on every extension).
+         let page_number = r.read_u16().unwrap_or(0);
++        let options = r.read_u16().unwrap_or(0);
+         let is_extension = (ext_flags & 0x02 != 0)
+             || master_pages
+                 .iter()
+@@ -1118,9 +1123,9 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
+             apply_to,
+             is_extension,
+             overlap,
+-            replace_base: is_extension && ext_flags & 0x10 == 0,
++            replace_base: is_extension && options & 0x01 == 0,
+             ext_flags,
+-            page_front: ext_flags & 0x08 != 0,
++            page_front: options & 0x02 != 0,
+             text_direction: 0, // HWP5 바이너리 바탕쪽엔 textDirection 개념 없음
+             paragraphs,
+             text_width,
+diff --git a/src/parser/body_text/memo_tail.rs b/src/parser/body_text/memo_tail.rs
+index 973126c..e7238dd 100644
+--- a/src/parser/body_text/memo_tail.rs
++++ b/src/parser/body_text/memo_tail.rs
+@@ -1,47 +1,64 @@
+-//! Ownership of the HWP5 section-tail MEMO_LIST container.
+-//! Unknown/ambiguous tails remain untouched; never discard an ordinary blank.
++//! [Jueony] The memo lists of a HWP5 section, which Hangul 2024 puts under the section's last
++//! body paragraph, after that paragraph's own records (measured 2026-12-20).
+ use super::{parse_paragraph, BodyTextError, Paragraph, Record, tags};
+ use crate::model::control::{Control, FieldType};
+ use std::collections::BTreeMap;
+ 
+-pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Record])
+-    -> Result<bool, BodyTextError>
+-{
+-    if records.first().is_none_or(|r| r.level != 0)
+-        || !carrier.text.is_empty() || !carrier.controls.is_empty()
+-        || carrier.has_para_text || !carrier.char_count_msb
+-        || !records.iter().any(|r| r.level == 1 && r.tag_id == tags::HWPTAG_MEMO_LIST)
+-    { return Ok(false); }
++pub(super) type MemoLists = BTreeMap<u32, Vec<Paragraph>>;
++
++/// Splits the last paragraph's records into those without the memo lists and the lists. A list
++/// that is not formed as Hangul forms it stays among the records.
++pub(super) fn split(records: &[Record]) -> Result<(Vec<Record>, MemoLists), BodyTextError> {
+     let mut lists = BTreeMap::new();
+-    let mut at = 1;
++    let mut kept = Vec::with_capacity(records.len());
++    let mut at = 0;
+     while at < records.len() {
+-        let r = &records[at];
+-        if r.level == 1 && matches!(r.tag_id,
+-            tags::HWPTAG_PARA_CHAR_SHAPE | tags::HWPTAG_PARA_LINE_SEG)
+-        { at += 1; continue; }
+-        if r.level != 1 || r.tag_id != tags::HWPTAG_MEMO_LIST || r.data.len() != 4
+-        { return Ok(false); }
+-        let index = u32::from_le_bytes(r.data[..4].try_into().unwrap());
+-        at += 1;
+-        let Some(header) = records.get(at) else { return Ok(false); };
+-        if header.level != 1 || header.tag_id != tags::HWPTAG_LIST_HEADER
+-            || header.data.len() != 16 || header.data[4..].iter().any(|b| *b != 0)
+-        { return Ok(false); }
+-        let count = u32::from_le_bytes(header.data[..4].try_into().unwrap()) as usize;
+-        if count == 0 || count > records.len() { return Ok(false); }
+-        at += 1;
+-        let mut paragraphs = Vec::new();
+-        for _ in 0..count {
+-            let Some(first) = records.get(at) else { return Ok(false); };
+-            if first.tag_id != tags::HWPTAG_PARA_HEADER || first.level != 1
+-            { return Ok(false); }
+-            let start = at;
+-            at += 1;
+-            while at < records.len() && records[at].level > 1 { at += 1; }
+-            paragraphs.push(parse_paragraph(&records[start..at])?);
++        match list_at(records, at)? {
++            Some((index, paragraphs, end)) if !lists.contains_key(&index) => {
++                lists.insert(index, paragraphs);
++                at = end;
++            }
++            _ => {
++                kept.push(records[at].clone());
++                at += 1;
++            }
+         }
+-        if lists.insert(index, paragraphs).is_some() { return Ok(false); }
+     }
++    Ok((kept, lists))
++}
++
++fn list_at(records: &[Record], at: usize) -> Result<Option<(u32, Vec<Paragraph>, usize)>, BodyTextError> {
++    let list = &records[at];
++    if list.level != 1 || list.tag_id != tags::HWPTAG_MEMO_LIST || list.data.len() != 4 {
++        return Ok(None);
++    }
++    let index = u32::from_le_bytes([list.data[0], list.data[1], list.data[2], list.data[3]]);
++    let Some(header) = records.get(at + 1) else { return Ok(None) };
++    if header.level != 1 || header.tag_id != tags::HWPTAG_LIST_HEADER || header.data.len() < 4 {
++        return Ok(None);
++    }
++    let count = u32::from_le_bytes([header.data[0], header.data[1], header.data[2], header.data[3]]) as usize;
++    if count == 0 || count > records.len() {
++        return Ok(None);
++    }
++    let mut place = at + 2;
++    let mut paragraphs = Vec::new();
++    for _ in 0..count {
++        if records.get(place).is_none_or(|first| first.tag_id != tags::HWPTAG_PARA_HEADER || first.level != 1) {
++            return Ok(None);
++        }
++        let start = place;
++        place += 1;
++        while place < records.len() && records[place].level > 1 {
++            place += 1;
++        }
++        paragraphs.push(parse_paragraph(&records[start..place])?);
++    }
++    Ok(Some((index, paragraphs, place)))
++}
++
++/// Gives each memo field of the section its list.
++pub(super) fn attach(body: &mut [Paragraph], mut lists: MemoLists) -> bool {
+     // Resolve first. No partial mutation when a duplicate or orphan is found.
+     fn resolve(paragraphs: &[Paragraph], lists: &BTreeMap<u32, Vec<Paragraph>>,
+         targets: &mut BTreeMap<u32, ()>) -> bool {
+@@ -50,9 +67,7 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
+                 match ctrl {
+                     Control::Field(field) => {
+                         let memo = field.field_type == FieldType::Memo
+-                            || (field.ctrl_id == tags::FIELD_UNKNOWN
+-                                && field.properties & 0x8000 != 0
+-                                && field.command.starts_with("MEMO/"));
++                            || (field.ctrl_id == tags::FIELD_UNKNOWN && field.command.starts_with("MEMO/"));
+                         if memo && lists.contains_key(&field.memo_index)
+                             && (!field.memo_paragraphs.is_empty()
+                                 || targets.insert(field.memo_index, ()).is_some()) { return false; }
+@@ -75,16 +90,15 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
+         true
+     }
+     let mut targets = BTreeMap::new();
+-    if !resolve(body, &lists, &mut targets) || targets.len() != lists.len() { return Ok(false); }
++    // Two memos with one number: neither can be told to own the list.
++    if !resolve(body, &lists, &mut targets) { return false; }
+     fn assign(paragraphs: &mut [Paragraph], lists: &mut BTreeMap<u32, Vec<Paragraph>>) {
+         for para in paragraphs {
+             for ctrl in &mut para.controls {
+                 match ctrl {
+                     Control::Field(field) => {
+                         let memo = field.field_type == FieldType::Memo
+-                            || (field.ctrl_id == tags::FIELD_UNKNOWN
+-                                && field.properties & 0x8000 != 0
+-                                && field.command.starts_with("MEMO/"));
++                            || (field.ctrl_id == tags::FIELD_UNKNOWN && field.command.starts_with("MEMO/"));
+                         if memo { if let Some(paragraphs) = lists.remove(&field.memo_index) {
+                             field.memo_paragraphs = paragraphs;
+                             field.field_type = FieldType::Memo;
+@@ -102,5 +116,5 @@ pub(super) fn attach(body: &mut [Paragraph], carrier: &Paragraph, records: &[Rec
+         }
+     }
+     assign(body, &mut lists);
+-    Ok(true)
++    true
+ }
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+index e63b9d3..ab04251 100644
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -778,8 +778,14 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape, DocInfoError> {
+     // 저장했고 HWP5 직렬화는 이를 그대로 기록했다. 한컴 HWP5는 이 비트를 쓰지
+     // 않으므로 식별 가능한 구규약만 attr1 17-19로 1회 이관한다. attr2 bit 5는
+     // 구 widowOrphan과 정본 autoSpaceKrNum을 구별할 수 없어 정본 의미로 보존한다.
++    // [Jueony] 한글 2024는 bit 6을 "줄 번호 건너뜀"에 쓴다(2026-12-20 실측). 그래서 bit 6만 있으면
++    // 한글의 값으로, 7·8이 함께 있으면 구규약으로 읽는다.
+     const LEGACY_BREAK_SETTING_MASK: u32 = (1 << 6) | (1 << 7) | (1 << 8);
+-    let legacy_break_setting = attr2 & LEGACY_BREAK_SETTING_MASK;
++    let suppress_line_numbers = attr2 & LEGACY_BREAK_SETTING_MASK == crate::model::line_number_store::SKIPPED;
++    let legacy_break_setting = if suppress_line_numbers { 0 } else { attr2 & LEGACY_BREAK_SETTING_MASK };
++    if suppress_line_numbers {
++        attr2 &= !crate::model::line_number_store::SKIPPED;
++    }
+     if legacy_break_setting != 0 {
+         attr1 |= legacy_break_setting << 11;
+         attr2 &= !LEGACY_BREAK_SETTING_MASK;
+@@ -822,7 +828,7 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape, DocInfoError> {
+ 
+     Ok(ParaShape {
+         hwpx_text_direction: crate::model::style::ParagraphTextDirection::from_attr2(attr2),
+-        suppress_line_numbers: false,
++        suppress_line_numbers,
+         raw_data: None,
+         attr1,
+         margin_left,
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index 2bffdae..acae605 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -349,7 +349,12 @@ fn parse_master_page_start(e: &quick_xml::events::BytesStart, master_page: &mut
+                 page_duplicate = Some(duplicate);
+                 master_page.overlap = duplicate;
+             }
+-            b"pageNumber" => master_page.hwpx_page_number = Some(parse_u16(&attr)),
++            // [Jueony] Hangul 2024 writes 구역 임의 쪽 as the page × 65536 + 1 (measured 2026-12-20).
++            b"pageNumber" => {
++                let number = attr_str(&attr).parse::<u32>().unwrap_or(0);
++                let page = if number > 0xffff { number >> 16 } else { number };
++                master_page.hwpx_page_number = u16::try_from(page).ok();
++            }
+             // 표지(첫 쪽) 전용 바탕쪽. serializer 는 방출하나 종전엔 미독 →
+             // pageFront="1" 바탕쪽이 왕복 시 "0" 으로 적용 범위가 바뀌었다.
+             b"pageFront" => master_page.page_front = attr_str(&attr) != "0",
+@@ -393,23 +398,7 @@ fn parse_master_page_sub_list(e: &quick_xml::events::BytesStart, master_page: &m
+ }
+ 
+ fn build_hwpx_master_page_list_header(master_page: &MasterPage) -> Vec<u8> {
+-    let mut bytes = Vec::with_capacity(34);
+-    bytes.extend_from_slice(&(master_page.paragraphs.len() as u16).to_le_bytes());
+-    bytes.extend_from_slice(&0u32.to_le_bytes());
+-    bytes.extend_from_slice(&0u16.to_le_bytes());
+-    bytes.extend_from_slice(&master_page.text_width.to_le_bytes());
+-    bytes.extend_from_slice(&master_page.text_height.to_le_bytes());
+-    bytes.push(master_page.text_ref);
+-    bytes.push(master_page.num_ref);
+-    // [Jueony] The same bits the HWP reader takes: 맨 위로 보내기, an asked-for overlap and the
+-    // page number of 구역 임의 쪽.
+-    let front = if master_page.page_front { 0x08 } else { 0 };
+-    let overlap = if master_page.is_extension && !master_page.replace_base { 0x10 } else { 0 };
+-    bytes.extend_from_slice(&(master_page.ext_flags | front | overlap).to_le_bytes());
+-    let number = if master_page.is_extension { master_page.hwpx_page_number.unwrap_or(0) } else { 0 };
+-    bytes.extend_from_slice(&number.to_le_bytes());
+-    bytes.extend_from_slice(&[0u8; 12]);
+-    bytes
++    master_page.hwp_list_header()
+ }
+ 
+ // ─── SectionDef / PageDef ───
+@@ -4658,15 +4647,7 @@ fn parse_shape_shadow_attr(e: &quick_xml::events::BytesStart) -> (u32, u32, i32,
+     for attr in e.attributes().flatten() {
+         match attr.key.as_ref().as_bytes() {
+             b"type" => {
+-                shadow_type = match attr_str(&attr).as_str() {
+-                    "NONE" => 0,
+-                    "LEFT_TOP" => 1,
+-                    "RIGHT_TOP" => 2,
+-                    "LEFT_BOTTOM" => 3,
+-                    "RIGHT_BOTTOM" => 4,
+-                    "CENTER" | "INSIDE" | "OUTSIDE" => 5,
+-                    _ => 0,
+-                };
++                shadow_type = crate::model::text_art::shadow_code(&attr_str(&attr));
+             }
+             b"color" => shadow_color = parse_color(&attr),
+             b"offsetX" => shadow_offset_x = parse_i32(&attr),
+@@ -4825,7 +4806,8 @@ fn parse_text_art_attrs(e: &quick_xml::events::BytesStart) -> crate::model::text
+     };
+     for attr in e.attributes().flatten() {
+         if attr.key.as_ref().as_bytes() == b"text" {
+-            art.text = attr_str(&attr);
++            // [Jueony] Hangul 2024 writes a line end as these two signs (measured 2026-12-20).
++            art.text = attr_str(&attr).replace('\u{240d}', "\r").replace('\u{240a}', "\n");
+         }
+     }
+     art
+@@ -4857,7 +4839,7 @@ fn parse_text_art_shadow(e: &quick_xml::events::BytesStart, art: &mut crate::mod
+     let (_, color, x, y, alpha) = parse_shape_shadow_attr(e);
+     for attr in e.attributes().flatten() {
+         if attr.key.as_ref().as_bytes() == b"type" {
+-            art.shadow_type = crate::model::text_art::code_of(&crate::model::text_art::SHADOW_NAMES, &attr_str(&attr));
++            art.shadow_type = crate::model::text_art::shadow_code(&attr_str(&attr));
+         }
+     }
+     art.shadow_color = color;
+@@ -7538,6 +7520,7 @@ fn parse_form_object(
+     let mut buf = Vec::new();
+     // (value, displayText) 쌍으로 보존 — comboBox 항목
+     let mut list_items: Vec<(String, String)> = Vec::new();
++    let mut data_items: Option<String> = None;
+ 
+     loop {
+         match reader.read_event_into(&mut buf) {
+@@ -7545,6 +7528,26 @@ fn parse_form_object(
+                 let cname = ce.name();
+                 let local = local_name(cname.as_ref());
+                 match local {
++                    // [Jueony] Hangul keeps all the items of a list in the object's data and only
++                    // the first one's value in hp:listItem.
++                    b"parameterset" => {}
++                    b"stringParam" if ce.attributes().flatten().any(|attr| {
++                        attr.key.as_ref().as_bytes() == b"name" && attr_str(&attr) == "20298"
++                    }) => {
++                        let mut items = String::new();
++                        let mut tbuf = Vec::new();
++                        loop {
++                            match reader.read_event_into(&mut tbuf) {
++                                Ok(Event::Text(ref t)) => items.push_str(t.as_ref()),
++                                Ok(Event::CData(ref cdata)) => items.push_str(cdata.as_ref()),
++                                Ok(Event::GeneralRef(ref r)) => items.push_str(&decode_xml_general_ref(r)),
++                                Ok(Event::End(_)) | Ok(Event::Eof) | Err(_) => break,
++                                _ => {}
++                            }
++                            tbuf.clear();
++                        }
++                        data_items = Some(items);
++                    }
+                     b"text" => {
+                         // <hp:text> 자식 (edit 컨트롤) — 텍스트 내용 읽기
+                         let mut tbuf = Vec::new();
+@@ -7749,6 +7752,14 @@ fn parse_form_object(
+         buf.clear();
+     }
+ 
++    if let Some(text) = data_items {
++        list_items = text.split('\n').map(|line| {
++            let line = line.trim_end_matches('\r');
++            let (value, display) = line.split_once('\t').unwrap_or((line, ""));
++            (value.to_string(), display.to_string())
++        }).collect();
++    }
++
+     // comboBox 항목 목록(값 + 표시 텍스트)을 properties에 저장
+     if !list_items.is_empty() {
+         for (i, (value, display)) in list_items.iter().enumerate() {
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index 8797346..ad4cd64 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -622,13 +622,6 @@ fn parse_hwp_with_cfb(
+             crate::model::hyperlink_format::decode(&mut doc, &bytes);
+         }
+     }
+-    // [Jueony -zzzzzzd] 줄 번호 settings the section records cannot hold.
+-    if let Some(idx) = doc.extra_streams.iter().position(|(p, _)| p == crate::model::line_number_store::HWP_STREAM) {
+-        let (_, bytes) = doc.extra_streams.remove(idx);
+-        if bytes.len() <= 16 * 1024 * 1024 {
+-            crate::model::line_number_store::decode(&mut doc, &bytes);
+-        }
+-    }
+     // Only the canonical active stream can enter the existing exact decoder.
+     // A valid current owner may coexist with a distinct old passive payload.
+     native_computed_rows::restore(&mut doc, password);
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index e49de36..7c2542d 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -3581,6 +3581,82 @@ fn inline_control_requires_own_line(
+         .then_some((position, height))
+ }
+ 
++/// [Jueony] The lines that objects standing after all the text (글자처럼 취급 pictures, shapes and
++/// equations) begin, as (text start, height): Hangul 2024 moves such an object to the next line when
++/// it is wider than what is left of its line (12-20: a 12000 picture after a word in a 12660
++/// column stands at 15612 under the word's line at 14012). Empty when all of them stay on the last
++/// line of the text, or when the paragraph has no text. Before them comes the height of the objects
++/// that stay on the text's last line.
++#[allow(clippy::too_many_arguments)]
++fn trailing_object_lines(
++    para: &Paragraph,
++    text_chars: &[char],
++    line_breaks: &[LineBreakResult],
++    inline_controls: &[FlowInlineControl],
++    available_width_px: f64,
++    indent_px: f64,
++    reflow_is_first_line: bool,
++    styles: &ResolvedStyleSet,
++    space_metric: SpaceMetric,
++) -> (i32, Vec<(u32, i32)>) {
++    let text_len = text_chars.len();
++    let Some(last) = line_breaks.last().filter(|_| text_len > 0) else { return (0, Vec::new()) };
++    // The end marks of fields and 제목 차례 표시 also take room there, at places only the writer knows.
++    if para.field_ranges.iter().any(|field| field.end_char_idx >= text_len) || para.title_marks.iter().any(|mark| mark.char_idx >= text_len) {
++        return (0, Vec::new());
++    }
++    let places = para.control_text_positions();
++    let trailing: Vec<(u32, Option<(i32, i32)>)> = para
++        .controls
++        .iter()
++        .zip(&places)
++        .filter(|(control, place)| **place >= text_len && control.occupies_ctrl_char_slot())
++        .enumerate()
++        .map(|(slot, (control, _))| {
++            let size = (!matches!(control, Control::Table(_))).then(|| inline_control_size_hwp(control)).flatten();
++            (slot as u32 * crate::model::control::CTRL_CHAR_CODE_UNITS, size)
++        })
++        .collect();
++    if trailing.iter().all(|(_, size)| size.is_none()) {
++        return (0, Vec::new());
++    }
++    let room = |first: bool| {
++        let width = if (indent_px > 0.0 && first) || (indent_px < 0.0 && !first) { available_width_px - indent_px.abs() } else { available_width_px };
++        let width = to_hwp(width.max(1.0));
++        width + line_break_tolerance_hwp(width)
++    };
++    let text: String = text_chars[last.start_idx.min(text_len)..].iter().collect();
++    let mut used = to_hwp(measure_token_width(
++        &ParagraphMetricScope::new(text_chars, styles).with_reflow_slots(text_chars).with_space_metric(space_metric),
++        &text,
++        last.start_idx,
++        &para.char_offsets,
++        &para.char_shapes,
++        styles,
++        0,
++        &[],
++    )) + inline_controls.iter().filter(|control| control.char_position >= last.start_idx).map(|control| control.width_hwp).sum::<i32>();
++    let mut first = reflow_is_first_line && line_breaks.len() == 1;
++    let end = char_index_to_utf16_offset(para, text_len);
++    let mut lines: Vec<(u32, i32)> = Vec::new();
++    let mut staying = 0;
++    for (slot, size) in trailing {
++        let Some((width, height)) = size else { continue };
++        if used > 0 && used.saturating_add(width) > room(first) {
++            lines.push((end + slot, height));
++            used = width;
++            first = false;
++        } else {
++            used = used.saturating_add(width);
++            match lines.last_mut() {
++                Some(line) => line.1 = line.1.max(height),
++                None => staying = staying.max(height),
++            }
++        }
++    }
++    (staying, lines)
++}
++
+ fn char_index_to_utf16_offset(para: &Paragraph, char_index: usize) -> u32 {
+     if let Some(offset) = para.char_offsets.get(char_index) {
+         return *offset;
+@@ -5448,6 +5524,15 @@ fn reflow_line_segs_body(
+             )
+         })
+         .flatten();
++    // [Jueony] The objects after all the text, each on a line of its own when it does not fit in
++    // what is left of the one before.
++    let (trailing_height, trailing_lines) = if split_stale_cell_reflow || edited_tac_table {
++        (0, Vec::new())
++    } else {
++        trailing_object_lines(
++            para, &text_chars, &line_breaks, &inline_controls, available_width_px, indent_px, reflow_is_first_line, styles, reflow_space_metric,
++        )
++    };
+     let mut floating_anchors = floating_anchor_char_font_sizes(para, styles);
+     // [Jueony -zzzzzh] The section and column definitions also count with their own shape.
+     floating_anchors.extend(definition_mark_font_sizes(para, styles));
+@@ -5519,6 +5604,18 @@ fn reflow_line_segs_body(
+             apply_inline_control_line_height(&mut control_seg, height_hwp, styles.layout_switches.object_on_baseline);
+             new_line_segs.push(control_seg);
+         }
++        if line_idx + 1 == line_breaks.len() {
++            if trailing_height > 0 && !(inline_controls.is_empty() && trailing_lines.is_empty()) {
++                if let Some(text_line) = new_line_segs.last_mut() {
++                    apply_inline_control_line_height(text_line, trailing_height, styles.layout_switches.object_on_baseline);
++                }
++            }
++            for &(text_start, height_hwp) in &trailing_lines {
++                let mut object_seg = make_line_seg(text_start, fs);
++                apply_inline_control_line_height(&mut object_seg, height_hwp, styles.layout_switches.object_on_baseline);
++                new_line_segs.push(object_seg);
++            }
++        }
+     }
+ 
+     if new_line_segs.is_empty() {
+@@ -5528,7 +5625,7 @@ fn reflow_line_segs_body(
+         ));
+     }
+ 
+-    if forced_inline_line.is_none() && inline_controls.is_empty() {
++    if forced_inline_line.is_none() && inline_controls.is_empty() && trailing_lines.is_empty() {
+         for &(position, _, height_hwp) in &occupied_controls {
+             // 명시적 개행으로 정해진 개체 줄에 높이를 싣는다. 최초 줄에 일괄
+             // 적용하면 표 앞 제목이 표 줄로 오인되어 표 뒤로 재배치된다.
+@@ -5777,10 +5874,21 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+             && !is_ignored(pi)
+             && prev_stored_bound.is_some_and(|bound| current_start < bound);
+ 
++        // [Jueony] The edited paragraph right under a table that took the empty line of its own
++        // paragraph stands at the table's bottom, not after that line, as Hangul 2024 keeps it
++        // when text is typed there (12-20: 9212 under a table of 4412 at 4800).
++        let stands_under_table = pi == start_para && !is_ignored(pi) && prev_idx.is_some_and(|pp| {
++            let host = &paragraphs[pp];
++            let before = styles.para_styles.get(host.para_shape_id as usize).map_or(0, |style| px_to_hwpunit(style.spacing_before, dpi));
++            let Some(line) = host.line_segs.first() else { return false };
++            empty_line_taken_into_own_floats(host, before, line.line_height, &styles.layout_switches)
++                && own_float_band_hu(host, line.vertical_pos - before, &styles.layout_switches, true)
++                    .is_some_and(|((_, bottom), _)| bottom == current_start)
++        });
+         let delta = if parallel_column_start {
+             // [Jueony] 평행 다단의 단 나누기 — 줄 위치 0 에서 다시 센다.
+             -current_start
+-        } else if is_reset {
++        } else if is_reset || stands_under_table {
+             // 단/쪽 리셋 경계 — 저장 좌표 유지.
+             0
+         } else if para_modified || prev_modified {
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 7a446e3..17498dc 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -764,7 +764,7 @@ impl FormObjectNode {
+         }
+         if form.form_type == crate::model::control::FormType::ScrollBar {
+             let number = |key: &str, default: i32| form.properties.get(key).and_then(|v| v.parse::<i32>().ok()).unwrap_or(default);
+-            let sideways = form.properties.get("Type").is_some_and(|kind| kind == "1" || kind == "HORIZONTAL");
++            let sideways = form.properties.get("Type").is_some_and(|kind| kind == "0" || kind == "HORIZONTAL");
+             return Some(format!("{} {} {} {}", u8::from(sideways), number("Min", 0), number("Max", 100), number("Page", 0)));
+         }
+         if form.form_type != crate::model::control::FormType::Edit {
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index 1cc6cf7..577f853 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -123,7 +123,7 @@ fn serialize_section_inner(section: &Section, version: Option<u32>) -> Vec<u8> {
+     let first_para_with_secd =
+         without_stale_master_page_lists(section.paragraphs.first(), first_para_with_secd);
+     for (i, para) in section.paragraphs.iter().enumerate() {
+-        let is_last = i == para_count - 1 && !has_memo_tail;
++        let is_last = i == para_count - 1;
+         let para_ref = if i == 0 {
+             first_para_with_secd.as_ref().unwrap_or(para)
+         } else {
+@@ -131,10 +131,12 @@ fn serialize_section_inner(section: &Section, version: Option<u32>) -> Vec<u8> {
+         };
+         serialize_paragraph_with_msb(para_ref, 0, is_last, &mut records);
+     }
++    // [Jueony] In this order: Hangul 2024 shows an empty document when the memos come first
++    // (measured 2026-12-20).
++    serialize_master_page_tail(section, &mut records);
+     if has_memo_tail {
+-        serialize_memo_tail(section, &memo_lists, &mut records);
++        serialize_memo_tail(&memo_lists, &mut records);
+     }
+-    serialize_master_page_tail(section, &mut records);
+     // 변경추적 병합 문단 여부(UINT16)는 5.0.3.2부터 존재한다. 재귀로 생성한
+     // 머리말·꼬리말·셀 문단도 같은 출력 버전을 따른다. 보존된 24바이트 이상의
+     // 헤더는 건드리지 않으며, 원본 스트림 재사용은 위에서 이미 반환했다.
+@@ -239,7 +241,6 @@ fn collect_memo_lists(section: &Section) -> Vec<(u32, Vec<Paragraph>)> {
+ }
+ 
+ fn serialize_memo_tail(
+-    section: &Section,
+     memo_lists: &[(u32, Vec<Paragraph>)],
+     records: &mut Vec<Record>,
+ ) {
+@@ -247,42 +248,8 @@ fn serialize_memo_tail(
+         return;
+     }
+ 
+-    // HWP5 spec: 메모 관련 정보는 마지막 구역 끝에 문단 리스트 형태로 저장된다.
+-    // 한컴 저장본은 마지막 본문 문단의 조판 속성을 복제한 빈 root 문단 아래에
+-    // MEMO_LIST, LIST_HEADER, 메모 본문 문단을 순서대로 둔다.
+-    let last_para = section.paragraphs.last();
+-    let mut root = Paragraph {
+-        char_count: 1,
+-        para_shape_id: last_para.map_or(0, |p| p.para_shape_id),
+-        style_id: last_para.map_or(0, |p| p.style_id),
+-        char_shapes: last_para
+-            .and_then(|p| p.char_shapes.first().cloned())
+-            .map(|mut cs| {
+-                cs.start_pos = 0;
+-                vec![cs]
+-            })
+-            .unwrap_or_else(|| {
+-                vec![CharShapeRef {
+-                    start_pos: 0,
+-                    char_shape_id: 0,
+-                }]
+-            }),
+-        line_segs: last_para
+-            .map(|p| p.serializable_line_segs().to_vec())
+-            .filter(|segs| !segs.is_empty())
+-            .unwrap_or_else(|| Paragraph::new_empty().line_segs),
+-        raw_header_extra: vec![0; 12],
+-        ..Default::default()
+-    };
+-    for seg in &mut root.line_segs {
+-        seg.vertical_pos = seg
+-            .vertical_pos
+-            .saturating_add(seg.line_height)
+-            .saturating_add(seg.line_spacing);
+-    }
+-    root.has_para_text = false;
+-    serialize_paragraph_with_msb(&root, 0, true, records);
+-
++    // [Jueony] Hangul 2024 puts them under the last body paragraph (measured 2026-12-20); a blank
++    // paragraph made for them would show as one more line in Hangul.
+     for (memo_index, paragraphs) in memo_lists {
+         records.push(Record {
+             tag_id: tags::HWPTAG_MEMO_LIST,
+@@ -983,7 +950,10 @@ fn serialize_para_text(para: &Paragraph) -> ParaTextResult {
+                 // placeholder 를 만들지 않으므로, 여기 포함하면 미주 앞의 진짜 공백을
+                 // placeholder 로 오인해 컨트롤로 덮어쓴다 (SO-SUEOP.hwp 문단 238:
+                 // 공백 12개 -> 11개, 뒤 텍스트가 한 칸 당겨짐).
+-                ' ' if !object_only => {
++                // The space of an automatic number right behind the gap at the paragraph's start (the
++                // section and column definitions) is one too: the number is the next control, and a
++                // real space would have the number's own space right after it.
++                ' ' if !object_only || i == 0 => {
+                     matches!(control_char_code_and_id(&para.controls[ctrl_idx]).0, 0x0012)
+                 }
+                 _ => false,
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 59ded7d..6903622 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -240,19 +240,17 @@ fn serialize_hwp_inner(
+     if let Some(bytes) = crate::model::hyperlink_format::encode(doc) {
+         extra_streams.push((crate::model::hyperlink_format::HWP_STREAM.into(), bytes));
+     }
+-    extra_streams.retain(|(path, _)| path != crate::model::line_number_store::HWP_STREAM);
+-    if let Some(bytes) = crate::model::line_number_store::encode(doc) {
+-        extra_streams.push((crate::model::line_number_store::HWP_STREAM.into(), bytes));
+-    }
+     crate::model::opaque_native_row_archive::prepare_native(doc,password,&mut extra_streams)
+         .map_err(SerializeError::CfbError)?;
+     super::native_computed_rows::append(doc, &header_bytes, &doc_info_bytes, &section_bytes_list, password, &mut extra_streams, &mut content_loss);
+     // [Jueony -zzzzzzm] A document with tracked changes keeps its body in ViewText; BodyText holds
+-    // a stand-in with each section's first paragraph and definitions, as Hangul writes it. One
+-    // with a password keeps the whole body in BodyText, which is what its reader opens.
++    // the final text, every change applied and no mark left, as Hangul 2024 writes it (measured
++    // 2026-12-20). One with a password keeps the whole body in BodyText, which is what its reader opens.
+     let stand_ins = if doc.saves_track_changes() && password.is_none() {
+-        let stand_ins = doc.sections.iter().map(|section| {
+-            let stand_in = track_change_stand_in(section);
++        let finished = crate::document_core::track_changes::final_sections(doc);
++        let stand_ins = doc.sections.iter().enumerate().map(|(index, section)| {
++            let stand_in = finished.as_ref().and_then(|sections| sections.get(index)).cloned()
++                .unwrap_or_else(|| track_change_stand_in(section));
+             serialize_section_for_version(&stand_in, output_version)
+         }).collect::<Vec<_>>();
+         (stand_ins.len() == section_bytes_list.len()).then_some(stand_ins)
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index 7d8aab4..a8e1a17 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -341,8 +341,8 @@ fn serialize_section_def(
+     // flags bit 20-21은 동기화하지 않는다. HWP5는 page_num_type을 별도 필드로
+     // 갖지 않고 flags bit 20-21로만 표현하므로, 여기서 반영하지 않으면 HWPX
+     // 출처 문서를 HWP5로 저장할 때 홀/짝 쪽번호 시작 설정이 유실된다.
+-    let flags = (sd.flags & !0x0037_0000) | (((sd.page_num_type as u32) & 0x03) << 20)
+-        | (((sd.text_direction as u32) & 0x07) << 16);
++    let flags = (sd.flags & !0x0037_0000) | (((sd.page_num_type as u32) & 0x03) << 20);
++    let flags = crate::model::line_number_store::write_flags(sd, flags);
+     w.write_u32(flags).unwrap();
+     w.write_i16(sd.column_spacing).unwrap();
+     w.write_i16(sd.line_grid).unwrap();
+@@ -358,11 +358,13 @@ fn serialize_section_def(
+     // 한컴 정답지는 26 byte payload + 8 byte zero (확장 영역) = 34 byte payload + 4 byte ctrl_id = 38 byte CTRL_HEADER.
+     // 원본 추가 바이트 복원 (라운드트립용)
+     if !sd.raw_ctrl_extra.is_empty() {
+-        w.write_bytes(&crate::model::line_number_store::write_tail(sd, &sd.raw_ctrl_extra)).unwrap();
++        let tail = crate::model::line_number_store::write_tail(sd, &sd.raw_ctrl_extra);
++        w.write_bytes(&crate::model::line_number_store::write_direction(sd, tail)).unwrap();
+     } else {
+         // HWPX 출처: 한컴 default 10 byte (Language 0 + zero 8): 대표Language = 0 (Application 지정)
+         // 과 추가 zero padding (관찰된 한컴 정답지 패턴). 줄 번호가 있으면 그 자리까지 쓴다.
+-        w.write_bytes(&crate::model::line_number_store::write_tail(sd, &[0u8; 10])).unwrap();
++        let tail = crate::model::line_number_store::write_tail(sd, &[0u8; 10]);
++        w.write_bytes(&crate::model::line_number_store::write_direction(sd, tail)).unwrap();
+     }
+ 
+     records.push(make_ctrl_record(
+@@ -467,17 +469,7 @@ pub(crate) fn serialize_master_page(
+     let data = if !master_page.raw_list_header.is_empty() {
+         master_page.raw_list_header.clone()
+     } else {
+-        let ext_flags =
+-            u16::from(master_page.overlap) | if master_page.is_extension { 0x02 } else { 0 };
+-        build_header_footer_list_header(
+-            master_page.paragraphs.len() as u16,
+-            0,
+-            master_page.text_width,
+-            master_page.text_height,
+-            master_page.text_ref,
+-            master_page.num_ref,
+-            ext_flags,
+-        )
++        master_page.hwp_list_header()
+     };
+ 
+     records.push(Record {
+@@ -3503,7 +3495,7 @@ fn build_type_set(form: &FormObject) -> (&'static str, String) {
+                 prop_int(form, "Max", 100),
+                 prop_int(form, "Page", 0),
+                 form.value,
+-                prop_int(form, "Type", 0),
++                form.properties.get("Type").map_or(1, |kind| i64::from(kind != "0" && kind != "HORIZONTAL")),
+             ),
+         ),
+     }
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index bfae8c4..47410ac 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -155,7 +155,11 @@ pub fn serialize_doc_info(doc_info: &DocInfo, doc_props: &DocProperties) -> Vec<
+     }
+ 
+     // 미지원 레코드 원본 보존
+-    for record in &doc_info.extra_records {
++    // [Jueony] 메모 모양 comes right after the styles, as the mapping table counts it: Hangul 2024
++    // shows an empty document when it stands after the other records (measured 2026-12-20).
++    let is_memo_shape = |record: &&crate::model::document::RawRecord| record.tag_id == tags::HWPTAG_MEMO_SHAPE;
++    let (memo_shapes, others): (Vec<_>, Vec<_>) = doc_info.extra_records.iter().partition(is_memo_shape);
++    for record in memo_shapes.into_iter().chain(others) {
+         stream.extend(write_record(record.tag_id, record.level, &record.data));
+     }
+ 
+@@ -894,6 +898,7 @@ pub fn serialize_para_shape(ps: &ParaShape) -> Vec<u8> {
+     let attr2 = ps.hwpx_text_direction.as_ref()
+         .and_then(|direction| direction.encode_attr2(ps.attr2))
+         .unwrap_or(ps.attr2);
++    let attr2 = if ps.suppress_line_numbers { attr2 | crate::model::line_number_store::SKIPPED } else { attr2 };
+     w.write_u32(attr2).unwrap();
+     // 속성3 - 줄 간격 종류 확장 (5.0.2.5 이상)
+     w.write_u32(ps.attr3).unwrap();
+diff --git a/src/serializer/form_items.rs b/src/serializer/form_items.rs
+index cf13655..310189d 100644
+--- a/src/serializer/form_items.rs
++++ b/src/serializer/form_items.rs
+@@ -11,7 +11,8 @@ const SET: u16 = 0x021b;
+ const ITEMS: u16 = 0x4f4a;
+ const TEXT: u16 = 1;
+ 
+-pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
++/// A line for each item, its value and its shown text parted by a tab.
++pub(crate) fn lines(form: &FormObject) -> Option<String> {
+     let mut lines = Vec::new();
+     for index in 0.. {
+         let Some(value) = form.properties.get(&format!("listItem{index}")) else { break };
+@@ -21,7 +22,11 @@ pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
+     if lines.iter().all(|line| line == "\t") {
+         return None;
+     }
+-    let text: Vec<u16> = lines.join("\n").encode_utf16().collect();
++    Some(lines.join("\n"))
++}
++
++pub(crate) fn write(form: &FormObject) -> Option<Vec<u8>> {
++    let text: Vec<u16> = lines(form)?.encode_utf16().collect();
+     let length = u16::try_from(text.len()).ok()?;
+     let mut data = Vec::with_capacity(12 + text.len() * 2);
+     data.extend_from_slice(&SET.to_le_bytes());
+@@ -56,7 +61,7 @@ fn names(key: &str) -> &'static [&'static str] {
+         "ScrollBars" => &["NONE", "VERTICAL", "HORIZONTAL", "BOTH"],
+         "TabKeyBehavior" => &["NEXT_OBJECT", "INSERT_TAB"],
+         "AlignText" => &["LEFT", "CENTER", "RIGHT"],
+-        "Type" => &["VERTICAL", "HORIZONTAL"],
++        "Type" => &["HORIZONTAL", "VERTICAL"],
+         _ => &[],
+     }
+ }
+diff --git a/src/serializer/hwpx/field.rs b/src/serializer/hwpx/field.rs
+index f3fd6cf..3636ff8 100644
+--- a/src/serializer/hwpx/field.rs
++++ b/src/serializer/hwpx/field.rs
+@@ -48,7 +48,7 @@ pub fn field_begin_open_tag(field: &Field) -> String {
+             ft,
+             name,
+             bool01(field.is_editable_in_form()),
+-            bool01(field.is_dirty()),
++            bool01(is_dirty(field)),
+             fieldid,
+         ),
+         None => format!(
+@@ -57,7 +57,7 @@ pub fn field_begin_open_tag(field: &Field) -> String {
+             ft,
+             name,
+             bool01(field.is_editable_in_form()),
+-            bool01(field.is_dirty()),
++            bool01(is_dirty(field)),
+         ),
+     }
+ }
+@@ -72,6 +72,11 @@ fn xml_escape_attr(s: &str) -> String {
+         .replace('"', "&quot;")
+ }
+ 
++/// [Jueony] Hangul 2024 marks every memo so.
++fn is_dirty(field: &Field) -> bool {
++    field.is_dirty() || field.field_type == FieldType::Memo
++}
++
+ /// `<hp:fieldBegin>` — 필드 시작 마커 (자식 없는 경우 자기닫힘).
+ ///
+ /// HWPX 필드는 텍스트 흐름 안에서 `<hp:fieldBegin>` ~ 텍스트 ~ `<hp:fieldEnd>` 쌍으로 표현된다.
+@@ -80,7 +85,7 @@ pub fn write_field_begin<W: Write>(w: &mut Writer<W>, field: &Field) -> Result<(
+     let ft = field_type_attr(field);
+     let fieldid_str = field.instance_id.map(|v| v.to_string());
+     let editable_str = bool01(field.is_editable_in_form());
+-    let dirty_str = bool01(field.is_dirty());
++    let dirty_str = bool01(is_dirty(field));
+     match &fieldid_str {
+         Some(fieldid_str) => empty_tag(
+             w,
+diff --git a/src/serializer/hwpx/form.rs b/src/serializer/hwpx/form.rs
+index 85d406b..3693cee 100644
+--- a/src/serializer/hwpx/form.rs
++++ b/src/serializer/hwpx/form.rs
+@@ -176,6 +176,14 @@ pub fn write_form<W: Write>(w: &mut Writer<W>, form: &FormObject) -> Result<(),
+ 
+     match form.form_type {
+         FormType::ComboBox | FormType::ListBox => {
++            // [Jueony] Hangul 2024 reads the items from the object's data (measured 2026-12-20).
++            if let Some(items) = crate::serializer::form_items::lines(form) {
++                start_tag_attrs(w, "hp:parameterset", &[("cnt", "1"), ("name", "539")])?;
++                start_tag_attrs(w, "hp:stringParam", &[("name", "20298")])?;
++                text(w, &items)?;
++                end_tag(w, "hp:stringParam")?;
++                end_tag(w, "hp:parameterset")?;
++            }
+             for (i, item) in combo_items(form).into_iter().enumerate() {
+                 let display_key = format!("listItemDisplay{}", i);
+                 let display = prop(form, &display_key, "");
+diff --git a/src/serializer/hwpx/master_page.rs b/src/serializer/hwpx/master_page.rs
+index 4b5ca70..cbafe87 100644
+--- a/src/serializer/hwpx/master_page.rs
++++ b/src/serializer/hwpx/master_page.rs
+@@ -86,7 +86,8 @@ pub fn render_master_page_xml(mp: &MasterPage, id: &str, ctx: &mut SerializeCont
+         xmlns = XMLNS,
+         id = id,
+         ty = master_page_type_str(mp),
+-        pn = mp.hwpx_page_number.unwrap_or(0),
++        // [Jueony] As Hangul 2024 writes it (measured 2026-12-20).
++        pn = mp.hwpx_page_number.map_or(0, |page| if page > 0 { u32::from(page) << 16 | 1 } else { 0 }),
+         pd = page_duplicate_str(mp),
+         pf = mp.page_front as u8,
+         td = if mp.text_direction == 1 {
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index 49e9e55..0434bac 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -1190,14 +1190,7 @@ pub(crate) fn write_shadow<W: Write>(
+ ) -> Result<(), SerializeError> {
+     // Omitting all-zero NONE does not preserve black: Hancom 2024 supplies
+     // its own inactive default (#B2B2B2). Preserve the explicit model tuple.
+-    let ty = match d.shadow_type {
+-        1 => "LEFT_TOP",
+-        2 => "RIGHT_TOP",
+-        3 => "LEFT_BOTTOM",
+-        4 => "RIGHT_BOTTOM",
+-        5 => "CENTER",
+-        _ => "NONE",
+-    };
++    let ty = crate::model::text_art::name_of(&crate::model::text_art::SHADOW_NAMES, d.shadow_type);
+     let color = color_to_hex(d.shadow_color);
+     let ox = d.shadow_offset_x.to_string();
+     let oy = d.shadow_offset_y.to_string();
+@@ -1852,7 +1845,7 @@ mod tests {
+ 
+     #[test]
+     fn g046_nonzero_shadow_mapping_and_payload_are_unchanged() {
+-        for (kind, name) in [(0, "NONE"), (1, "LEFT_TOP"), (2, "RIGHT_TOP"), (3, "LEFT_BOTTOM"), (4, "RIGHT_BOTTOM"), (5, "CENTER")] {
++        for (kind, name) in [(0, "NONE"), (1, "PARELLEL_LEFTTOP"), (2, "PARELLEL_RIGHTTOP"), (3, "PARELLEL_LEFTBOTTOM"), (4, "PARELLEL_RIGHTBOTTOM"), (14, "SCALE_ENLARGE")] {
+             let drawing = DrawingObjAttr { shadow_type: kind, shadow_color: 0x00332211, shadow_offset_x: 123, shadow_offset_y: -456, shadow_alpha: 73, ..Default::default() };
+             assert_eq!(g046_shadow_xml(&drawing), format!(r##"<hp:shadow type="{}" color="#112233" offsetX="123" offsetY="-456" alpha="73"/>"##, name));
+         }
+diff --git a/src/serializer/picture_effects.rs b/src/serializer/picture_effects.rs
+index 2d18924..74aba11 100644
+--- a/src/serializer/picture_effects.rs
++++ b/src/serializer/picture_effects.rs
+@@ -44,7 +44,8 @@ impl Reader<'_> {
+         if self.int()? != 0 {
+             return None;
+         }
+-        let [r, g, b, _] = self.word()?;
++        // Blue first (measured 2026-12-20).
++        let [b, g, r, _] = self.word()?;
+         // 색 변형(밝게·어둡게 등)은 종류와 값의 짝이다.
+         if self.int()? != 0 {
+             return None;
+@@ -154,7 +155,7 @@ pub(crate) fn encode(effects: &PictureEffects) -> Vec<u8> {
+     fn color(out: &mut Vec<u8>, value: Option<&EffectColor>) {
+         let [r, g, b] = color_rgb(value);
+         int(out, 0);
+-        out.extend_from_slice(&[r, g, b, 0]);
++        out.extend_from_slice(&[b, g, r, 0]);
+         int(out, 0);
+     }
+     let kinds = u32::from(effects.shadow.is_some())

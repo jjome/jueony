@@ -450,6 +450,8 @@ pub(crate) const PREVIEW_IMAGE: u16 = 3109;
 pub(crate) const CRISP_TEXT: u16 = 3304;
 /// 마우스로 두 번 누르기 한 곳에 입력 가능: a double click below the text types from that line.
 pub(crate) const CLICK_TYPE: u16 = 3016;
+/// RTL 언어 글자 방향 변경 옵션 표시: the 서식 menu offers 왼쪽에서 오른쪽 and 오른쪽에서 왼쪽.
+pub(crate) const RTL_DIRECTION: u16 = 3022;
 /// 편집 영역에서 마우스로 가리키면 설명 표시: a link shows its address while the pointer rests on it.
 pub(crate) const POINTER_TIPS: u16 = 3707;
 /// 세로 눈금자에 문단 시작/끝 기호 표시: the vertical ruler brackets the caret's paragraph.
@@ -525,8 +527,8 @@ pub(crate) fn update_preferences(ticks: &[(u16, bool)], texts: &[(u16, String)])
 }
 
 /// Each kept choice with its state before the user saves one, as Hangul starts.
-pub(crate) const PREFERENCES: [(u16, bool); 42] = [
-    (BACKGROUND_SAVE, false), (KEEP_FINE_PICTURES, false), (EASY_HELP, false), (PASTE_BUTTON, false), (SCRIPT_CONFIRM, false), (PRIVACY_ON_SAVE, false), (INPUT_LANGUAGE, false),
+pub(crate) const PREFERENCES: [(u16, bool); 43] = [
+    (RTL_DIRECTION, false), (BACKGROUND_SAVE, false), (KEEP_FINE_PICTURES, false), (EASY_HELP, false), (PASTE_BUTTON, false), (SCRIPT_CONFIRM, false), (PRIVACY_ON_SAVE, false), (INPUT_LANGUAGE, false),
     (COMPRESS, true), (REMOVE_PERSONAL, false),
     (SHOW_RECENT, true), (TABLE_TAB, true), (CONFIRM_QUIT, false), (TITLE_PATH, false), (BACKUP, false), (OPEN_AT_START, false),
     (TOOLTIPS, true), (INSERT_LOCK, false), (OUTLINE_STYLE, true), (RECENT_TEMP, true), (TEMP_SAVE_NOTICE, false), (LINK_UNDERLINE, true), (NEW_SAVE_PASSWORD, false), (CRISP_TEXT, false), (CLICK_TYPE, false), (SIM_SAVE, false), (POINTER_TIPS, true), (RULER_PARAGRAPH, false), (OBJECT_TIPS, true), (FONT_PREVIEW, true), (FINAL_COPY, false), (HTML_TYPE, false), (TEXT_BY_PARAGRAPH, false), (TEXT_KEEP_LINES, false), (HTML_WITH_SOURCE, false), (HTML_PASTE_CHOSEN, false), (FONT_WARNING, true), (OFFICE_FONTS_FIRST, false), (PREVIEW_IMAGE, false), (PARTIAL_OBJECT_SELECT, false), (ALL_OFFICE, false), (ENGLISH_REPRESENTATIVE, true), (OBJECT_PASTE_AS_PICTURE, false),

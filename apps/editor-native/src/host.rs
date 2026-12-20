@@ -554,6 +554,17 @@ impl Host {
         self.editing.set_paragraph_breaking(doc, version, paragraph, breaking)
     }
 
+    pub(crate) fn paragraph_rtl(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        self.editing.paragraph_rtl(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_rtl(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, rtl: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_rtl(doc, version, paragraph, rtl)
+    }
+
     pub(crate) fn paragraph_options(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
         self.editing.paragraph_options(self.current_document(version)?, paragraph)
     }

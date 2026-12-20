@@ -306,7 +306,7 @@ impl CustomizeDialog {
     fn own_holder(&self, keys: Keys) -> Option<String> {
         (0..MENU_COUNT).flat_map(|menu| menu_items(menu).iter()).find_map(|(command, title)| {
             let title = unsafe { title.to_string() }.ok()?;
-            (Keys::parse(title.split_once('\t')?.1) == Some(keys)).then(|| data::item_name(*command as u16))
+            title.split_once('\t')?.1.split(" / ").any(|own| Keys::parse(own) == Some(keys)).then(|| data::item_name(*command as u16))
         }).or_else(|| (self.built_in)(keys))
     }
 

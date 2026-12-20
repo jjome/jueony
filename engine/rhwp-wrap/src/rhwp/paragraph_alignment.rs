@@ -2482,6 +2482,49 @@ impl EngineDocument {
         })
     }
 
+    /// Whether a body paragraph is written from right to left.
+    pub(crate) fn body_paragraph_rtl(&self, target: BodyParagraph) -> Result<bool, EditDocumentError> {
+        directed_shape(&self.core, target).map(|shape| shape.hwpx_text_direction == Some(ParagraphTextDirection::Rtl))
+    }
+
+    /// Makes a body paragraph run from right to left, or takes that away again. The direction is kept
+    /// in both formats; the lines are still laid out from the left.
+    pub(crate) fn set_body_paragraph_rtl(&mut self, target: BodyParagraph, rtl: bool) -> Result<AppliedEdit, EditDocumentError> {
+        if self.body_paragraph_rtl(target)? == rtl {
+            return Ok(applied(target, false));
+        }
+        let current = directed_shape(&self.core, target)?;
+        let original = &self.core.document().sections[target.section];
+        if !raw_shape_can_rebuild(current) || !raw_section_can_rebuild(original, &copy_section_model(original)) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut desired = current.clone();
+        desired.raw_data = None;
+        // HWP keeps the direction in two bits of the second attribute; neither is left to right.
+        desired.attr2 &= !0x0c;
+        desired.hwpx_text_direction = None;
+        if rtl {
+            let direction = ParagraphTextDirection::Rtl;
+            desired.attr2 = direction.encode_attr2(desired.attr2).ok_or(EditDocumentError::UnsupportedContent)?;
+            desired.hwpx_text_direction = Some(direction);
+        }
+        self.atomic_edit(|core| {
+            let info = &mut core.document_mut().doc_info;
+            let index = info.para_shapes.iter().position(|shape| shape == &desired).unwrap_or(info.para_shapes.len());
+            let id = u16::try_from(index).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            if index == info.para_shapes.len() {
+                info.para_shapes.push(desired);
+                info.raw_stream_dirty = true;
+            }
+            core.set_para_shape_id_native(target.section, target.paragraph, id).map_err(|_| EditDocumentError::EditFailed)?;
+            match directed_shape(core, target) {
+                Ok(shape) if (shape.hwpx_text_direction == Some(ParagraphTextDirection::Rtl)) == rtl => Ok(()),
+                _ => Err(EditDocumentError::EditFailed),
+            }
+        })?;
+        Ok(applied(target, true))
+    }
+
     /// 문단 모양's 확장 settings of a body paragraph.
     pub(crate) fn body_paragraph_options(&self, target: BodyParagraph) -> Result<ParagraphOptions, EditDocumentError> {
         let (_, shape) = supported_shape(&self.core, target)?;
@@ -3398,6 +3441,21 @@ fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &
         return Err(EditDocumentError::UnsupportedContent);
     }
     Ok((paragraph.para_shape_id, shape))
+}
+
+/// The shape of a paragraph whose direction can be read and changed: [`supported_shape`] refuses one
+/// that already runs from right to left.
+fn directed_shape(core: &DocumentCore, target: BodyParagraph) -> Result<&ParaShape, EditDocumentError> {
+    let paragraph = super::formattable_paragraph(core, target)?;
+    let document = core.document();
+    let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+        .ok_or(EditDocumentError::UnsupportedContent)?;
+    if document.header.distribution || document.header.encrypted
+        || matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Unknown(_)))
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(shape)
 }
 
 pub(super) fn raw_shape_can_rebuild(shape: &ParaShape) -> bool {
@@ -5919,6 +5977,27 @@ mod breaking_tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.body_paragraph_breaking(first).unwrap(), wanted, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn a_paragraph_turns_right_to_left_and_back_and_survives_saving() {
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 },
+            replacement: "\u{05e9}\u{05dc}\u{05d5}\u{05dd} abc",
+        }).unwrap();
+        assert!(!document.body_paragraph_rtl(first).unwrap());
+        assert!(!document.set_body_paragraph_rtl(first, false).unwrap().changed);
+        assert!(document.set_body_paragraph_rtl(first, true).unwrap().changed);
+        assert!(document.body_paragraph_rtl(first).unwrap());
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut reopened = crate::open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.body_paragraph_rtl(first).unwrap(), "{format:?}");
+            assert!(reopened.set_body_paragraph_rtl(first, false).unwrap().changed, "{format:?}");
+            let plain = crate::open_document(&reopened.encode(format).unwrap()).unwrap();
+            assert!(!plain.body_paragraph_rtl(first).unwrap(), "{format:?}");
         }
     }
 

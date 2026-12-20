@@ -434,7 +434,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(97, A::Format, "문단 모양", "Alt+T", X::Document,
         &[M::ParagraphShapeDialog, M::ParagraphFirstLineIndent, M::ParagraphSpacingAfter, M::ParagraphTabs,
             M::ParagraphSolidBackground, M::ParagraphSolidBorder, M::SingleLineInput, M::KeepWithNextParagraph, M::ProtectParagraph,
-            M::InsertLineTabs, M::RemoveLineTabs], "Alt+T / 서식 탭", C::Editable, V::Full,
+            M::InsertLineTabs, M::RemoveLineTabs, M::ParagraphLeftToRight, M::ParagraphRightToLeft], "Alt+T / 서식 탭", C::Editable, V::Full,
         "문단 모양 창에서 확장, 탭 설정, 테두리/배경도 바꾼다. 한 줄로 입력·다음 문단과 함께·문단 보호는 바로 켜고 끈다."),
     mapped(98, A::Format, "스타일", "F6", X::Document,
         &[M::ParagraphStyle, M::ParagraphStyleRename, M::ParagraphStyleCreate, M::CharacterStyle, M::CharacterStyleCreate,

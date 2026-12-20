@@ -1933,6 +1933,14 @@ impl DocumentEngine for RhwpWrap {
         }).map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_rtl(&self, document: &Document, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        document.body_paragraph_rtl(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_rtl(&self, document: &mut Document, paragraph: Paragraph, rtl: bool) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_rtl(body_paragraph(paragraph), rtl).map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_options(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
         document.body_paragraph_options(body_paragraph(paragraph)).map(|options| ParagraphOptions {
             kind: options.kind,

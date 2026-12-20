@@ -4569,6 +4569,16 @@ impl Document {
         self.inner.set_body_paragraph_breaking(paragraph, breaking)
     }
 
+    /// Whether a body paragraph is written from right to left.
+    pub fn body_paragraph_rtl(&self, paragraph: BodyParagraph) -> Result<bool, EditDocumentError> {
+        self.inner.body_paragraph_rtl(paragraph)
+    }
+
+    /// Makes a body paragraph run from right to left, or takes that away again.
+    pub fn set_body_paragraph_rtl(&mut self, paragraph: BodyParagraph, rtl: bool) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_rtl(paragraph, rtl)
+    }
+
     /// Reads a body paragraph's 문단 모양 확장 settings.
     pub fn body_paragraph_options(&self, paragraph: BodyParagraph) -> Result<ParagraphOptions, EditDocumentError> {
         self.inner.body_paragraph_options(paragraph)

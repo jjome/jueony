@@ -1097,6 +1097,10 @@ pub(crate) enum MenuCommand {
     TextDirectionSettings = 11003,
     /// 문단 번호 모양 (Ctrl+K,N): 글머리표 및 문단 번호 창을 문단 번호 탭으로 연다.
     NumberBulletDialog = 2533,
+    /// 왼쪽에서 오른쪽 and 오른쪽에서 왼쪽: the direction the caret paragraph is written in. Shown with
+    /// 환경 설정's RTL 언어 글자 방향 변경 옵션 표시.
+    ParagraphLeftToRight = 2534,
+    ParagraphRightToLeft = 2535,
     /// 전체 화면 (Ctrl+G,Z): the title row, menu row and toolbox give way to the document; the
     /// same key or the floating 전체 화면 닫기 button brings them back.
     FullScreen = 2610,
@@ -1463,6 +1467,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SingleLineInput, w!("한 줄로 입력")),
         (MenuCommand::KeepWithNextParagraph, w!("다음 문단과 함께")),
         (MenuCommand::ProtectParagraph, w!("문단 보호")),
+        (MenuCommand::ParagraphLeftToRight, w!("문단 방향: 왼쪽에서 오른쪽")),
+        (MenuCommand::ParagraphRightToLeft, w!("문단 방향: 오른쪽에서 왼쪽")),
         (MenuCommand::ToggleNumbering, w!("문단 번호 적용/해제\tCtrl+Shift+Insert")),
         (MenuCommand::ToggleBullet, w!("글머리표 적용/해제\tCtrl+Shift+Delete")),
         (MenuCommand::TogglePictureBullet, w!("그림 글머리표 적용/해제")),

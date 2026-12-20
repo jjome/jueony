@@ -450,7 +450,7 @@ fn known_number(core: &DocumentCore, object: BodyObjectAddress, leaf: Option<usi
 fn used_numbers(paragraphs: &[Paragraph], frames: &mut u32, own: &mut BTreeSet<u32>) {
     fn in_shape(shape: &ShapeObject, frames: &mut u32, own: &mut BTreeSet<u32>) {
         let (number, frame) = numbers_of(shape);
-        own.insert(number);
+        own.extend([number, frame]);
         *frames = (*frames).max(frame & 0x3FFF_FFFF);
         if let ShapeObject::Group(group) = shape {
             for child in &group.children {
@@ -462,7 +462,7 @@ fn used_numbers(paragraphs: &[Paragraph], frames: &mut u32, own: &mut BTreeSet<u
         match control {
             Control::Shape(shape) => in_shape(shape, frames, own),
             Control::Picture(picture) => {
-                own.insert(picture.instance_id);
+                own.extend([picture.instance_id, picture.common.instance_id]);
                 *frames = (*frames).max(picture.common.instance_id & 0x3FFF_FFFF);
             }
             _ => *frames = (*frames).max(common_of(control).map_or(0, |common| common.instance_id & 0x3FFF_FFFF)),
@@ -500,21 +500,29 @@ fn subject_number(core: &mut DocumentCore, end: ConnectorEnd) -> Option<u32> {
     known_number(core, end.object, end.leaf)
 }
 
-/// Whether the object, or drawing object `leaf` of the group it is, answers to `number` in a
-/// connector.
-fn answers_to(control: &Control, leaf: Option<usize>, number: u32) -> bool {
+/// How well the object, or drawing object `leaf` of the group it is, answers to `number` in a
+/// connector: 2 by its own number or the one its frame's stands for, 1 by its frame's number
+/// itself (an older way of naming it), 0 not at all. Frames numbered one after another make the
+/// second rule name the next object too, so the first one wins.
+fn answers_to(control: &Control, leaf: Option<usize>, number: u32) -> u8 {
     let (own, frame) = match control {
         Control::Shape(shape) => {
-            let Some(shape) = leaf.map_or(Some(shape.as_ref()), |leaf| leaf_of(shape, leaf)) else { return false };
+            let Some(shape) = leaf.map_or(Some(shape.as_ref()), |leaf| leaf_of(shape, leaf)) else { return 0 };
             if matches!(shape, ShapeObject::Line(_)) {
-                return false;
+                return 0;
             }
             numbers_of(shape)
         }
         Control::Picture(picture) if leaf.is_none() => (picture.instance_id, picture.common.instance_id),
-        _ => return false,
+        _ => return 0,
     };
-    number != 0 && (own == number || (frame != 0 && (frame == number || (frame & 0x3FFF_FFFF) + 1 == number)))
+    if number == 0 {
+        0
+    } else if own == number || (frame != 0 && (frame & 0x3FFF_FFFF) + 1 == number) {
+        2
+    } else {
+        u8::from(frame == number)
+    }
 }
 
 /// Routes a bent or curved connector between its ends, which it leaves by sides `from` and `to`
@@ -725,8 +733,9 @@ pub(super) fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjec
             let Some(connector) = line.connector.as_ref() else { continue };
             let here = |point: Point| (units(own.x) + point.x, units(own.y) + point.y);
             let subject = |number: u32, side: u32| places.iter()
-                .find(|laid| control_at(core, laid.object).is_some_and(|control| answers_to(control, laid.leaf, number)))
-                .map(|laid| (laid.page, side_point(laid.place, side.min(3) as u8), laid.object.anchor));
+                .map(|laid| (laid, control_at(core, laid.object).map_or(0, |control| answers_to(control, laid.leaf, number))))
+                .filter(|(_, rank)| *rank > 0).min_by_key(|(_, rank)| std::cmp::Reverse(*rank))
+                .map(|(laid, _)| (laid.page, side_point(laid.place, side.min(3) as u8), laid.object.anchor));
             let start = subject(connector.start_subject_id, connector.start_subject_index);
             let end = subject(connector.end_subject_id, connector.end_subject_index);
             // Ends on two pages cannot be joined; the connector waits as it is.
@@ -1570,5 +1579,27 @@ mod vertical_tests {
         assert_eq!(moved_offsets(true, &common, (-500, 0), (500, 0)), (10_000, 20_000));
         common.horz_align = HorzAlign::Right;
         assert_eq!(moved_offsets(true, &common, (0, 200), (0, 100)), (9_700, 20_000));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::rhwp::model::shape::{DrawingObjAttr, RectangleShape};
+
+    fn shape(frame: u32, own: u32) -> Control {
+        let mut rectangle = RectangleShape { drawing: DrawingObjAttr { inst_id: own, ..DrawingObjAttr::default() }, ..RectangleShape::default() };
+        rectangle.common.instance_id = frame;
+        Control::Shape(Box::new(ShapeObject::Rectangle(rectangle)))
+    }
+
+    #[test]
+    fn an_object_answers_first_to_the_number_its_frame_stands_for() {
+        // Frames 7 and 8: the number 8 names the first one, whose frame says 7 + 1.
+        let (first, second) = (shape(7, 0), shape(8, 0));
+        assert_eq!((answers_to(&first, None, 8), answers_to(&second, None, 8)), (2, 1));
+        assert_eq!(answers_to(&second, None, 9), 2);
+        assert_eq!(answers_to(&shape(0, 5), None, 5), 2);
+        assert_eq!(answers_to(&shape(7, 0), None, 0), 0);
     }
 }

@@ -182,6 +182,7 @@ mod page_objects;
 mod inner_address;
 mod equation_edit;
 mod drawn_content;
+mod legacy_chart;
 mod ink_metafile;
 mod ole_edit;
 pub use ole_object::BodyOleObject;
@@ -288,6 +289,7 @@ struct CheckpointEntry {
 
 impl EngineDocument {
     pub(super) fn create(settings: NewDocument) -> Result<Self, CreateDocumentError> {
+        crate::chart_draw::install();
         let mut core = DocumentCore::new_empty();
         match settings {
             NewDocument::A4Portrait => core
@@ -298,6 +300,7 @@ impl EngineDocument {
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
+        crate::chart_draw::install();
         let format = match detect_format(bytes) {
             FileFormat::Hwp => DocumentFormat::Hwp,
             FileFormat::Hwpx => DocumentFormat::Hwpx,
@@ -1850,6 +1853,7 @@ pub(super) fn password_protected_page(
 pub(super) fn authenticated_document(
     bytes: &[u8], format: DocumentFormat, password: &[u8],
 ) -> Result<EngineDocument, OpenDocumentError> {
+    crate::chart_draw::install();
     let mut core = reopen_password_protected_copy(bytes, format, password)?;
     kept_versions::unseal(core.document_mut(), password);
     core.fold_hwpx_charts();

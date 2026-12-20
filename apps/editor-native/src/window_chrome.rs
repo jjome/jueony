@@ -1266,8 +1266,8 @@ impl WindowState {
         const CAPTIONS: &[M] = &[M::CaptionTop, M::CaptionBottom, M::CaptionLeftTop, M::CaptionLeftMiddle, M::CaptionLeftBottom, M::CaptionRightTop,
             M::CaptionRightMiddle, M::CaptionRightBottom, M::CaptionNone, M::CaptionNumber, M::EditObjectCaption, M::EditFirstTableCaption];
         const CHART: &[MenuCommand] = &[M::InsertChart, M::InsertChartFromTable, M::EditChartData, M::ChartTurnRows, M::ChangeChartKind, M::ChartParts,
-            M::ChartDesign, M::ChartFormat, M::ChartTitle, M::ChartAxisTitles, M::ChartLabels, M::ChartGridLines,
-            M::ChartLegendNone, M::ChartLegendRight, M::ChartLegendLeft, M::ChartLegendTop, M::ChartLegendBottom,
+            M::ChartDesign, M::ChartFormat, M::ChartSeries, M::ChartTitle, M::ChartAxisTitles, M::ChartLabels, M::ChartGridLines,
+            M::ChartLegendNone, M::ChartLegendRight, M::ChartLegendLeft, M::ChartLegendTop, M::ChartLegendBottom, M::ChartDataTable,
             M::ChartLayout1, M::ChartLayout2, M::ChartLayout3, M::ChartLayout4, M::ChartLayout5, M::ChartLayout6,
             M::ChartLayout7, M::ChartLayout8, M::ChartColours1, M::ChartColours2, M::ChartColours3, M::ChartColours4,
             M::ChartColours5, M::ChartColours6, M::ChartColours7, M::ChartColours8, M::ChartColours9, M::ChartStyle1,

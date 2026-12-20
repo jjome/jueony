@@ -58,8 +58,13 @@ pub enum ChartKind {
     Area,
     Scatter,
     Radar,
-    /// Three-dimensional, stock, bubble, mixed or of-pie: its data and looks change, its kind
-    /// only by choosing another.
+    /// 거품형: each point has a size besides its two numbers.
+    Bubble,
+    /// 주식형: three series are 고가, 저가, 종가; four have 시가 before them.
+    Stock,
+    /// 혼합형: each series is drawn as its [`Mark`] says.
+    Combo,
+    /// A surface or another mixture: its data and looks change, its kind only by choosing another.
     Other,
 }
 
@@ -71,7 +76,17 @@ impl ChartKind {
 
     /// A series is a line whose colour is the line's.
     pub fn lined(self) -> bool {
-        matches!(self, Self::Line | Self::Scatter | Self::Radar)
+        matches!(self, Self::Line | Self::Scatter | Self::Radar | Self::Stock)
+    }
+
+    /// Has a 3차원 form.
+    pub fn has_solid(self) -> bool {
+        matches!(self, Self::Column | Self::Bar | Self::Line | Self::Pie | Self::Area)
+    }
+
+    /// Its first column holds numbers, not names.
+    pub fn measured(self) -> bool {
+        matches!(self, Self::Scatter | Self::Bubble)
     }
 
     pub fn stacks(self) -> bool {
@@ -87,6 +102,94 @@ pub enum Stacking {
     Percent,
 }
 
+/// How one series of a 혼합형 is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mark {
+    #[default]
+    Column,
+    Line,
+    Area,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrendKind {
+    #[default]
+    Linear,
+    Exponential,
+    Logarithmic,
+    /// Its 차수, 2 to 6.
+    Polynomial(u8),
+    Power,
+    /// Its 구간, 2 or more.
+    Moving(u8),
+}
+
+/// 추세선.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Trend {
+    pub kind: TrendKind,
+    /// 예측: how far it goes on after the last and before the first point, in categories.
+    pub forward: f64,
+    pub backward: f64,
+    /// 수식 and R-제곱 값을 차트에 표시.
+    pub equation: bool,
+    pub square: bool,
+    pub line: Stroke,
+}
+
+/// How long the 오차 막대 are.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ErrorAmount {
+    /// 고정값.
+    Fixed(f64),
+    /// 백분율 of each value.
+    Percent(f64),
+    /// So many 표준 편차 about the mean.
+    Deviation(f64),
+    /// 표준 오차.
+    Standard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ErrorSide {
+    #[default]
+    Both,
+    Minus,
+    Plus,
+}
+
+/// 오차 막대. Bars whose lengths are stored point by point stay in the file and are not read here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ErrorBars {
+    pub amount: ErrorAmount,
+    pub side: ErrorSide,
+    /// 끝 스타일: a short line across the ends.
+    pub cap: bool,
+    pub line: Stroke,
+}
+
+impl Default for ErrorBars {
+    fn default() -> Self {
+        Self { amount: ErrorAmount::Percent(5.0), side: ErrorSide::Both, cap: true, line: Stroke::default() }
+    }
+}
+
+/// 데이터 표 under the chart, with or without 범례 표지.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChartTable {
+    pub shown: bool,
+    pub keys: bool,
+}
+
+/// The second plot of 원형 대 원형 and 원형 대 가로 막대형.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SecondPlot {
+    #[default]
+    None,
+    Pie,
+    Bar,
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChartSeries {
     /// Its place among the stored series; `None` for a new one.
@@ -98,6 +201,14 @@ pub struct ChartSeries {
     pub look: Look,
     /// The colours of single points (the slices of a 원형).
     pub points: Vec<Paint>,
+    /// 거품 크기, one per category; empty for other kinds.
+    pub sizes: Vec<Option<f64>>,
+    /// How a 혼합형 draws it, and whether by the 보조 축.
+    pub drawn: Mark,
+    pub second: bool,
+    /// 추세선 and 세로 오차 막대.
+    pub trend: Option<Trend>,
+    pub errors: Option<ErrorBars>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -156,6 +267,14 @@ impl ChartLabels {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChartSpec {
     pub kind: ChartKind,
+    /// 3차원, of the kinds [`ChartKind::has_solid`] names.
+    pub solid: bool,
+    /// Of a 원형, and how many of its last slices it shows (0 for the usual two).
+    pub second_plot: SecondPlot,
+    pub split: usize,
+    pub table: ChartTable,
+    /// 보조 값 축 of a 혼합형.
+    pub second_axis: ChartAxis,
     pub stacking: Stacking,
     /// 표식, of 꺾은선, 분산형 and 방사형.
     pub markers: bool,
@@ -186,37 +305,108 @@ pub struct ChartSpec {
 
 impl ChartSpec {
     pub(crate) fn read(xml: &[u8]) -> Option<Self> {
-        engine::ChartSpec::read(xml).map(Mirror::mirror)
+        crate::chart_part::read(xml)
     }
 
     /// A chart of `kind` with a title, a legend and value grid lines, without data.
     pub fn new(kind: ChartKind) -> Self {
-        engine::ChartSpec::new(kind.mirror()).mirror()
+        let mut spec: Self = engine::ChartSpec::new(ChartKind::Column.mirror()).mirror();
+        spec.set_kind(kind);
+        spec
     }
 
-    /// Another kind for the same data. Axes come and go with the kind.
+    /// Another kind for the same data. Axes come and go with the kind, and what the new kind has
+    /// not (3차원, the second plot) is left behind.
     pub fn set_kind(&mut self, kind: ChartKind) {
-        let mut spec = self.stored();
-        spec.set_kind(kind.mirror());
-        *self = spec.mirror();
+        let mut plain = self.stored();
+        plain.set_kind(kind.mirror());
+        let mut made: Self = plain.mirror();
+        made.keep_own(self);
+        made.kind = kind;
+        made.solid = self.solid && kind.has_solid();
+        if kind != ChartKind::Pie {
+            made.second_plot = SecondPlot::None;
+        }
+        if kind != self.kind {
+            made.labels.place.clear();
+        }
+        let count = made.series.len();
+        for (index, (series, old)) in made.series.iter_mut().zip(&self.series).enumerate() {
+            series.trend = old.trend.clone();
+            series.errors = old.errors.clone();
+            if kind == ChartKind::Bubble {
+                let usual = || old.values.iter().map(|value| value.map(f64::abs)).collect();
+                series.sizes = if old.sizes.len() == old.values.len() { old.sizes.clone() } else { usual() };
+            }
+            if kind == ChartKind::Combo {
+                let last = count > 1 && index + 1 == count;
+                (series.drawn, series.second) = match self.kind {
+                    ChartKind::Combo => (old.drawn, old.second),
+                    _ => (if last { Mark::Line } else { Mark::Column }, false),
+                };
+            }
+        }
+        *self = made;
+    }
+
+    /// Takes what the engine's plain chart has not from `other`, but for its series.
+    fn keep_own(&mut self, other: &Self) {
+        self.kind = other.kind;
+        self.solid = other.solid;
+        self.second_plot = other.second_plot;
+        self.split = other.split;
+        self.table = other.table;
+        self.second_axis = other.second_axis.clone();
     }
 
     /// Whether it can be drawn and stored.
     pub fn valid(&self) -> bool {
+        let rows = self.categories.len();
+        let sized = |series: &ChartSeries| series.sizes.len() == rows && series.sizes.iter().flatten().all(|size| size.is_finite());
+        let second = &self.second_axis;
         self.stored().valid()
+            && (self.kind != ChartKind::Bubble || self.series.iter().all(sized))
+            && second.min.zip(second.max).is_none_or(|(min, max)| min < max)
+            && second.unit.is_none_or(|unit| unit > 0.0)
     }
 
     /// 행/열 전환: rows become series and series rows; the new series take the chart's own colours.
     pub fn transposed(&self) -> Self {
-        self.stored().transposed().mirror()
+        let mut made: Self = self.stored().transposed().mirror();
+        made.keep_own(self);
+        let count = made.series.len();
+        for (row, series) in made.series.iter_mut().enumerate() {
+            match self.kind {
+                ChartKind::Bubble => series.sizes = self.series.iter().map(|old| old.sizes.get(row).copied().flatten()).collect(),
+                ChartKind::Combo if count > 1 && row + 1 == count => series.drawn = Mark::Line,
+                _ => {}
+            }
+        }
+        made
+    }
+
+    /// Whether a 추세선, 오차 막대 or 데이터 표 goes with this kind.
+    pub fn takes_trends(&self) -> bool {
+        self.takes_errors() && (self.stacking == Stacking::None || self.kind == ChartKind::Combo)
+    }
+
+    pub fn takes_errors(&self) -> bool {
+        let round = self.kind.round() || matches!(self.kind, ChartKind::Radar | ChartKind::Other);
+        !self.solid && !round
+    }
+
+    pub fn takes_table(&self) -> bool {
+        use ChartKind::{Area, Bar, Column, Combo, Line, Stock};
+        matches!(self.kind, Column | Bar | Line | Area | Stock | Combo)
     }
 
     /// The chart part for this, on top of `stored` (the part it was read from), or a new one.
     pub(crate) fn write(&self, stored: Option<&[u8]>) -> Option<Vec<u8>> {
-        self.stored().write(stored)
+        crate::chart_part::write(self, stored)
     }
 
-    fn stored(&self) -> engine::ChartSpec {
+    /// The engine's plain chart of the same data and looks.
+    pub(crate) fn stored(&self) -> engine::ChartSpec {
         self.clone().mirror()
     }
 }
@@ -240,6 +430,23 @@ macro_rules! mirror_struct {
     };
 }
 
+/// A struct that has more than the engine's: what that does not know is left out, and comes back
+/// empty.
+macro_rules! mirror_part {
+    ($name:ident { $($field:ident),* }) => {
+        impl Mirror<engine::$name> for $name {
+            fn mirror(self) -> engine::$name {
+                engine::$name { $($field: self.$field.mirror()),* }
+            }
+        }
+        impl Mirror<$name> for engine::$name {
+            fn mirror(self) -> $name {
+                $name { $($field: self.$field.mirror(),)* ..$name::default() }
+            }
+        }
+    };
+}
+
 macro_rules! mirror_enum {
     ($name:ident { $($variant:ident),* }) => {
         impl Mirror<engine::$name> for $name {
@@ -258,14 +465,46 @@ macro_rules! mirror_enum {
 mirror_struct!(Stroke { paint, width, dash });
 mirror_struct!(Font { name, size, bold, italic, color });
 mirror_struct!(Look { fill, line, font });
-mirror_struct!(ChartSeries { source, name, values, look, points });
+mirror_part!(ChartSeries { source, name, values, look, points });
 mirror_struct!(ChartTitle { shown, text, look });
 mirror_struct!(ChartAxis { shown, title, grid, minor_grid, grid_look, look, min, max, unit, format });
 mirror_struct!(ChartLabels { value, percent, category, series, place, format, look });
-mirror_struct!(ChartSpec { kind, stacking, markers, lines, smooth, filled, gap, overlap, hole, categories, series, title, x_axis, y_axis, legend, legend_look, labels, area, plot });
-mirror_enum!(ChartKind { Column, Bar, Line, Pie, Doughnut, Area, Scatter, Radar, Other });
+mirror_part!(ChartSpec { kind, stacking, markers, lines, smooth, filled, gap, overlap, hole, categories, series, title, x_axis, y_axis, legend, legend_look, labels, area, plot });
 mirror_enum!(Stacking { None, Stacked, Percent });
 mirror_enum!(LegendPlace { Right, Left, Top, Bottom, Corner });
+
+impl Mirror<engine::ChartKind> for ChartKind {
+    /// The engine's plain kind that keeps the same data and looks.
+    fn mirror(self) -> engine::ChartKind {
+        match self {
+            Self::Column | Self::Combo => engine::ChartKind::Column,
+            Self::Bar => engine::ChartKind::Bar,
+            Self::Line | Self::Stock => engine::ChartKind::Line,
+            Self::Pie => engine::ChartKind::Pie,
+            Self::Doughnut => engine::ChartKind::Doughnut,
+            Self::Area | Self::Bubble => engine::ChartKind::Area,
+            Self::Scatter => engine::ChartKind::Scatter,
+            Self::Radar => engine::ChartKind::Radar,
+            Self::Other => engine::ChartKind::Other,
+        }
+    }
+}
+
+impl Mirror<ChartKind> for engine::ChartKind {
+    fn mirror(self) -> ChartKind {
+        match self {
+            Self::Column => ChartKind::Column,
+            Self::Bar => ChartKind::Bar,
+            Self::Line => ChartKind::Line,
+            Self::Pie => ChartKind::Pie,
+            Self::Doughnut => ChartKind::Doughnut,
+            Self::Area => ChartKind::Area,
+            Self::Scatter => ChartKind::Scatter,
+            Self::Radar => ChartKind::Radar,
+            Self::Other => ChartKind::Other,
+        }
+    }
+}
 
 impl Mirror<engine::Paint> for Paint {
     fn mirror(self) -> engine::Paint {
@@ -310,6 +549,27 @@ mod tests {
             assert!(spec.valid());
             assert_eq!(spec.transposed().series.len(), 2);
         }
+    }
+
+    #[test]
+    fn a_kind_brings_what_it_needs_and_drops_what_it_has_not() {
+        let mut spec = ChartSpec::new(ChartKind::Column);
+        spec.categories = vec!["하나".into(), "둘".into()];
+        spec.series = (0..2).map(|index| ChartSeries {
+            name: format!("계열 {index}"), values: vec![Some(-3.0), Some(4.0)], ..ChartSeries::default()
+        }).collect();
+        spec.solid = true;
+        spec.table.shown = true;
+        spec.set_kind(ChartKind::Bubble);
+        assert!(!spec.solid && spec.table.shown && spec.valid());
+        assert_eq!(spec.series[0].sizes, [Some(3.0), Some(4.0)]);
+        spec.set_kind(ChartKind::Combo);
+        assert_eq!((spec.series[0].drawn, spec.series[1].drawn), (Mark::Column, Mark::Line));
+        spec.series[1].second = true;
+        spec.set_kind(ChartKind::Combo);
+        assert!(spec.series[1].second && spec.takes_table());
+        spec.set_kind(ChartKind::Pie);
+        assert!(!spec.series[1].second && !spec.takes_trends());
     }
 
     #[test]

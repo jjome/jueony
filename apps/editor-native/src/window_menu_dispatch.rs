@@ -451,7 +451,7 @@ impl WindowState {
             | MenuCommand::ChangeChartKind | MenuCommand::ChartParts | MenuCommand::ChartDesign | MenuCommand::ChartFormat
             | MenuCommand::ChartTitle | MenuCommand::ChartAxisTitles | MenuCommand::ChartLabels | MenuCommand::ChartGridLines
             | MenuCommand::ChartLegendNone | MenuCommand::ChartLegendRight | MenuCommand::ChartLegendLeft | MenuCommand::ChartLegendTop
-            | MenuCommand::ChartLegendBottom | MenuCommand::ChartLayout1 | MenuCommand::ChartLayout2 | MenuCommand::ChartLayout3
+            | MenuCommand::ChartLegendBottom | MenuCommand::ChartDataTable | MenuCommand::ChartSeries | MenuCommand::ChartLayout1 | MenuCommand::ChartLayout2 | MenuCommand::ChartLayout3
             | MenuCommand::ChartLayout4 | MenuCommand::ChartLayout5 | MenuCommand::ChartLayout6 | MenuCommand::ChartLayout7
             | MenuCommand::ChartLayout8 | MenuCommand::ChartColours1 | MenuCommand::ChartColours2 | MenuCommand::ChartColours3
             | MenuCommand::ChartColours4 | MenuCommand::ChartColours5 | MenuCommand::ChartColours6 | MenuCommand::ChartColours7

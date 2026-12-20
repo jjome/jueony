@@ -2,7 +2,7 @@
 //! chosen one at once.
 use super::*;
 use crate::chart_designs as designs;
-use crate::chart_dialog::{self, DATA_TAB, DESIGN_TAB, FORMAT_TAB, KIND_TAB, PARTS_TAB};
+use crate::chart_dialog::{self, DATA_TAB, DESIGN_TAB, FORMAT_TAB, KIND_TAB, PARTS_TAB, SERIES_TAB};
 use crate::preview::chart_art::DrawnTarget;
 use crate::text_art_dialog;
 use jueony_editor_native::chart_spec::{ChartSpec, LegendPlace};
@@ -111,7 +111,7 @@ impl WindowState {
 
     fn open_chart(&self, hwnd: HWND, tab: usize) {
         let Some((target, spec, source)) = self.chosen_chart(hwnd) else { return };
-        let title = ["차트 종류 변경", "차트 데이터 편집", "차트 구성 요소", "차트 레이아웃과 스타일", "차트 요소 서식"].get(tab).copied().unwrap_or(CHART_TITLE);
+        let title = ["차트 종류 변경", "차트 데이터 편집", "차트 구성 요소", "차트 레이아웃과 스타일", "차트 요소 서식", "차트 계열과 추세선"].get(tab).copied().unwrap_or(CHART_TITLE);
         let Some(spec) = self.with_drawn_dialog(hwnd, || chart_dialog::edit(hwnd, title, spec, source.clone(), target.ratio, tab)) else { return };
         let result = self.preview.borrow_mut().change_drawn(&target, &DrawnContent::Chart { spec: Box::new(spec), source });
         self.finish_drawn(hwnd, result);
@@ -178,11 +178,20 @@ impl WindowState {
             M::ChartParts => self.open_chart(hwnd, PARTS_TAB),
             M::ChartDesign => self.open_chart(hwnd, DESIGN_TAB),
             M::ChartFormat => self.open_chart(hwnd, FORMAT_TAB),
-            M::ChartTurnRows => self.change_chart(hwnd, |spec| *spec = spec.transposed()),
+            M::ChartSeries => self.open_chart(hwnd, SERIES_TAB),
+            M::ChartTurnRows => self.change_chart(hwnd, |spec| {
+                *spec = spec.transposed();
+                designs::set_second_axis(spec);
+            }),
+            M::ChartDataTable => self.change_chart(hwnd, |spec| {
+                spec.table.shown = !spec.table.shown;
+                spec.table.keys = spec.table.shown;
+            }),
             M::ChartTitle => self.change_chart(hwnd, |spec| spec.title.shown = !spec.title.shown),
             M::ChartAxisTitles => self.change_chart(hwnd, |spec| {
                 let on = !(spec.x_axis.title.shown && spec.y_axis.title.shown);
                 (spec.x_axis.title.shown, spec.y_axis.title.shown) = (on, on);
+                spec.second_axis.title.shown = on && designs::has_second_axis(spec);
             }),
             M::ChartLabels => self.change_chart(hwnd, |spec| {
                 let (on, round) = (!spec.labels.shown(), spec.kind.round());
@@ -224,6 +233,7 @@ impl WindowState {
         Some(match command {
             M::InsertTextArt => true,
             M::InsertChartFromTable => preview.has_chart_cells(),
+            M::ChartDataTable => preview.drawn_target().is_some_and(|target| matches!(&target.content, DrawnContent::Chart { spec, .. } if spec.takes_table())),
             _ if id > M::InsertTextArt as usize => preview.text_art_chosen(),
             _ => preview.chart_chosen(),
         })

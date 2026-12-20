@@ -2178,6 +2178,12 @@ pub(crate) trait DocumentEngine {
         None
     }
 
+    /// The drawing objects in the groups of a page: the group, the number a 연결선 end names one by
+    /// and its box.
+    fn group_leaf_places(&self, _document: &Self::Document, _page: u32) -> Vec<(BodyObjectAddress, usize, crate::PageRect)> {
+        Vec::new()
+    }
+
     /// One move, resize, turn, reshape or drawing of body objects; the objects to choose after it.
     fn edit_object_geometry(&self, _document: &mut Self::Document, _edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {
         Err(DocumentError::Unsupported)

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use super::Preview;
 use jueony_editor_native::{
     BodyObjectAddress, DocumentError, DocumentVersion, EditReceipt, NewObjectLook, ObjectAlignment, ObjectChange, ObjectFill, ObjectKind,
-    ObjectLine, ObjectLook, ObjectOrder, ObjectShadow, TextPosition,
+    ObjectLine, ObjectLook, ObjectOrder, ObjectPath, ObjectShadow, TextBoxPlace, TextPosition,
 };
 
 struct CopiedLook {
@@ -18,8 +18,9 @@ struct CopiedLook {
 
 thread_local! {
     static COPIED: RefCell<Option<CopiedLook>> = const { RefCell::new(None) };
-    /// The text box 글상자 연결 starts from, waiting for a click on the box to go on in.
-    static LINK_FROM: Cell<Option<(DocumentVersion, BodyObjectAddress)>> = const { Cell::new(None) };
+    /// The text box 글상자 연결 starts from, waiting for a click on the box to go on in, which may be
+    /// on another page.
+    static LINK_FROM: Cell<Option<(DocumentVersion, TextBoxPlace)>> = const { Cell::new(None) };
 }
 
 /// Takes every setting that differs between `was` and `now` over to `target`.
@@ -245,26 +246,62 @@ impl Preview {
         self.change_objects(&[owner], &if text_box { ObjectChange::AddTextBox(owner) } else { ObjectChange::RemoveTextBox(owner) })
     }
 
-    /// 글상자 연결: two chosen boxes are linked in the order they were chosen; with one, the next
-    /// click on an empty text box links it. `None` while waiting for that click.
+    /// The way to an object of the shown page.
+    fn path_of_owner(&self, owner: BodyObjectAddress) -> Option<ObjectPath> {
+        if !owner.is_inner() {
+            return Some(ObjectPath::body(owner));
+        }
+        self.page()?.drawings.objects.iter().find(|object| object.owner == owner).map(|object| object.path.clone())
+    }
+
+    /// The text box `owner` is, or the first one in that group; of linked ones, the first.
+    fn box_of_owner(&self, owner: BodyObjectAddress) -> Option<TextBoxPlace> {
+        self.editor.text_box_of(self.version, &self.path_of_owner(owner)?).ok().flatten()
+    }
+
+    /// 글상자 연결: two chosen boxes are linked in the order they were chosen; with one, or a group
+    /// that holds one, the next click on an empty text box links it. `None` while waiting for that
+    /// click.
     pub(crate) fn link_chosen_text_boxes(&mut self) -> Result<Option<bool>, DocumentError> {
+        LINK_FROM.set(None);
         match self.look_owners()[..] {
-            [from, to] => self.change_objects(&[from, to], &ObjectChange::LinkTextBoxes(from, to)).map(Some),
-            [from] if self.editor.object_look(self.version, from).is_ok_and(|look| look.text_box.is_some()) => {
-                LINK_FROM.set(Some((self.version, from)));
+            [from, to] => {
+                let (Some(source), Some(target)) = (self.box_of_owner(from), self.box_of_owner(to)) else { return Err(DocumentError::InvalidRange) };
+                self.change_objects(&[from, to], &ObjectChange::LinkTextBoxes(source, target)).map(Some)
+            }
+            [from] => {
+                let place = self.box_of_owner(from).ok_or(DocumentError::InvalidRange)?;
+                LINK_FROM.set(Some((self.version, place)));
                 Ok(None)
             }
             _ => Err(DocumentError::InvalidRange),
         }
     }
 
-    /// A click while 글상자 연결 waits: links the text box under it. True when the click was taken.
+    /// Whether 글상자 연결 waits for a click in this document as it stands.
+    pub(crate) fn waits_for_linked_box(&self) -> bool {
+        LINK_FROM.get().is_some_and(|(version, _)| version == self.version)
+    }
+
+    /// Leaves 글상자 연결 without linking (Esc).
+    pub(crate) fn stop_text_box_link(&self) -> bool {
+        self.waits_for_linked_box() && LINK_FROM.take().is_some()
+    }
+
+    /// A click while 글상자 연결 waits: links the text box under it, in a group too. True when the
+    /// click was taken.
     pub(crate) fn finish_text_box_link(&mut self, x: f64, y: f64) -> bool {
-        let Some((version, from)) = LINK_FROM.take() else { return false };
-        let Some(to) = self.object_at(x, y).filter(|to| *to != from && version == self.version) else { return false };
-        match self.change_objects(&[to], &ObjectChange::LinkTextBoxes(from, to)) {
+        let Some((_, from)) = LINK_FROM.take().filter(|(version, _)| *version == self.version) else { return false };
+        let Some(under) = self.object_at(x, y) else { return false };
+        let to = self.text_box_place_at(x, y).or_else(|| self.box_of_owner(under));
+        let linked = to.ok_or(DocumentError::InvalidRange).and_then(|to| {
+            let path = to.path();
+            let owner = self.page().and_then(|page| page.drawings.objects.iter().find(|object| object.path == path)).map_or(under, |object| object.owner);
+            self.change_objects(&[owner], &ObjectChange::LinkTextBoxes(from, to))
+        });
+        match linked {
             Ok(_) => self.show_notice("글상자를 연결했습니다. 넘치는 글이 이 글상자로 이어집니다."),
-            Err(_) => self.show_notice("빈 글상자에만 연결할 수 있습니다."),
+            Err(_) => self.show_notice("본문이나 칸 하나처럼 같은 곳에 있는 빈 글상자에만 연결할 수 있습니다."),
         }
         true
     }

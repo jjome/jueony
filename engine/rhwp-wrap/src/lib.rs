@@ -3241,6 +3241,12 @@ impl Document {
         self.inner.object_points(object)
     }
 
+    /// The drawing objects in the groups on page `page`: the group, the number a [`ConnectorEnd`]
+    /// names one by and its box in page DIPs. Lines are left out.
+    pub fn group_leaf_places(&self, page: u32) -> Vec<(BodyObjectAddress, usize, Rect)> {
+        self.inner.group_leaf_places(page)
+    }
+
     /// Moves, resizes, turns, reshapes or draws body objects as one edit; the objects to choose.
     pub fn edit_object_geometry(&mut self, edit: &ObjectEdit) -> Result<Vec<BodyObjectAddress>, EditDocumentError> {
         self.inner.edit_object_geometry(edit)
@@ -5686,6 +5692,12 @@ impl Document {
     /// 글상자 연결: the text of `from` goes on in the empty box `to`.
     pub fn link_text_boxes(&mut self, from: BodyObjectAddress, to: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.link_text_boxes(from, to)
+    }
+
+    /// 글상자 연결 between boxes that may be in groups: the text of the chain `from` is in goes on in
+    /// the empty box `to`, when both stand in the same body, cell, 글상자 or note.
+    pub fn link_text_box_places(&mut self, from: TextBoxPlace, to: TextBoxPlace) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.link_text_box_places(from, to)
     }
 
     /// 글상자 연결 끊기 after `object`.

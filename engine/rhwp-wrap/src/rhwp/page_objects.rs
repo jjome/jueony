@@ -155,6 +155,70 @@ struct Walk<'a> {
     list_only: bool,
     /// The text boxes met, when they are what is asked for: nothing is painted then.
     boxes: Option<Vec<DrawnTextBox>>,
+    /// What the groups hold, when only objects are wanted.
+    leaves: Vec<GroupLeaf>,
+}
+
+/// A drawing object in a group: the group, its number among the group's drawing objects counted
+/// down through the groups in it ([`leaf_of`]), and its box.
+pub(super) type GroupLeaf = (BodyObjectAddress, usize, Rect);
+
+/// How many drawing objects that are no groups `shape` holds or is.
+fn leaf_count(shape: &ShapeObject) -> usize {
+    match shape {
+        ShapeObject::Group(group) => group.children.iter().map(leaf_count).sum(),
+        _ => 1,
+    }
+}
+
+/// Drawing object `leaf` of the group `shape`.
+pub(super) fn leaf_of(shape: &ShapeObject, leaf: usize) -> Option<&ShapeObject> {
+    let ShapeObject::Group(group) = shape else { return (leaf == 0).then_some(shape) };
+    let mut left = leaf;
+    for child in &group.children {
+        let count = leaf_count(child);
+        if left < count {
+            return leaf_of(child, left);
+        }
+        left -= count;
+    }
+    None
+}
+
+pub(super) fn leaf_of_mut(shape: &mut ShapeObject, leaf: usize) -> Option<&mut ShapeObject> {
+    if !matches!(shape, ShapeObject::Group(_)) {
+        return (leaf == 0).then_some(shape);
+    }
+    let ShapeObject::Group(group) = shape else { return None };
+    let mut left = leaf;
+    for child in &mut group.children {
+        let count = leaf_count(child);
+        if left < count {
+            return leaf_of_mut(child, left);
+        }
+        left -= count;
+    }
+    None
+}
+
+/// Where the node of the group `shape` draws what it holds; lines are left out.
+fn leaf_places(node: &RenderNode, shape: &ShapeObject, first: usize, found: &mut Vec<(usize, Rect)>) {
+    let ShapeObject::Group(group) = shape else { return };
+    for drawn in &node.children {
+        let Some((index, child)) = drawn.group_child.and_then(|index| Some((index, group.children.get(index)?))) else { continue };
+        let leaf = first + group.children[..index].iter().map(leaf_count).sum::<usize>();
+        match child {
+            ShapeObject::Group(_) => leaf_places(drawn, child, leaf, found),
+            ShapeObject::Line(_) => {}
+            _ => {
+                let bounds = outer_bounds(drawn);
+                match found.iter_mut().find(|(known, _)| *known == leaf) {
+                    Some((_, known)) => *known = union(Some(*known), bounds),
+                    None => found.push((leaf, bounds)),
+                }
+            }
+        }
+    }
 }
 
 /// A text box on a page: the way to it, the children down to it when it is in a group, its own
@@ -279,6 +343,11 @@ impl Walk<'_> {
                 if let Some((path, kind)) = found {
                     // A group is one object: what it holds is not chosen apart from it.
                     if kind == PageObjectKind::Group {
+                        if let Some(Control::Shape(shape)) = path_control(self.core, &path).filter(|_| self.list_only) {
+                            let mut found = Vec::new();
+                            leaf_places(node, shape, 0, &mut found);
+                            self.leaves.extend(found.into_iter().map(|(leaf, bounds)| (path.address(), leaf, bounds)));
+                        }
                         self.list(path, kind, outer_bounds(node));
                         return;
                     }
@@ -497,7 +566,7 @@ pub(super) fn collect(core: &DocumentCore, root: &RenderNode, page: &mut crate::
         core, size: (page.size.width, page.size.height),
         pictures: page.pictures.iter()
             .map(|picture| BodyObjectAddress { anchor: picture.address.anchor, control: picture.address.control }).collect(),
-        drawings: Vec::new(), objects: Vec::new(), list_only: false, boxes: None,
+        drawings: Vec::new(), objects: Vec::new(), list_only: false, boxes: None, leaves: Vec::new(),
     };
     walk.node(root, &Place::default());
     page.drawings.items = walk.drawings;
@@ -506,21 +575,37 @@ pub(super) fn collect(core: &DocumentCore, root: &RenderNode, page: &mut crate::
 
 /// Every object of a page with its box.
 pub(super) fn listed(core: &DocumentCore, root: &RenderNode) -> Vec<PageObject> {
-    let mut walk = Walk { core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), list_only: true, boxes: None };
+    listed_with_leaves(core, root).0
+}
+
+/// The same, with what its groups hold.
+pub(super) fn listed_with_leaves(core: &DocumentCore, root: &RenderNode) -> (Vec<PageObject>, Vec<GroupLeaf>) {
+    let mut walk = Walk {
+        core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), list_only: true, boxes: None, leaves: Vec::new(),
+    };
     walk.node(root, &Place::default());
-    walk.objects
+    (walk.objects, walk.leaves)
 }
 
 /// Every text box drawn under `root`, one drawn over another after it.
 pub(super) fn text_boxes(core: &DocumentCore, root: &RenderNode) -> Vec<DrawnTextBox> {
     let mut walk = Walk {
         core, size: (0.0, 0.0), pictures: Vec::new(), drawings: Vec::new(), objects: Vec::new(), list_only: false, boxes: Some(Vec::new()),
+        leaves: Vec::new(),
     };
     walk.node(root, &Place::default());
     walk.boxes.unwrap_or_default()
 }
 
 impl EngineDocument {
+    /// The drawing objects in the groups on page `page` and their boxes, as 연결선 ends name them.
+    pub(crate) fn group_leaf_places(&self, page: u32) -> Vec<(BodyObjectAddress, usize, Rect)> {
+        if page >= self.core.page_count() {
+            return Vec::new();
+        }
+        self.core.build_page_render_tree(page).map(|tree| listed_with_leaves(&self.core, &tree.root).1).unwrap_or_default()
+    }
+
     /// The kind of the object at `path`.
     pub(crate) fn object_kind(&self, path: &ObjectPath) -> Option<PageObjectKind> {
         kind_of(&self.core, path_control(&self.core, path)?)

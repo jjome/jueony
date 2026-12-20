@@ -121,6 +121,7 @@ pub use object_look::{
 };
 mod object_turns;
 mod object_arrange;
+mod box_links;
 pub use object_arrange::ObjectAlignment;
 mod table_caption_create;
 mod table_placement_edit;

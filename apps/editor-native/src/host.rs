@@ -1658,6 +1658,10 @@ impl Host {
         self.engine().object_points(self.current_document(version).ok()?.document(), object)
     }
 
+    pub(crate) fn group_leaf_places(&self, version: DocumentVersion, page: u32) -> Vec<(BodyObjectAddress, usize, crate::PageRect)> {
+        self.current_document(version).map(|document| self.engine().group_leaf_places(document.document(), page)).unwrap_or_default()
+    }
+
     pub(crate) fn set_object_lock(
         &mut self, version: DocumentVersion, object: Option<BodyObjectAddress>, locked: bool,
     ) -> Result<DocumentVersion, DocumentError> {

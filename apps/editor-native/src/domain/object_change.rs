@@ -1,6 +1,6 @@
 //! Changes to body objects that go through the one edit path: 개체 속성, 순서, 맞춤 and 글상자.
 
-use crate::{BodyObjectAddress, ObjectAlignment, ObjectFill, ObjectKind, ObjectLine, ObjectLook, ObjectShadow};
+use crate::{BodyObjectAddress, ObjectAlignment, ObjectFill, ObjectKind, ObjectLine, ObjectLook, ObjectShadow, TextBoxPlace};
 
 /// 앞으로, 뒤로, 맨 앞으로, 맨 뒤로.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +22,9 @@ pub enum ObjectChange {
     /// 도형에 글자 넣기 and 글상자 속성 없애기.
     AddTextBox(BodyObjectAddress),
     RemoveTextBox(BodyObjectAddress),
-    /// 글상자 연결 from the first to the empty second, and 연결 끊기 after one.
-    LinkTextBoxes(BodyObjectAddress, BodyObjectAddress),
+    /// 글상자 연결 from the last box of the chain the first is in to the empty second, and 연결 끊기
+    /// after one.
+    LinkTextBoxes(TextBoxPlace, TextBoxPlace),
     UnlinkTextBox(BodyObjectAddress),
 }
 

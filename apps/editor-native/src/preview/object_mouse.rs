@@ -18,6 +18,9 @@ thread_local! {
     /// The last page's objects: the pointer asks for them at every move.
     static PLACES: std::cell::RefCell<Option<(jueony_editor_native::DocumentVersion, u32, Vec<(BodyObjectAddress, PageRect)>)>> =
         const { std::cell::RefCell::new(None) };
+    /// The same for what its groups hold.
+    static LEAVES: std::cell::RefCell<Option<(jueony_editor_native::DocumentVersion, u32, Vec<(BodyObjectAddress, usize, PageRect)>)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 impl Preview {
@@ -39,6 +42,19 @@ impl Preview {
         }
         PLACES.set(Some((self.version, shown, objects.clone())));
         objects
+    }
+
+    /// The drawing objects in the groups of the shown page, for the ends of a 연결선: the group, the
+    /// object's number in it and its box.
+    pub(crate) fn page_group_leaves(&self) -> Vec<(BodyObjectAddress, usize, PageRect)> {
+        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+        let known = LEAVES.with_borrow(|leaves| leaves.as_ref()
+            .filter(|(version, page, _)| *version == self.version && *page == shown).map(|(_, _, found)| found.clone()));
+        known.unwrap_or_else(|| {
+            let found = self.editor.group_leaf_places(self.version, shown);
+            LEAVES.set(Some((self.version, shown, found.clone())));
+            found
+        })
     }
 
     /// The addresses of the objects chosen by a click, 개체 선택 or Shift+클릭.

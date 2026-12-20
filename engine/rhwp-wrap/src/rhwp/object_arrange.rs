@@ -1,11 +1,12 @@
 //! 순서, 맞춤, 간격 동일 and the text box side of 도형: putting text in a shape, taking it out
-//! again, and 글상자 연결.
+//! again (글상자 연결 is in `box_links`).
 
 use ::rhwp::model::control::Control;
 use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
 use ::rhwp::model::shape::{DrawingObjAttr, TextBox};
 use ::rhwp::model::table::VerticalAlign;
 
+use super::box_links::unlink;
 use super::object_look::{parts, ObjectKind, ObjectLook};
 use super::inner_address::{object_control, object_control_mut, relayout_inner};
 use super::page_objects::{listed, path_paragraph};
@@ -49,17 +50,12 @@ fn edited(object: BodyObjectAddress, changed: bool) -> AppliedEdit {
     AppliedEdit { changed, affected_from: object.anchor, insertion_end: None }
 }
 
-fn relayout(core: &mut DocumentCore, object: BodyObjectAddress, resized: bool) -> Result<(), EditDocumentError> {
+pub(super) fn relayout(core: &mut DocumentCore, object: BodyObjectAddress, resized: bool) -> Result<(), EditDocumentError> {
     if object.is_inner() {
         return relayout_inner(core, object, resized);
     }
     let place = (object.anchor.section, object.anchor.paragraph, object.control, false);
     core.relayout_changed_objects_native(&[place], false, resized).map_err(|_| EditDocumentError::EditFailed)
-}
-
-/// A box with no text in it yet.
-fn is_empty(text_box: &TextBox) -> bool {
-    text_box.paragraphs.iter().all(|paragraph| paragraph.text.is_empty() && paragraph.controls.is_empty())
 }
 
 /// Moves the chosen items of `stack` as `order` says, the others keeping theirs.
@@ -333,102 +329,12 @@ impl EngineDocument {
             return Ok(edited(object, false));
         }
         self.atomic_edit(|core| {
-            unlink(core, object);
+            unlink(core, object)?;
             let drawing = drawing_at_mut(core, object).ok_or(EditFailed)?;
             drawing.text_box = None;
             drawing.shape_attr.flip &= !TEXT_BOX_FLAG;
             relayout(core, object, false)
         })?;
         Ok(edited(object, true))
-    }
-
-    /// 글상자 연결: the text of `from` goes on in `to`, an empty text box of the same section that is
-    /// linked to nothing yet.
-    pub(crate) fn link_text_boxes(&mut self, from: BodyObjectAddress, to: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        let text_box = |object| drawing_at(&self.core, object).and_then(|drawing| drawing.text_box.as_ref()).ok_or(InvalidRange);
-        let (source, target) = (text_box(from)?, text_box(to)?);
-        // Hangul links boxes that stand in the body.
-        if from.is_inner() || to.is_inner() || from == to || from.anchor.section != to.anchor.section || !is_empty(target) || target.link() != (0, 0) || source.link().1 != 0 {
-            return Err(UnsupportedContent);
-        }
-        let used = linked_boxes(&self.core, from.anchor.section).iter().flat_map(|(_, (own, next))| [*own, *next]).max().unwrap_or(0);
-        let own = match source.link().0 {
-            0 => used.checked_add(1).ok_or(EditFailed)?,
-            own => own,
-        };
-        let next = used.max(own).checked_add(1).ok_or(EditFailed)?;
-        self.atomic_edit(|core| {
-            for (object, link) in [(from, (own, next)), (to, (next, 0))] {
-                drawing_at_mut(core, object).and_then(|drawing| drawing.text_box.as_mut()).ok_or(EditFailed)?.set_link(link.0, link.1);
-            }
-            relayout(core, from, false)
-        })?;
-        Ok(edited(from, true))
-    }
-
-    /// 글상자 연결 끊기: the text of `object` no longer goes on in the next box.
-    pub(crate) fn unlink_text_box(&mut self, object: BodyObjectAddress) -> Result<AppliedEdit, EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange};
-        let (own, next) = drawing_at(&self.core, object).and_then(|drawing| drawing.text_box.as_ref()).ok_or(InvalidRange)?.link();
-        if next == 0 {
-            return Ok(edited(object, false));
-        }
-        let boxes = linked_boxes(&self.core, object.anchor.section);
-        self.atomic_edit(|core| {
-            let mut set = |object, link: (u32, u32)| {
-                drawing_at_mut(core, object).and_then(|drawing| drawing.text_box.as_mut()).map(|text_box| text_box.set_link(link.0, link.1)).ok_or(EditFailed)
-            };
-            let linked_before = boxes.iter().any(|(_, link)| link.1 == own && own != 0);
-            set(object, (if linked_before { own } else { 0 }, 0))?;
-            if let Some((other, link)) = boxes.iter().find(|(_, link)| link.0 == next) {
-                set(*other, (if link.1 == 0 { 0 } else { link.0 }, link.1))?;
-            }
-            relayout(core, object, false)
-        })?;
-        Ok(edited(object, true))
-    }
-
-    /// The 이전 글상자 and 다음 글상자 the box at `object` is linked to.
-    pub(crate) fn linked_text_boxes(&self, object: BodyObjectAddress) -> (Option<BodyObjectAddress>, Option<BodyObjectAddress>) {
-        let Some((own, next)) = drawing_at(&self.core, object).and_then(|drawing| drawing.text_box.as_ref()).map(TextBox::link) else {
-            return (None, None);
-        };
-        let boxes = linked_boxes(&self.core, object.anchor.section);
-        let find = |matches: &dyn Fn((u32, u32)) -> bool| boxes.iter().find(|(other, link)| *other != object && matches(*link)).map(|(other, _)| *other);
-        (
-            if own == 0 { None } else { find(&|link| link.1 == own) },
-            if next == 0 { None } else { find(&|link| link.0 == next) },
-        )
-    }
-}
-
-/// The linked text boxes directly in a section's paragraphs, with their own and next numbers.
-fn linked_boxes(core: &DocumentCore, section: usize) -> Vec<(BodyObjectAddress, (u32, u32))> {
-    let Some(host) = core.document().sections.get(section) else { return Vec::new() };
-    let mut boxes = Vec::new();
-    for (paragraph, host) in host.paragraphs.iter().enumerate() {
-        for (control, item) in host.controls.iter().enumerate() {
-            let Control::Shape(shape) = item else { continue };
-            let link = shape.drawing().and_then(|drawing| drawing.text_box.as_ref()).map_or((0, 0), TextBox::link);
-            if link != (0, 0) {
-                boxes.push((BodyObjectAddress { anchor: crate::BodyParagraph { section, paragraph }, control }, link));
-            }
-        }
-    }
-    boxes
-}
-
-/// Takes a box out of its chain: the box before it goes on in the box after it.
-fn unlink(core: &mut DocumentCore, object: BodyObjectAddress) {
-    let Some((own, next)) = drawing_at(core, object).and_then(|drawing| drawing.text_box.as_ref()).map(TextBox::link) else { return };
-    if own == 0 {
-        return;
-    }
-    let before = linked_boxes(core, object.anchor.section).into_iter().find(|(_, link)| link.1 == own);
-    if let Some((before, (first, _))) = before {
-        if let Some(text_box) = drawing_at_mut(core, before).and_then(|drawing| drawing.text_box.as_mut()) {
-            text_box.set_link(first, next);
-        }
     }
 }

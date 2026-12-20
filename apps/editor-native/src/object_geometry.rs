@@ -53,6 +53,8 @@ pub enum DrawnKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ConnectorEnd {
     pub object: BodyObjectAddress,
+    /// 묶음 `object` 안의 개체: `Jueony::group_leaf_places`가 준 번호.
+    pub leaf: Option<usize>,
     pub side: u8,
 }
 

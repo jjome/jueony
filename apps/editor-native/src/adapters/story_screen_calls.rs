@@ -8,11 +8,13 @@ pub(super) fn engine_story(story: EditedStory) -> rhwp_wrap::EditedStory {
     match story {
         EditedStory::MasterPage { section, index } => rhwp_wrap::EditedStory::MasterPage { section, index },
         EditedStory::HeaderFooter(address) => rhwp_wrap::EditedStory::HeaderFooter(engine_footer(address)),
-        EditedStory::TextBox(place) => rhwp_wrap::EditedStory::TextBox(
-            // The same limits on both sides, so the place always fits.
-            rhwp_wrap::TextBoxPlace::new(&engine_path(&place.path()), place.children()).expect("a place made from the engine's"),
-        ),
+        EditedStory::TextBox(place) => rhwp_wrap::EditedStory::TextBox(engine_box(place)),
     }
+}
+
+pub(super) fn engine_box(place: TextBoxPlace) -> rhwp_wrap::TextBoxPlace {
+    // The same limits on both sides, so the place always fits.
+    rhwp_wrap::TextBoxPlace::new(&engine_path(&place.path()), place.children()).expect("a place made from the engine's")
 }
 
 pub(super) fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {

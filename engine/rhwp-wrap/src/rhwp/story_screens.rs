@@ -623,6 +623,14 @@ impl EngineDocument {
             staged.doc_info = merged.doc_info;
             staged.bin_data_content = merged.bin_data_content;
         }
+        let size = |model: &Model| match story {
+            EditedStory::TextBox(place) => text_box_screen::size_of(model, place),
+            _ => None,
+        };
+        let before_size = size(&staged);
+        // Links made on the screen were counted there, without the rest of the document.
+        paragraphs_of_mut(&mut staged, story).ok_or(InvalidRange)?.clear();
+        box_links::keep_apart(&staged, &mut paragraphs);
         *paragraphs_of_mut(&mut staged, story).ok_or(InvalidRange)? = paragraphs;
         match story {
             EditedStory::MasterPage { .. } => finish_masters(&mut staged.sections[section]),
@@ -632,10 +640,14 @@ impl EngineDocument {
             EditedStory::TextBox(place) => text_box_screen::grow_to_text(&mut staged, place),
             _ => None,
         };
+        let resized = size(&staged) != before_size;
         self.atomic_edit(|core| {
             core.set_document(staged);
             if let Some((section, paragraph, inline)) = grown {
                 core.relayout_objects_native(&[(section, paragraph)], inline);
+            }
+            if resized {
+                follow_connectors(core, &mut [], false)?;
             }
             if let Some(before) = &kept {
                 keep_stored(core, section, before, None);

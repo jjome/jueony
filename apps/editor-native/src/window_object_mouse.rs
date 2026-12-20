@@ -161,15 +161,19 @@ impl WindowState {
         object_grid::Sheet { paper, body }
     }
 
-    /// Where a connector may be fixed: the middle of each side of the page's objects.
+    /// Where a connector may be fixed: the middle of each side of the page's objects, in cells and
+    /// boxes too, and of what its groups hold.
     pub(super) fn joints(&self, preview: &Preview, without: Option<BodyObjectAddress>) -> Vec<(ConnectorEnd, Place)> {
-        preview.page_object_places().into_iter().filter(|(owner, _)| !owner.is_inner() && Some(*owner) != without && preview.object_geometry_of(*owner)
+        let leaves = preview.page_group_leaves();
+        preview.page_object_places().into_iter().filter(|(owner, _)| Some(*owner) != without && preview.object_geometry_of(*owner)
             .is_some_and(|geometry| !matches!(geometry.kind, ObjectKind::Line | ObjectKind::Connector | ObjectKind::Table | ObjectKind::Equation)))
-            .flat_map(|(object, bounds)| {
+            .map(|(object, bounds)| (object, None, bounds))
+            .chain(leaves.into_iter().map(|(group, leaf, bounds)| (group, Some(leaf), bounds)))
+            .flat_map(|(object, leaf, bounds)| {
                 let (left, top, right, bottom) = box_of(bounds);
                 let (x, y) = ((left + right) / 2.0, (top + bottom) / 2.0);
                 [(x, top), (right, y), (x, bottom), (left, y)].into_iter().enumerate()
-                    .map(move |(side, place)| (ConnectorEnd { object, side: side as u8 }, place))
+                    .map(move |(side, place)| (ConnectorEnd { object, leaf, side: side as u8 }, place))
             }).collect()
     }
 

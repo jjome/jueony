@@ -554,7 +554,7 @@ impl WindowState {
             M::LinkTextBoxes => {
                 let result = self.preview.borrow_mut().link_chosen_text_boxes();
                 match result {
-                    Ok(None) => self.set_notice(hwnd, "글을 이을 빈 글상자를 누르세요."),
+                    Ok(None) => self.set_notice(hwnd, "글을 이을 빈 글상자를 누르세요. 다른 쪽으로 넘긴 뒤 눌러도 되고 Esc로 그만둡니다."),
                     Ok(Some(_)) => {
                         self.sync_active_tsf(&mut self.preview.borrow_mut());
                         self.refresh_file_view(hwnd);
@@ -664,6 +664,40 @@ impl WindowState {
             return self.set_notice(hwnd, format!("개체를 {number} 이상 고르세요. Shift를 누른 채 누르면 더 고릅니다."));
         }
         self.change_chosen_objects(hwnd, change);
+    }
+
+    /// A press on the page while 글상자 연결 waits links the box under it, whatever page was turned to
+    /// meanwhile; a press beside every box gives up and stays an ordinary click.
+    pub(super) fn link_text_box_click(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        if self.file_prompt.get() || !self.preview.try_borrow().is_ok_and(|preview| preview.waits_for_linked_box()) {
+            return false;
+        }
+        let Some((x, y)) = self.page_point(hwnd, lparam) else { return false };
+        if self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return true;
+        }
+        let taken = {
+            let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
+            let taken = preview.finish_text_box_link(x, y);
+            if taken {
+                self.sync_active_tsf(&mut preview);
+            }
+            taken
+        };
+        if taken {
+            self.refresh_file_view(hwnd);
+            invalidate(hwnd);
+        }
+        taken
+    }
+
+    /// Esc while 글상자 연결 waits for its second box.
+    pub(super) fn cancel_text_box_link(&self, hwnd: HWND) -> bool {
+        let stopped = self.preview.try_borrow().is_ok_and(|preview| preview.stop_text_box_link());
+        if stopped {
+            self.set_notice(hwnd, "글상자 연결을 그만두었습니다.");
+        }
+        stopped
     }
 
     fn change_chosen_objects(&self, hwnd: HWND, change: impl FnOnce(&mut Preview) -> std::result::Result<bool, DocumentError>) {

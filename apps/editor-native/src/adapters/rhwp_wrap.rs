@@ -1150,7 +1150,9 @@ fn app_object_geometry(found: rhwp_wrap::ObjectGeometry) -> crate::object_geomet
 fn engine_object_edit(edit: &crate::object_geometry::ObjectEdit) -> rhwp_wrap::ObjectEdit {
     use crate::object_geometry::{ConnectorEnd, DrawnKind as Kind, ObjectEdit as App};
     use rhwp_wrap::{DrawnKind, ObjectEdit as Engine};
-    let end = |end: Option<ConnectorEnd>| end.map(|end| rhwp_wrap::ConnectorEnd { object: engine_body_object(end.object), side: end.side });
+    let end = |end: Option<ConnectorEnd>| end.map(|end| rhwp_wrap::ConnectorEnd {
+        object: engine_body_object(end.object), leaf: end.leaf, side: end.side,
+    });
     match edit {
         App::Move { objects, dx, dy, page, at, copy } => Engine::Move {
             objects: objects.iter().map(|object| engine_body_object(*object)).collect(), dx: *dx, dy: *dy, page: *page,
@@ -3555,7 +3557,8 @@ impl DocumentEngine for RhwpWrap {
             Change::Align { page, objects, how } => document.align_objects(*page, &owners(objects), *how),
             Change::AddTextBox(owner) => document.add_shape_text_box(engine_body_object(*owner)),
             Change::RemoveTextBox(owner) => document.remove_shape_text_box(engine_body_object(*owner)),
-            Change::LinkTextBoxes(from, to) => document.link_text_boxes(engine_body_object(*from), engine_body_object(*to)),
+            Change::LinkTextBoxes(from, to) =>
+                document.link_text_box_places(story_screen_calls::engine_box(*from), story_screen_calls::engine_box(*to)),
             Change::UnlinkTextBox(owner) => document.unlink_text_box(engine_body_object(*owner)),
         }.map(|edit| edit.changed).map_err(edit_error)
     }
@@ -4303,6 +4306,11 @@ impl DocumentEngine for RhwpWrap {
 
     fn object_points(&self, document: &Document, object: BodyObjectAddress) -> Option<(Vec<(i32, i32)>, bool)> {
         document.object_points(engine_body_object(object))
+    }
+
+    fn group_leaf_places(&self, document: &Document, page: u32) -> Vec<(BodyObjectAddress, usize, crate::PageRect)> {
+        document.group_leaf_places(page).into_iter()
+            .map(|(group, leaf, bounds)| (app_body_object(group), leaf, page_rect(bounds))).collect()
     }
 
     fn edit_object_geometry(&self, document: &mut Document, edit: &crate::object_geometry::ObjectEdit) -> Result<Vec<BodyObjectAddress>, DocumentError> {

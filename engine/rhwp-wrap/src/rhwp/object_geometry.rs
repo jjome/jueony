@@ -473,9 +473,37 @@ fn used_numbers(paragraphs: &[Paragraph], frames: &mut u32, own: &mut BTreeSet<u
     }
 }
 
+/// How many objects of the document go by `number` in a connector.
+fn number_users(core: &DocumentCore, number: u32) -> usize {
+    fn in_shape(shape: &ShapeObject, number: u32) -> usize {
+        let (own, frame) = numbers_of(shape);
+        let here = usize::from(!matches!(shape, ShapeObject::Line(_))
+            && (own == number || (frame != 0 && (frame & 0x3FFF_FFFF) + 1 == number)));
+        here + match shape {
+            ShapeObject::Group(group) => group.children.iter().map(|child| in_shape(child, number)).sum(),
+            _ => 0,
+        }
+    }
+    fn in_list(paragraphs: &[Paragraph], number: u32) -> usize {
+        paragraphs.iter().flat_map(|paragraph| &paragraph.controls).map(|control| {
+            let here = match control {
+                Control::Shape(shape) => in_shape(shape, number),
+                Control::Picture(picture) => usize::from(picture.instance_id == number
+                    || (picture.common.instance_id != 0 && (picture.common.instance_id & 0x3FFF_FFFF) + 1 == number)),
+                _ => 0,
+            };
+            here + story_lists(control).into_iter().map(|list| in_list(list, number)).sum::<usize>()
+        }).sum()
+    }
+    core.document().sections.iter().map(|section| {
+        in_list(&section.paragraphs, number) + section.section_def.master_pages.iter().map(|master| in_list(&master.paragraphs, number)).sum::<usize>()
+    }).sum()
+}
+
 /// The number a 연결선 names this object by; a shape without one gets a new one.
 fn subject_number(core: &mut DocumentCore, end: ConnectorEnd) -> Option<u32> {
-    if let Some(id) = known_number(core, end.object, end.leaf) {
+    // A number another object also goes by (shapes put into a cell can share one) is no name.
+    if let Some(id) = known_number(core, end.object, end.leaf).filter(|id| number_users(core, *id) <= 1) {
         return Some(id);
     }
     let (mut frames, mut own) = (0, BTreeSet::new());

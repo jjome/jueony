@@ -1,5 +1,31 @@
+diff --git a/src/document_core/commands/agent_paragraph_tabs.rs b/src/document_core/commands/agent_paragraph_tabs.rs
+index 16b0915..15b87d1 100644
+--- a/src/document_core/commands/agent_paragraph_tabs.rs
++++ b/src/document_core/commands/agent_paragraph_tabs.rs
+@@ -1,7 +1,7 @@
+ //! Strict, bounded body paragraph tab definitions for Agent commands.
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+-use crate::model::{control::Control,style::TabDef};
++use crate::model::style::TabDef;
+ fn fail(s:&str)->HwpError{HwpError::RenderError(s.into())}
+ fn supported(td:&TabDef)->bool{
+     if td.attr&!3!=0||td.tabs.len()>32||td.tabs.iter().any(|t|t.position==0||t.position>283465||t.tab_type>3||t.fill_type>3)||td.tabs.windows(2).any(|p|p[0].position>=p[1].position){return false;}
+@@ -16,9 +16,9 @@ fn supported(td:&TabDef)->bool{
+ impl DocumentCore{
+     fn agent_tabs_source(&self,section:usize,paragraph:usize)->Result<&TabDef,HwpError>{
+         let p=self.document.sections.get(section).and_then(|s|s.paragraphs.get(paragraph)).ok_or_else(||fail("Invalid body paragraph"))?;
+-        if self.document.provenance.hwp3_lineage||p.text.chars().count()>4000||p.text.chars().any(char::is_control)||p.controls.iter().any(|c|!matches!(c,Control::SectionDef(_)|Control::ColumnDef(_)))||p.ctrl_data_records.iter().any(Option::is_some)||!p.range_tags.is_empty()||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.markpen_marks.is_empty()||!p.tab_extended.is_empty(){return Err(fail("탭 설정은 제어·필드·표식 없는 일반 본문만 지원합니다."));}
+-        let cs=p.char_shapes.first().map(|r|r.char_shape_id).unwrap_or(0);
+-        if p.char_shapes.iter().any(|r|r.char_shape_id!=cs)||self.document.doc_info.char_shapes.get(cs as usize).is_none(){return Err(fail("혼합 또는 잘못된 글자 서식 문단은 읽기 전용입니다."));}
++        // [Jueony] 개체·필드·표식·탭 문자와 섞인 글자 서식은 문단 모양을 바꾸어도 그대로 남는다(래퍼가 구역 전체를 비교한다).
++        if self.document.provenance.hwp3_lineage||p.text.chars().any(|c|c.is_control()&&c!='\t'&&c!='\n'){return Err(fail("탭 설정은 일반 본문만 지원합니다."));}
++        if p.char_shapes.iter().any(|r|self.document.doc_info.char_shapes.get(r.char_shape_id as usize).is_none()){return Err(fail("잘못된 글자 서식 문단은 읽기 전용입니다."));}
+         let ps=self.document.doc_info.para_shapes.get(p.para_shape_id as usize).ok_or_else(||fail("Invalid paragraph shape"))?;
+         let td=self.document.doc_info.tab_defs.get(ps.tab_def_id as usize).ok_or_else(||fail("Invalid tab definition"))?;
+         if !supported(td){return Err(fail("고급 채움·중복/정렬되지 않은 위치·추가 원본 탭 속성은 변경하지 않습니다."));}
 diff --git a/src/document_core/commands/clip_piece.rs b/src/document_core/commands/clip_piece.rs
-index 0ddfdb7..dff08cc 100644
+index 0ddfdb7..3cc3d7f 100644
 --- a/src/document_core/commands/clip_piece.rs
 +++ b/src/document_core/commands/clip_piece.rs
 @@ -10,7 +10,7 @@ use super::*;
@@ -86,6 +112,21 @@ index 0ddfdb7..dff08cc 100644
          // HWPX and HWP keep some objects differently in the model: read the piece in the form
          // this document has.
          let wants_hwpx = matches!(self.source_format, crate::parser::FileFormat::Hwpx);
+@@ -561,6 +615,14 @@ impl DocumentCore {
+ 
+     // ───────────── 넣기 ─────────────
+ 
++    /// Numbers the notes again after a clipboard edit put some in or took some out.
++    pub fn clip_renumber_notes_native(&mut self) {
++        self.renumber_note_numbers(false);
++        self.renumber_note_numbers(true);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++    }
++
+     /// Puts `paras` (in this document's id space) at `at`; returns the place right after them.
+     pub fn clip_insert_native(&mut self, paras: Vec<Paragraph>, at: &ClipPoint) -> Result<ClipPoint, HwpError> {
+         let first = paras.first().ok_or_else(|| fail("넣을 문단이 없습니다"))?;
 diff --git a/src/document_core/commands/line_numbers.rs b/src/document_core/commands/line_numbers.rs
 index 427af33..bf2396b 100644
 --- a/src/document_core/commands/line_numbers.rs

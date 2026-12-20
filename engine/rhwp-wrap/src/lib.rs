@@ -42,7 +42,7 @@ pub use rhwp::{DirectStoryForm, DirectStoryFormParagraph, DirectStoryFormTarget,
 pub use rhwp::link_places::{LinkPlace, LinkPlaces, LINK_TO_BOOKMARK, LINK_TO_EQUATION, LINK_TO_OUTLINE, LINK_TO_PICTURE, LINK_TO_TABLE};
 pub use rhwp::{DocumentInsertOptions, PageNumberText};
 pub use rhwp::{DocumentFont, DocumentPictureFile};
-pub use rhwp::svg_raster::{svg_outlines, svg_to_png, OutlineSegment, OutlineStep};
+pub use rhwp::svg_raster::{equation_svg, svg_outlines, svg_to_png, OutlineSegment, OutlineStep};
 pub use rhwp::read_linked_pictures_on_open;
 pub use rhwp::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAssetChange, PictureSource, VectorPiece};
 pub use rhwp::DocumentSummary;
@@ -2168,6 +2168,8 @@ pub struct RunEffects {
     /// A character of vertical text, whose `bounds` are its place in the column: 1 upright, 2
     /// lying on its side (turned a quarter to the right). Its middle is the place's middle.
     pub vertical: u8,
+    /// What 양쪽·배분·나눔 정렬 and 한 줄로 입력 put after every character, and after a blank besides.
+    pub justified: (f64, f64),
 }
 
 /// One line of 밑줄 or 취소선: 0 실선, 1~6 the dashed kinds in their order, 11 물결선.

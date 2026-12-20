@@ -427,6 +427,17 @@ impl WindowState {
             }
             return self.set_notice(hwnd, "새로 그리는 개체의 속성을 처음대로 되돌렸습니다.");
         }
+        // A text box being written in takes its own commands, as in Hangul.
+        if let Some(place) = self.edited_text_box() {
+            if !self.close_hidden_comment_screen(hwnd) {
+                return;
+            }
+            self.run_object_command(hwnd, command);
+            if !matches!(command, M::RemoveTextBox | M::PreviousTextBox | M::NextTextBox | M::LinkTextBoxes) {
+                self.open_text_box_screen(hwnd, place, None);
+            }
+            return;
+        }
         let last = self.preview.borrow().chosen_looks().pop();
         let Some((_, look)) = last else {
             return self.set_notice(hwnd, "도형이나 그림 같은 개체를 먼저 고르세요.");
@@ -473,7 +484,11 @@ impl WindowState {
             M::ObjectFillColour => self.colour_chosen_objects(hwnd, set_fill_colour),
             M::ObjectShadowColour => self.colour_chosen_objects(hwnd, set_shadow_colour),
             M::ObjectDescription => {
-                if let Some(text) = self.object_text_prompt(hwnd, "개체 설명문", "설명", &look.description) {
+                self.file_prompt.set(true);
+                let edited = crate::story_dialog::edit_lines(hwnd, "개체 설명문", "설명", &look.description);
+                self.file_prompt.set(false);
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                if let Some(text) = edited.ok().flatten() {
                     self.change_chosen_objects(hwnd, |preview| preview.change_chosen_looks(|look| look.description.clone_from(&text)));
                 }
             }
@@ -519,7 +534,12 @@ impl WindowState {
                 jueony_editor_native::set_new_object_look(Some(new));
                 self.set_notice(hwnd, "앞으로 그리는 개체는 이 선, 채우기, 그림자와 배치로 시작합니다.");
             }
-            M::ShapeAddText => self.change_chosen_objects(hwnd, |preview| preview.set_chosen_text_box(true)),
+            M::ShapeAddText => {
+                if look.text_box.is_none() {
+                    self.change_chosen_objects(hwnd, |preview| preview.set_chosen_text_box(true));
+                }
+                self.open_chosen_text_box(hwnd);
+            }
             M::RemoveTextBox => {
                 if look.text_box.is_none() {
                     return self.set_notice(hwnd, "글상자를 먼저 고르세요.");

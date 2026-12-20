@@ -410,6 +410,8 @@ pub struct Preview {
     /// ending there (Hangul 2024 has a caret place inside and outside each edge, 12-17).
     cell_field_side: Option<(DocumentVersion, CellTextPosition, bool)>,
     cell_focus: Option<CellFocus>,
+    /// F5 was pressed on the cell block: its arrows widen it, where they moved its one cell.
+    cell_block_widens: bool,
     /// A block that crosses the paragraphs of the focused cell (12-16): its anchor, while the
     /// caret stays where it was put.
     cell_span: Option<cell_paragraphs::CellSpan>,
@@ -710,6 +712,7 @@ impl Preview {
             cell_block_after_mark: None,
             cell_field_side: None,
             cell_focus: None,
+            cell_block_widens: false,
             cell_span: None,
             picture_focus: None,
             picture_pair_focus: None,
@@ -5143,8 +5146,32 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         self.version != start
     }
 
+    /// F5: a cell block of the caret's cell, whose arrows move it; on it again, a block whose
+    /// arrows widen it; once more, the whole table (Hangul 2024). Esc ends it.
+    pub(crate) fn press_cell_block(&mut self) -> bool {
+        let Some((path, CellViewLocation::Block { anchor, focus })) = self.cell_view_location() else {
+            return self.toggle_cell_block();
+        };
+        if !self.cell_block_widens && anchor == focus {
+            self.cell_block_widens = true;
+            return true;
+        }
+        let corner = |preview: &Self, from: CellCoordinate, step: i32| {
+            let mut cell = from;
+            for (dx, dy) in [(step, 0), (0, step)] {
+                while let Some(next) = preview.step_block_focus(&path, cell, dx, dy).filter(|next| *next != cell) {
+                    cell = next;
+                }
+            }
+            cell
+        };
+        let (first, last) = (corner(self, anchor, -1), corner(self, focus, 1));
+        self.set_cell_view(path, CellViewLocation::Block { anchor: first, focus: last }).is_some()
+    }
+
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
         self.block_selection = None;
+        self.cell_block_widens = false;
         let Some((path, location)) = self.cell_view_location() else { return false };
         let location = match location {
             CellViewLocation::Caret { cell, .. } => CellViewLocation::Block { anchor: cell, focus: cell },
@@ -5187,8 +5214,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
         let mut text_anchor = None;
         let next = match focus.location {
             CellViewLocation::Block { anchor, focus } => {
-                let Some(focus) = self.step_block_focus(&path, focus, dx, dy) else { return };
-                CellViewLocation::Block { anchor, focus }
+                let Some(next) = self.step_block_focus(&path, focus, dx, dy) else { return };
+                let moves = anchor == focus && !extend && !self.cell_block_widens;
+                CellViewLocation::Block { anchor: if moves { next } else { anchor }, focus: next }
             }
             CellViewLocation::Caret { cell, paragraph, byte } => {
                 if dx == 0 { return; }
@@ -8549,14 +8577,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub(crate) fn store_preview_image(&mut self) -> bool {
         let Ok(pdf) = self.editor.pdf_bytes(self.version, 0..1) else { return false };
         let mut png = None;
-        let drawn = crate::print_raster::render_pages(&pdf, 0..1, 24, |page| {
+        // Windows' PDF drawing runs off the window's own thread.
+        let drawn = std::thread::scope(|scope| scope.spawn(|| crate::print_raster::render_pages(&pdf, 0..1, 24, |page| {
             let rgb: Vec<u8> = page.bgrx.chunks_exact(page.stride)
                 .flat_map(|row| row[..page.width as usize * 4].chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]))
                 .collect();
             png = Some(crate::chart_image::encode_png(page.width, page.height, &rgb));
             std::ops::ControlFlow::Continue(())
-        });
-        let Some(png) = png.filter(|_| drawn.is_ok()) else { return false };
+        }).is_ok()).join().unwrap_or(false));
+        let Some(png) = png.filter(|_| drawn) else { return false };
         self.editor.set_preview_png(self.version, png).is_ok()
     }
 

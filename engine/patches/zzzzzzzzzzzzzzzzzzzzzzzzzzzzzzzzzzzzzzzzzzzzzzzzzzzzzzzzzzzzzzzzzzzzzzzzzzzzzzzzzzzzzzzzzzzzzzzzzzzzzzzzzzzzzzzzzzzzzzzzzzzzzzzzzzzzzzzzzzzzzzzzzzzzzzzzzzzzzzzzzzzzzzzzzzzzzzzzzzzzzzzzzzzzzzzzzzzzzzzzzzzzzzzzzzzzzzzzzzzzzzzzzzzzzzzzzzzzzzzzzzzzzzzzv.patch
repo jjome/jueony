@@ -1710,10 +1710,64 @@ index cf11360..1cb3994 100644
  pub use line_breaking::set_custom_line_break_forbidden;
  pub(crate) use line_breaking::{
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index e49de36..7c2542d 100644
+index e49de36..9542190 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -3581,6 +3581,82 @@ fn inline_control_requires_own_line(
+@@ -1625,6 +1625,8 @@ pub(crate) struct FillTabs {
+     margin_left: i32,
+     /// Without it the pen counts from the line start (the established scalar contract).
+     from_column: bool,
++    /// 한 줄로 입력: no text passes the line end, so only a forced break ends the line.
++    single_line: bool,
+ }
+ 
+ impl FillTabs {
+@@ -1641,6 +1643,7 @@ impl FillTabs {
+             auto_right: style.auto_tab_right,
+             margin_left: to_hwp(style.margin_left),
+             from_column: true,
++            single_line: style.single_line,
+         }
+     }
+ 
+@@ -1973,7 +1976,8 @@ fn fill_one_interval(
+     } else {
+         48.0
+     };
+-    let eff_w = |first: bool| -> i32 {
++    let single_line = cursor.tabs.single_line;
++    let line_w = |first: bool| -> i32 {
+         if integral {
+             // The proof excludes paragraph indentation and list markers.
+             // Use the very interval extent the frame / edit box owns.
+@@ -1997,6 +2001,8 @@ fn fill_one_interval(
+             to_fill_hwp(available_width_px)
+         }
+     };
++    // Where text breaks; tab stops keep the real line end.
++    let eff_w = |first: bool| if single_line { i32::MAX / 4 } else { line_w(first) };
+ 
+     loop {
+         if cursor.token_index >= tokens.len() {
+@@ -2070,7 +2076,7 @@ fn fill_one_interval(
+                     &cursor.tabs,
+                     cursor.lw,
+                     cursor.tabs.origin(cursor.is_first_line, indent_px),
+-                    eff_w(cursor.is_first_line),
++                    line_w(cursor.is_first_line),
+                     tab_w_px,
+                     &to_fill_hwp,
+                     &segment,
+@@ -2118,7 +2124,7 @@ fn fill_one_interval(
+                         &cursor.tabs,
+                         0,
+                         cursor.tabs.origin(false, indent_px),
+-                        eff_w(false),
++                        line_w(false),
+                         tab_w_px,
+                         &to_fill_hwp,
+                         &segment,
+@@ -3581,6 +3587,82 @@ fn inline_control_requires_own_line(
          .then_some((position, height))
  }
  
@@ -1796,7 +1850,7 @@ index e49de36..7c2542d 100644
  fn char_index_to_utf16_offset(para: &Paragraph, char_index: usize) -> u32 {
      if let Some(offset) = para.char_offsets.get(char_index) {
          return *offset;
-@@ -5448,6 +5524,15 @@ fn reflow_line_segs_body(
+@@ -5448,6 +5530,15 @@ fn reflow_line_segs_body(
              )
          })
          .flatten();
@@ -1812,7 +1866,7 @@ index e49de36..7c2542d 100644
      let mut floating_anchors = floating_anchor_char_font_sizes(para, styles);
      // [Jueony -zzzzzh] The section and column definitions also count with their own shape.
      floating_anchors.extend(definition_mark_font_sizes(para, styles));
-@@ -5519,6 +5604,18 @@ fn reflow_line_segs_body(
+@@ -5519,6 +5610,18 @@ fn reflow_line_segs_body(
              apply_inline_control_line_height(&mut control_seg, height_hwp, styles.layout_switches.object_on_baseline);
              new_line_segs.push(control_seg);
          }
@@ -1831,7 +1885,7 @@ index e49de36..7c2542d 100644
      }
  
      if new_line_segs.is_empty() {
-@@ -5528,7 +5625,7 @@ fn reflow_line_segs_body(
+@@ -5528,7 +5631,7 @@ fn reflow_line_segs_body(
          ));
      }
  
@@ -1840,7 +1894,7 @@ index e49de36..7c2542d 100644
          for &(position, _, height_hwp) in &occupied_controls {
              // 명시적 개행으로 정해진 개체 줄에 높이를 싣는다. 최초 줄에 일괄
              // 적용하면 표 앞 제목이 표 줄로 오인되어 표 뒤로 재배치된다.
-@@ -5777,10 +5874,21 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+@@ -5777,10 +5880,21 @@ pub(crate) fn recalculate_section_vpos_with_origin(
              && !is_ignored(pi)
              && prev_stored_bound.is_some_and(|bound| current_start < bound);
  
@@ -1998,6 +2052,65 @@ index 5363e5f..1eec04f 100644
                      && (!curr_has_topbottom_para_table
                          || table_host_only_before_gap
                          || table_host_only_paragraph_gap) =>
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index e637906..14ba0c5 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -2305,6 +2305,37 @@ fn converge_cell_overflow_char_spacing(
+     extra.min(0.0)
+ }
+ 
++/// [Jueony] 한 줄로 입력: every letter and blank moves the same amount closer, whatever the
++/// alignment and however far they overlap (Hangul 2024, 12-21: 150 letters on a line for 43).
++fn single_line_char_spacing(
++    comp_line: &ComposedLine,
++    styles: &ResolvedStyleSet,
++    tab_width: f64,
++    total_char_count: usize,
++    total_text_width: f64,
++    available_width: f64,
++) -> f64 {
++    let mut extra = (available_width - total_text_width) / total_char_count as f64;
++    for _ in 0..6 {
++        let measured: f64 = comp_line
++            .runs
++            .iter()
++            .map(|run| {
++                let mut ts = run.text_style(styles);
++                ts.default_tab_width = tab_width;
++                ts.extra_char_spacing = extra;
++                estimate_text_width(effective_text_for_metrics(run), &ts)
++            })
++            .sum();
++        let delta = available_width - measured;
++        if delta.abs() < 0.25 {
++            break;
++        }
++        extra += delta / total_char_count as f64;
++    }
++    extra.min(0.0)
++}
++
+ /// [Task #2067] 명시적 정렬 분배와 실제 오버플로우에 따른 여분 간격 계산.
+ /// 반환 = (extra_word_sp, extra_char_sp, extra_dash_sp). Task #352 dash leader 분배 포함.
+ #[allow(clippy::too_many_arguments)]
+@@ -6832,6 +6863,16 @@ impl LayoutEngine {
+                 // 회사명 자체에는 자간을 추가하지 않고 이 공백 하나가 남는 폭을 전부
+                 // 흡수하게 해야 Hancom PDF의 좌측 회사명·우측 logo 배치가 유지된다.
+                 ((available_width - total_text_width).max(0.0), 0.0, 0.0)
++            } else if total_text_width > available_width && total_char_count > 1
++                && para_style.is_some_and(|style| style.single_line)
++            {
++                // A tab keeps its width (Hangul 2024, 12-21), so a line with one is not measured again.
++                let spacing = if has_tabs {
++                    (available_width - total_text_width) / total_char_count as f64
++                } else {
++                    single_line_char_spacing(comp_line, styles, tab_width, total_char_count, total_text_width, available_width)
++                };
++                (0.0, spacing, 0.0)
+             } else if runs_all_whitespace
+                 && !is_last_line_of_para
+                 && !has_forced_break
 diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
 index f7c74e9..aeff812 100644
 --- a/src/renderer/layout/shape_layout.rs
@@ -2010,6 +2123,21 @@ index f7c74e9..aeff812 100644
              _ => None,
          }
      }
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index db392d4..b9b44b2 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1853,7 +1853,9 @@ pub(crate) fn char_width_decision<'a>(
+     }
+     let mut negative_spacing_clamped = false;
+     if letter_spacing + style.extra_char_spacing < 0.0 {
+-        let min_width = base_width_px * ratio * 0.5;
++        // [Jueony] Only 한 줄로 입력 narrows by more than half a letter; Hangul sets no limit there.
++        let least = if style.extra_char_spacing < -0.5 * font_size { 0.02 } else { 0.5 };
++        let min_width = base_width_px * ratio * least;
+         if final_width_px < min_width {
+             final_width_px = min_width;
+             negative_spacing_clamped = true;
 diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
 index 7a446e3..17498dc 100644
 --- a/src/renderer/render_tree.rs
@@ -2023,6 +2151,36 @@ index 7a446e3..17498dc 100644
              return Some(format!("{} {} {} {}", u8::from(sideways), number("Min", 0), number("Max", 100), number("Page", 0)));
          }
          if form.form_type != crate::model::control::FormType::Edit {
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index eedad24..150b1a7 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -350,6 +350,9 @@ pub struct ResolvedParaStyle {
+     pub page_break_before: bool,
+     /// [Jueony] 편집 용지의 줄 격자 사용 (`snapToGrid`) — attr1 bit 8
+     pub snap_to_grid: bool,
++    /// [Jueony] 한 줄로 입력 (`lineWrap="SQUEEZE"`) — attr2 bits 0-1 = 1. The paragraph never
++    /// wraps; letters are set closer until the line fits (Hangul 2024, 12-21).
++    pub single_line: bool,
+ }
+ 
+ impl Default for ResolvedParaStyle {
+@@ -382,6 +385,7 @@ impl Default for ResolvedParaStyle {
+             keep_lines: false,
+             page_break_before: false,
+             snap_to_grid: true,
++            single_line: false,
+         }
+     }
+ }
+@@ -1421,6 +1425,7 @@ fn resolve_single_para_style(
+         keep_lines: (ps.attr1 >> 18) & 1 != 0,
+         page_break_before: (ps.attr1 >> 19) & 1 != 0,
+         snap_to_grid: (ps.attr1 >> 8) & 1 != 0,
++        single_line: ps.attr2 & crate::model::style::PARA_ATTR2_LINE_WRAP_MASK == 1,
+     }
+ }
+ 
 diff --git a/src/renderer/typeset/notes/endnotes.rs b/src/renderer/typeset/notes/endnotes.rs
 index 1fc5984..6474e47 100644
 --- a/src/renderer/typeset/notes/endnotes.rs

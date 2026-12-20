@@ -435,7 +435,33 @@ fn set_zoom(window: HWND, state: &State, index: usize) {
     }
 }
 
-/// The upper pane: the equation as readable text at the 화면 확대 size.
+/// The equation of `script` as the page draws it, its letters `size` pixels high.
+fn drawn(script: &str, size: i32) -> Option<crate::picture_files::Pixels> {
+    use jueony_editor_native::picture_edits::{equation_svg, svg_to_png};
+    if script.trim().is_empty() {
+        return None;
+    }
+    let (svg, (width, height)) = equation_svg(script, f64::from(size))?;
+    crate::picture_files::Pixels::decode(&svg_to_png(svg.as_bytes(), width, height)?)
+}
+
+fn draw_pixels(hdc: windows::Win32::Graphics::Gdi::HDC, left: i32, top: i32, picture: &crate::picture_files::Pixels) {
+    use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, SRCCOPY, StretchDIBits};
+    let (width, height) = (picture.width as i32, picture.height as i32);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32,
+            biCompression: BI_RGB.0, ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        StretchDIBits(hdc, left, top, width, height, 0, 0, width, height, Some(picture.bgra.as_ptr().cast()), &info, DIB_RGB_COLORS, SRCCOPY);
+    }
+}
+
+/// The upper pane: the equation as the page draws it at the 화면 확대 size, or as readable text
+/// when it cannot be drawn.
 fn draw_preview(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
     let hdc = item.hDC;
     let rect = item.rcItem;
@@ -444,6 +470,10 @@ fn draw_preview(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
         FillRect(hdc, &rect, HBRUSH(GetStockObject(WHITE_BRUSH).0));
         // 10 pt equations at the chosen zoom.
         let size = 10 * dpi * i32::from(ZOOMS[state.zoom.get()]) / 72 / 100;
+        if let Some(picture) = drawn(&state.script.borrow(), size) {
+            let inset = 10 * dpi / 96;
+            return draw_pixels(hdc, rect.left + inset, rect.top + inset, &picture);
+        }
         let mut font = LOGFONTW { lfHeight: -size, lfCharSet: DEFAULT_CHARSET, ..Default::default() };
         for (out, unit) in font.lfFaceName.iter_mut().zip("Cambria Math".encode_utf16()) {
             *out = unit;

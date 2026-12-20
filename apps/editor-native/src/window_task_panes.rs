@@ -789,13 +789,14 @@ impl WindowState {
         let Some(page) = wanted else { return };
         let mut drawn = Thumb { version, page, width: 1, height: 1, pixels: vec![255; 4] };
         if let Ok(pdf) = preview.print_preview_pdf(&[page]) {
-            let _ = crate::print_raster::render_pages(&pdf, 0..1, THUMB_DPI, |raster| {
+            // Windows' PDF drawing runs off the window's own thread.
+            std::thread::scope(|scope| { let _ = scope.spawn(|| crate::print_raster::render_pages(&pdf, 0..1, THUMB_DPI, |raster| {
                 let row = raster.width as usize * 4;
                 let mut pixels: Vec<u8> = raster.bgrx.chunks_exact(raster.stride).flat_map(|line| line[..row].iter().copied()).collect();
                 pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
                 (drawn.width, drawn.height, drawn.pixels) = (raster.width, raster.height, pixels);
                 std::ops::ControlFlow::Break(())
-            });
+            })).join(); });
         }
         let mut thumbs = panes.thumbs.borrow_mut();
         thumbs.retain(|thumb| thumb.page != page && thumb.version.document == version.document);

@@ -525,11 +525,11 @@ fn n019_quick_menu_and_edit_menu_follow_body_cell_and_block_state_in_both_format
             assert_eq!(enabled(&states, MenuCommand::EqualTableRows), Some(false), "{ext}: one-cell block");
             assert_eq!(enabled(&states, MenuCommand::Copy), Some(false), "{ext}: only a whole table copies");
 
-            // 셀 블록 빠른 메뉴의 F5 항목으로 블록을 끝낸다. 원본은 바뀌지 않는다.
+            // 셀 블록 빠른 메뉴의 F5 항목은 블록을 넓히는 상태로 바꾼다. 원본은 바뀌지 않는다.
             // 한 칸 블록의 WM_CONTEXTMENU는 기존 표·셀 크기 메뉴가 먼저 받으므로 빠른 메뉴를 직접 부른다.
             choose_quick_item_in_test(MenuCommand::ToggleCellBlock);
             assert!(state.quick_context_menu(hwnd, sender, LPARAM(-1)));
-            assert!(!state.preview.borrow().direct_cell_block_for_size_shortcut(), "{ext}");
+            assert!(state.preview.borrow().direct_cell_block_for_size_shortcut(), "{ext}");
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
             println!("{ext}: body, cell and cell-block quick menus matched the menu-bar state and ran one command");
         }

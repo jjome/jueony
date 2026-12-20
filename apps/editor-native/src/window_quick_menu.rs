@@ -146,7 +146,7 @@ const BLOCK_ITEMS: &[QuickItem] = &[
     Some((MenuCommand::DeleteTableStrips, w!("줄/칸 지우기…\tAlt+Delete"))),
     Some((MenuCommand::DeleteTableCells, w!("셀 지우기\tCtrl+E"))),
     None,
-    Some((MenuCommand::ToggleCellBlock, w!("셀 블록 끝내기\tF5"))),
+    Some((MenuCommand::ToggleCellBlock, w!("셀 블록 넓히기\tF5"))),
 ];
 
 const READ_ONLY_ITEMS: &[QuickItem] = &[
@@ -395,7 +395,7 @@ impl WindowState {
             MenuCommand::FindNext => self.repeat_document_find(hwnd, false),
             MenuCommand::ToggleCellBlock => {
                 if !self.tsf_is_composing() {
-                    self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
+                    self.run_edit_key(hwnd, |preview| { preview.press_cell_block(); });
                 }
             }
             MenuCommand::ExpandBlockSelection => {

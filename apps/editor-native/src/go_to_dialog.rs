@@ -23,12 +23,12 @@ static LAYOUT: Layout = Layout { width: 468, height: 365, controls: &CONTROLS, d
 static CONTROLS: [Control; 10] = [
     c(GO, Kind::DefaultButton, [376, 11, 80, 28], "가기(&D)"),
     c(CANCEL, Kind::Button, [376, 45, 80, 28], "취소"),
-    c(MODE, Kind::Radio, [29, 24, 70, 18], "쪽(&P)"),
-    c(MODE + 1, Kind::Radio, [29, 48, 70, 18], "구역(&A)"),
-    c(MODE + 2, Kind::Radio, [29, 72, 70, 18], "줄(&L)"),
-    c(MODE + 3, Kind::Radio, [29, 96, 70, 18], "스타일(&S)"),
-    c(MODE + 4, Kind::Radio, [29, 120, 77, 18], "조판 부호(&R)"),
-    c(MODE + 5, Kind::Radio, [29, 144, 70, 18], "책갈피(&B)"),
+    c(MODE, Kind::Radio, [18, 24, 88, 18], "쪽(&P)"),
+    c(MODE + 1, Kind::Radio, [18, 48, 88, 18], "구역(&A)"),
+    c(MODE + 2, Kind::Radio, [18, 72, 88, 18], "줄(&L)"),
+    c(MODE + 3, Kind::Radio, [18, 96, 88, 18], "스타일(&S)"),
+    c(MODE + 4, Kind::Radio, [18, 120, 88, 18], "조판 부호(&R)"),
+    c(MODE + 5, Kind::Radio, [18, 144, 88, 18], "책갈피(&B)"),
     field(VALUE, [109, 24, 241, 22], ""),
     c(LIST, Kind::List, [106, 51, 247, 294], ""),
 ];

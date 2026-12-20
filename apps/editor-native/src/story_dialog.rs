@@ -83,6 +83,12 @@ pub(crate) fn edit_single_line(
     show_native_text(owner, title, label, original, false, None, SelectionCapture::Off, None, false).map(|(text, _)| text)
 }
 
+/// Text of any number of lines, as `\n`.
+pub(crate) fn edit_lines(owner: HWND, title: &str, label: &str, original: &str) -> Result<Option<String>, StoryDialogError> {
+    let text = original.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n");
+    show_native_text(owner, title, label, &text, false, None, SelectionCapture::Off, None, true).map(|(text, _)| text)
+}
+
 pub(crate) fn edit_labeled_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {

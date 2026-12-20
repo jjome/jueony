@@ -3577,6 +3577,7 @@ fn split_on_char_grid(run: PageTextRun, style: &::rhwp::renderer::TextStyle) -> 
             text: ch.to_string(),
             bounds: Rect { x: run.bounds.x + positions[index], width: (positions[index + 1] - positions[index]).max(0.0), ..run.bounds },
             letter_spacing: 0.0,
+            effects: crate::RunEffects { justified: (0.0, 0.0), ..run.effects.clone() },
             ..run.clone()
         })
         .collect()

@@ -111,7 +111,13 @@ pub(super) fn insert_block(
     let base = LineShape { paragraph: paragraph.para_shape_id, style: paragraph.style_id, character: head.end_shape };
     // What stands after the caret becomes a paragraph of its own below the block, empty or not.
     let cut = head.insertion_slot(scalar);
-    let tail = head.slots.split_off(cut);
+    let mut tail = head.slots.split_off(cut);
+    // A heading's 차례 표식 stands before the letter it was put at, with the controls there, and
+    // goes down with the heading.
+    let from = head.slots.iter().rposition(Slot::is_text).map_or(0, |last| last + 1);
+    let (marks, stay) = head.slots.split_off(from).into_iter().partition::<Vec<_>, _>(|slot| matches!(slot.item, Item::Title(_)));
+    head.slots.extend(stay);
+    tail.splice(0..0, marks);
     let begun = |id: &usize| head.slots.iter().any(|slot| matches!(&slot.item, Item::Control { id: begin, .. } if begin == id));
     if tail.iter().any(|slot| matches!(&slot.item, Item::End { id, .. } if begun(id))) {
         // The caret stands inside a field.
@@ -293,4 +299,45 @@ pub(super) fn set_block(core: &mut DocumentCore, at: &(StoryPlace, usize), comma
     let touched: Vec<StoryPlace> = (index..index + count).map(|at| sibling(place, at)).collect();
     core.relayout_story_places_native(&touched, !same);
     Ok(StoryEditOutcome { changed: lines.len(), kept: 0, after: Some((sibling(place, index + count - 1), 0)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, StoryEdit, TextRange};
+
+    /// A 차례 put in front of a heading marked with 제목 차례 표시 leaves the mark with the
+    /// heading, also after the list is gathered again.
+    #[test]
+    fn a_list_leaves_the_marks_with_their_headings() {
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = crate::new_document(NewDocument::A4Portrait).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "가나다" }).unwrap();
+        for paragraph in 0..2 {
+            let paragraph = BodyParagraph { section: 0, paragraph };
+            document.apply(DocumentEdit::SplitParagraph { at: crate::TextPosition { paragraph, byte: "가".len() } }).unwrap();
+        }
+        for paragraph in [0, 2] {
+            document.mark_contents(BodyParagraph { section: 0, paragraph }, false).unwrap();
+        }
+        let marked = |document: &crate::Document| -> Vec<String> {
+            document.story_paragraphs().into_iter()
+                .filter(|info| info.controls.iter().any(|control| control.label == "제목 차례 표시")).map(|info| info.text).collect()
+        };
+        assert_eq!(marked(&document), ["가", "다"]);
+        let line = |text: &str| StoryLine { text: format!("{text}\t1"), level: 0, link: None };
+        let at = document.story_paragraphs()[0].place.clone();
+        document.apply_story_edit(&StoryEdit::InsertBlock {
+            at: (at.clone(), 0), field: Some(StoryField::Contents { command: "TableOfContents".into() }), lines: vec![line("가"), line("다")],
+            tabs: StoryLineTabs::default(),
+        }).unwrap();
+        assert_eq!(marked(&document), ["가", "다"]);
+        let mut reopened = crate::open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        for document in [&mut document, &mut reopened] {
+            let infos = document.story_paragraphs();
+            let slot = infos[0].controls.iter().find(|control| control.label == "차례").unwrap().slot;
+            document.apply_story_edit(&StoryEdit::SetBlock { at: (infos[0].place.clone(), slot), command: None, lines: vec![line("가"), line("다"), line("라")] }).unwrap();
+            assert_eq!(marked(document), ["가", "다"]);
+        }
+    }
 }

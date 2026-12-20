@@ -41,24 +41,27 @@ impl Preview {
         let mut objects: Vec<ListedObject> = Vec::new();
         for index in 0..count {
             let Some(page) = self.page_copy(index) else { continue };
-            for (owner, bounds) in object_box::page_box_objects(&page) {
-                // A table that goes on to the next page is listed where it starts.
-                if objects.iter().any(|object| object.owner == owner) {
-                    continue;
-                }
-                let kind = if page.pictures.iter().any(|picture| picture.owner == Some(owner)) {
-                    "그림"
-                } else if page.equations.iter().any(|equation| equation.owner == owner) {
-                    "수식"
-                } else if page.text_boxes.iter().any(|item| item.owner == owner) || page.rotated_text_boxes.iter().any(|item| item.owner == owner) {
-                    "글상자"
-                } else if page.table_cells.iter().any(|cell| cell.table.anchor == owner.anchor && cell.table.control == owner.control) {
-                    "표"
-                } else {
-                    "도형"
+            let mut here: Vec<ListedObject> = page.drawings.objects.iter().filter_map(|object| {
+                let owner = object.path.body_owner()?;
+                use jueony_editor_native::PageObjectKind as Kind;
+                let kind = match object.kind {
+                    Kind::Table => "표",
+                    Kind::Picture => "그림",
+                    Kind::Equation => "수식",
+                    Kind::Chart => "차트",
+                    Kind::Ole => "OLE 개체",
+                    Kind::Group => "묶음",
+                    Kind::TextArt => "글맵시",
+                    Kind::TextBox => "글상자",
+                    Kind::Rectangle | Kind::Shape => "도형",
+                    Kind::Form => "양식 개체",
                 };
-                objects.push(ListedObject { page: index, owner, kind, bounds });
-            }
+                // A table that goes on to the next page is listed where it starts.
+                (!objects.iter().any(|listed| listed.owner == owner)).then_some(ListedObject { page: index, owner, kind, bounds: object.bounds })
+            }).collect();
+            here.sort_by(|a, b| a.bounds.y.total_cmp(&b.bounds.y).then(a.bounds.x.total_cmp(&b.bounds.x)));
+            here.dedup_by(|a, b| a.owner == b.owner);
+            objects.extend(here);
         }
         objects
     }

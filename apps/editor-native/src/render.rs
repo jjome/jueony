@@ -1864,7 +1864,9 @@ impl TextSpan {
                     (page.bottom - page.top).max(1.0),
                     page.zoom,
                 ),
-                (run.underline == BodyUnderline::Single && !run.effects.lines_underline, (run.letter_spacing as f32 * page.zoom / width_ratio)),
+                (run.underline == BodyUnderline::Single && !run.effects.lines_underline,
+                    (run.letter_spacing + run.effects.justified.0) as f32 * page.zoom / width_ratio,
+                    run.effects.justified.1 as f32 * page.zoom / width_ratio),
             )?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;

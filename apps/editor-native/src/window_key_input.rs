@@ -431,7 +431,7 @@ impl WindowState {
         // Shift+F5 also takes the current cell as a block (Hangul: 셀 블록 확장으로 시작).
         if key == VK_F5.0 && !control && (!shift || (self.cell_has_focus() && !self.cell_view_active())) {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
+                self.run_edit_key(hwnd, |preview| { preview.press_cell_block(); });
             }
             return true;
         }

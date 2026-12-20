@@ -66,6 +66,21 @@ fn pixmap_png(pixmap: &Pixmap) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The equation of `script` in black on white with letters `size` pixels high, as the page draws it:
+/// an SVG and its size in pixels. None when there is nothing to draw.
+pub fn equation_svg(script: &str, size: f64) -> Option<(String, (u32, u32))> {
+    use ::rhwp::renderer::equation::{layout::EqLayout, parser::EqParser, svg_render::{eq_color_to_svg, render_equation_svg}, tokenizer::tokenize};
+    let layout = EqLayout::new(size).layout(&EqParser::new(tokenize(script)).parse());
+    if !(layout.width > 0.0 && layout.height > 0.0 && layout.width < 8192.0 && layout.height < 8192.0) {
+        return None;
+    }
+    let (width, height) = (layout.width.ceil() as u32 + 2, layout.height.ceil() as u32 + 2);
+    let drawn = render_equation_svg(&layout, &eq_color_to_svg(0), size);
+    Some((format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><rect width=\"{width}\" height=\"{height}\" fill=\"#fff\"/><g transform=\"translate(1 1)\">{drawn}</g></svg>"
+    ), (width, height)))
+}
+
 /// `svg` drawn at `width`×`height` pixels (no side longer than 4096) on nothing, as a PNG.
 pub fn svg_to_png(svg: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let tree = tree(svg)?;

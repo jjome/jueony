@@ -5809,7 +5809,7 @@ fn run_effects(effects: rhwp_wrap::RunEffects) -> crate::RunEffects {
         lines: effects.lines.into_iter().map(|line| crate::RunStroke {
             from: line.from, to: line.to, y: line.y, width: line.width, shape: line.shape, color: line.color,
         }).collect(),
-        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(), vertical: effects.vertical,
+        marks: effects.marks.into_iter().map(|mark| crate::RunMark { ch: mark.ch, x: mark.x, y: mark.y, size: mark.size }).collect(), vertical: effects.vertical, justified: effects.justified,
     }
 }
 

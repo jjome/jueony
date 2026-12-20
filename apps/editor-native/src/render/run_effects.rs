@@ -29,7 +29,7 @@ pub(super) fn marks(formats: &mut TextFormats, run: &PageTextRun, page: &Page) -
         let size = (mark.size as f32 * page.zoom).max(1.0);
         let layout = formats.body_layout(
             &mark.ch.to_string(), "맑은 고딕", size, (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL),
-            (size * 4.0, size * 4.0, page.zoom), (false, 0.0),
+            (size * 4.0, size * 4.0, page.zoom), (false, 0.0, 0.0),
         )?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         let mut line = [DWRITE_LINE_METRICS::default()];

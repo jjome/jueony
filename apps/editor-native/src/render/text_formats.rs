@@ -29,7 +29,7 @@ struct BodyLayoutStyle {
     font: FontStyle,
     geometry: [u32; 3],
     underline: bool,
-    spacing_bits: u32,
+    spacing_bits: [u32; 2],
 }
 
 struct CachedBodyLayout {
@@ -87,13 +87,13 @@ impl TextFormats {
     pub(super) fn body_layout(
         &mut self, text: &str, family: &str, size: f32,
         (weight, slant): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
-        (width, height, zoom): (f32, f32, f32), (underline, spacing): (bool, f32),
+        (width, height, zoom): (f32, f32, f32), (underline, spacing, blanks): (bool, f32, f32),
     ) -> Result<IDWriteTextLayout> {
         let style = BodyLayoutStyle {
             font: FontStyle { size_bits: size.to_bits(), weight, slant },
             geometry: [width.to_bits(), height.to_bits(), zoom.to_bits()],
             underline,
-            spacing_bits: spacing.to_bits(),
+            spacing_bits: [spacing.to_bits(), blanks.to_bits()],
         };
         let cacheable = self.system_fonts.is_some()
             && text.len() <= MAX_BODY_TEXT_BYTES && family.len() <= MAX_CACHED_FAMILY_BYTES;
@@ -115,6 +115,13 @@ impl TextFormats {
         if spacing != 0.0 && !wide.is_empty() {
             let spaced: IDWriteTextLayout1 = layout.cast()?;
             unsafe { spaced.SetCharacterSpacing(0.0, spacing, 0.0, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })? };
+        }
+        // 양쪽 정렬: the blanks of the line take what is left of it.
+        if blanks != 0.0 {
+            let spaced: IDWriteTextLayout1 = layout.cast()?;
+            for (at, _) in wide.iter().enumerate().filter(|(_, unit)| **unit == 0x20) {
+                unsafe { spaced.SetCharacterSpacing(0.0, spacing + blanks, 0.0, DWRITE_TEXT_RANGE { startPosition: at as u32, length: 1 })? };
+            }
         }
         if cacheable {
             if self.body_layouts.len() == MAX_BODY_LAYOUTS {

@@ -340,6 +340,56 @@ fn make_font(dpi: u32, bold: bool) -> HFONT {
     unsafe { CreateFontIndirectW(&font) }
 }
 
+/// How much of its width a one-line caption may take, in percent: a caption wider than its
+/// control is set in narrower letters, down to 75%, instead of being cut off.
+fn caption_percent(control: &Control, width: i32, font: HFONT, dpi: u32) -> i32 {
+    let beside = match control.kind {
+        Kind::Label | Kind::LabelRight | Kind::Caption => 0,
+        Kind::Check | Kind::Radio => 18,
+        Kind::Button | Kind::DefaultButton => 8,
+        _ => return 100,
+    };
+    let room = scale(width - beside, dpi);
+    let text: Vec<u16> = control.text.replace('&', "").encode_utf16().collect();
+    let mut size = windows::Win32::Foundation::SIZE::default();
+    unsafe {
+        let dc = windows::Win32::Graphics::Gdi::CreateCompatibleDC(None);
+        let old = SelectObject(dc, HGDIOBJ(font.0));
+        let _ = windows::Win32::Graphics::Gdi::GetTextExtentPoint32W(dc, &text, &mut size);
+        SelectObject(dc, old);
+        let _ = windows::Win32::Graphics::Gdi::DeleteDC(dc);
+    }
+    let needed = size.cx;
+    if control.rect[3] >= 34 || needed <= room || room <= 0 { 100 } else { (room * 100 / needed).clamp(75, 99) }
+}
+
+/// The dialog font with letters `percent` as wide; one for each width used, kept for the process.
+fn narrow_font(dpi: u32, percent: i32) -> HFONT {
+    thread_local!(static FONTS: std::cell::RefCell<Vec<(u32, i32, HFONT)>> = const { std::cell::RefCell::new(Vec::new()) });
+    let percent = percent / 5 * 5;
+    FONTS.with_borrow_mut(|fonts| {
+        if let Some((.., font)) = fonts.iter().find(|(at, width, _)| (*at, *width) == (dpi, percent)) {
+            return *font;
+        }
+        let base = make_font(dpi, false);
+        let mut font = LOGFONTW::default();
+        let mut metrics = windows::Win32::Graphics::Gdi::TEXTMETRICW::default();
+        unsafe {
+            windows::Win32::Graphics::Gdi::GetObjectW(HGDIOBJ(base.0), size_of::<LOGFONTW>() as i32, Some((&raw mut font).cast()));
+            let dc = windows::Win32::Graphics::Gdi::CreateCompatibleDC(None);
+            let old = SelectObject(dc, HGDIOBJ(base.0));
+            let _ = windows::Win32::Graphics::Gdi::GetTextMetricsW(dc, &mut metrics);
+            SelectObject(dc, old);
+            let _ = windows::Win32::Graphics::Gdi::DeleteDC(dc);
+            let _ = DeleteObject(HGDIOBJ(base.0));
+        }
+        font.lfWidth = (metrics.tmAveCharWidth * percent / 100).max(1);
+        let made = unsafe { CreateFontIndirectW(&font) };
+        fonts.push((dpi, percent, made));
+        made
+    })
+}
+
 /// Call from WM_INITDIALOG: sizes and centres the dialog over its owner, places every control in
 /// pixels and applies Hangul's font.
 pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) {
@@ -363,7 +413,12 @@ pub(crate) fn place(dialog: HWND, owner: Option<HWND>, layout: &'static Layout) 
             _ => [x, y, w, h],
         };
         let _ = unsafe { MoveWindow(child, scale(x, dpi), scale(y, dpi), scale(w, dpi), scale(h, dpi), false) };
-        let chosen = if matches!(control.kind, Kind::Section | Kind::SectionRadio) { bold } else { font };
+        let chosen = if matches!(control.kind, Kind::Section | Kind::SectionRadio) { bold } else {
+            match caption_percent(control, w, font, dpi) {
+                100 => font,
+                percent => narrow_font(dpi, percent),
+            }
+        };
         unsafe { SendMessageW(child, WM_SETFONT, Some(WPARAM(chosen.0 as usize)), Some(LPARAM(0))) };
         if matches!(control.kind, Kind::List | Kind::MultiList) {
             // LB_SETITEMHEIGHT: Hangul's list rows are 24 pixels.

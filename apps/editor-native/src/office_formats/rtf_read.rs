@@ -11,6 +11,8 @@ use super::rtf_write::format_of_kind;
 enum Place {
     Body,
     Skip,
+    /// What describes a drawing object, whose picture counts and whose words do not.
+    Shape,
     Fonts,
     Colors,
     Title,
@@ -41,26 +43,26 @@ struct State {
 
 /// A row being described, and the cells read for it.
 #[derive(Clone, Default)]
-struct Row {
-    ends: Vec<CellSetup>,
+pub struct Row {
+    pub ends: Vec<CellSetup>,
     current: CellSetup,
-    left: i32,
-    height: i32,
-    header: bool,
-    align: Align,
+    pub left: i32,
+    pub height: i32,
+    pub header: bool,
+    pub align: Align,
 }
 
 #[derive(Clone, Default)]
-struct CellSetup {
-    end: i32,
-    borders: [Edge; 4],
-    margins: [Option<i32>; 4],
-    fill: Option<u32>,
-    vertical: CellAlign,
-    merge_first: bool,
-    merge_next: bool,
-    across_first: bool,
-    across_next: bool,
+pub struct CellSetup {
+    pub end: i32,
+    pub borders: [Edge; 4],
+    pub margins: [Option<i32>; 4],
+    pub fill: Option<u32>,
+    pub vertical: CellAlign,
+    pub merge_first: bool,
+    pub merge_next: bool,
+    pub across_first: bool,
+    pub across_next: bool,
 }
 
 /// What is being gathered at one depth of tables.
@@ -93,6 +95,9 @@ struct Reader {
     pending: Vec<u8>,
     skip: usize,
     picture: PictureSetup,
+    shape: Option<ShapeSetup>,
+    /// Whether the last drawing object was a picture that has been read.
+    shape_read: bool,
     instructions: Vec<String>,
     definitions: HashMap<i32, usize>,
     overrides: HashMap<i32, i32>,
@@ -114,12 +119,26 @@ struct PictureSetup {
     half: Option<u8>,
 }
 
+/// Where a drawing object stands.
+#[derive(Default, Clone, Copy)]
+struct ShapeSetup {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    from_page: (bool, bool),
+    wrap: i32,
+    behind: bool,
+    read: bool,
+}
+
 /// What closing a group completes.
 #[derive(Clone, PartialEq)]
 enum Ended {
     Field(bool),
     Instruction,
     Picture,
+    Shape,
     Header(bool, PageKind),
     Note(bool),
     ListText,
@@ -149,7 +168,7 @@ pub fn read(bytes: &[u8]) -> Option<Flow> {
     let mut reader = Reader {
         flow: Flow::default(), section: FlowSection { page, ..FlowSection::default() }, state, stack: Vec::new(), fonts: HashMap::new(), font: 0,
         colors: Vec::new(), page: 1252, areas: vec![Gathered::default()], row: Row::default(), text: String::new(), pending: Vec::new(), skip: 0,
-        picture: PictureSetup::default(), instructions: Vec::new(), definitions: HashMap::new(), overrides: HashMap::new(),
+        picture: PictureSetup::default(), shape: None, shape_read: false, instructions: Vec::new(), definitions: HashMap::new(), overrides: HashMap::new(),
         list: ListDefinition::default(), list_id: 0, level: (0, 1, String::new()), ls: 0, counter: ListCounter::default(), page_break: false,
     };
     reader.run(bytes);
@@ -229,7 +248,7 @@ impl Reader {
 
     fn add(&mut self, text: &str) {
         match self.state.place {
-            Place::Skip | Place::Picture => {}
+            Place::Skip | Place::Picture | Place::Shape => {}
             Place::Body => {
                 let look = self.look();
                 if let Some(area) = self.areas.last_mut() {
@@ -312,6 +331,9 @@ impl Reader {
                     let name: String = bytes[at + 1..].iter().skip_while(|byte| matches!(byte, b' ' | b'\r' | b'\n')).skip(1)
                         .take_while(|byte| byte.is_ascii_alphabetic()).map(|byte| char::from(*byte)).collect();
                     let known = ["fldinst", "bkmkstart", "listtable", "listoverridetable", "shppict", "nesttableprops", "pn", "cs", "shpinst"];
+                    if name == "annotation" {
+                        self.flow.losses.insert("메모");
+                    }
                     if !known.contains(&name.as_str()) {
                         self.state.place = Place::Skip;
                     }
@@ -399,7 +421,28 @@ impl Reader {
             | "themedata" | "datastore" | "latentstyles" | "rsidtbl" | "xmlnstbl" | "pgptbl" | "filetbl" | "revtbl" | "nonesttables" | "nonshppict"
             | "comment" | "category" | "manager" | "hlinkbase" | "objdata" | "datafield" | "falt" | "panose" | "fontemb" | "fname" | "ftnsep" | "ftnsepc"
             | "ftncn" | "aftnsep" | "aftnsepc" | "aftncn" | "tc" | "xe" | "bkmkend" | "pntxta" | "pntxtb" => self.state.place = Place::Skip,
-            "shpinst" => { self.flow.losses.insert(LOST_SHAPES); self.state.place = Place::Skip; }
+            "shpinst" => {
+                self.shape = Some(ShapeSetup::default());
+                self.state.place = Place::Shape;
+                self.mark_end(Ended::Shape);
+            }
+            "shptxt" => { self.flow.losses.insert(LOST_SHAPES); self.state.place = Place::Skip; }
+            // What older programs show in its place: the same picture again.
+            "shprslt" if self.shape_read => self.state.place = Place::Skip,
+            "shpleft" | "shptop" | "shpright" | "shpbottom" | "shpbxpage" | "shpbypage" | "shpwr" | "shpfblwtxt" => {
+                if let Some(shape) = &mut self.shape {
+                    match name {
+                        "shpleft" => shape.left = hwp,
+                        "shptop" => shape.top = hwp,
+                        "shpright" => shape.right = hwp,
+                        "shpbottom" => shape.bottom = hwp,
+                        "shpbxpage" => shape.from_page.0 = true,
+                        "shpbypage" => shape.from_page.1 = true,
+                        "shpwr" => shape.wrap = value,
+                        _ => shape.behind = value != 0,
+                    }
+                }
+            }
             "do" => { self.flow.losses.insert(LOST_SHAPES); self.state.place = Place::Skip; }
             "object" => { self.flow.losses.insert(LOST_OLE); }
             "f" if self.state.place == Place::Fonts => {
@@ -686,6 +729,12 @@ impl Reader {
             }
             Ended::Instruction | Ended::ListText | Ended::LevelText => {}
             Ended::Picture => self.end_picture(),
+            Ended::Shape => {
+                self.shape_read = self.shape.take().is_some_and(|shape| shape.read);
+                if !self.shape_read {
+                    self.flow.losses.insert(LOST_SHAPES);
+                }
+            }
             Ended::Header(header, kind) => {
                 let blocks = self.close_area();
                 let list = if header { &mut self.section.headers } else { &mut self.section.footers };
@@ -742,41 +791,39 @@ impl Reader {
 
     fn end_picture(&mut self) {
         let picture = std::mem::take(&mut self.picture);
-        let mut data = picture.digits;
-        if picture.kind == "dib" && data.len() > 40 {
-            // A bitmap without its file header: where the pixels begin is worked out.
-            let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
-            let bits = u32::from(u16::from_le_bytes([data[14], data[15]]));
-            let colors = if bits <= 8 { if word(32) > 0 { word(32) } else { 1 << bits } } else { 0 };
-            let mut file = b"BM".to_vec();
-            file.extend_from_slice(&(data.len() as u32 + 14).to_le_bytes());
-            file.extend_from_slice(&[0; 4]);
-            file.extend_from_slice(&(14 + word(0) + colors * 4).to_le_bytes());
-            file.append(&mut data);
-            data = file;
-        }
-        if picture.kind == "wmf" && !data.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) {
-            // Placed metafiles say their size first.
-            let (width, height) = ((picture.width.max(100) / 5).min(32_000) as i16, (picture.height.max(100) / 5).min(32_000) as i16);
-            let mut head = vec![0xD7, 0xCD, 0xC6, 0x9A, 0, 0, 0, 0, 0, 0];
-            head.extend_from_slice(&width.to_le_bytes());
-            head.extend_from_slice(&height.to_le_bytes());
-            head.extend_from_slice(&1440u16.to_le_bytes());
-            head.extend_from_slice(&[0; 4]);
-            let sum = head.chunks_exact(2).fold(0u16, |sum, pair| sum ^ u16::from_le_bytes([pair[0], pair[1]]));
-            head.extend_from_slice(&sum.to_le_bytes());
-            head.append(&mut data);
-            data = head;
-        }
+        let data = with_file_header(picture.digits, picture.kind, (picture.width, picture.height));
         let Some(extension) = image_extension(&data) else { return };
         let room = self.section.page.column_width();
         let natural = natural_size(image_size(&data).unwrap_or((200, 200)), room);
         let size = |goal: i32, scale: i32, natural: i32| if goal > 0 { (i64::from(goal) * i64::from(scale.clamp(1, 1000)) / 100) as i32 } else { natural };
         let (width, height) = (size(picture.width, picture.scale.0, natural.0).max(100), size(picture.height, picture.scale.1, natural.1).max(100));
         let image = self.flow.add_image(data, extension);
+        let page = &self.section.page;
+        let (mut width, mut height, mut place) = (width, height, None);
+        if let Some(shape) = &mut self.shape {
+            shape.read = true;
+            if shape.right > shape.left && shape.bottom > shape.top {
+                (width, height) = (shape.right - shape.left, shape.bottom - shape.top);
+            }
+            // Both ways are measured from where its height is.
+            let aside = match shape.from_page {
+                (false, true) => page.left,
+                (true, false) => -page.left,
+                _ => 0,
+            };
+            place = Some(PicturePlace {
+                x: shape.left + aside, y: shape.top, from_paper: shape.from_page.1,
+                wrap: match shape.wrap {
+                    1 => Wrap::TopAndBottom,
+                    3 if shape.behind => Wrap::Behind,
+                    3 => Wrap::InFront,
+                    _ => Wrap::Square,
+                },
+            });
+        }
         // The group around the picture says where it belongs.
         if let Some(area) = self.areas.last_mut() {
-            area.inlines.push(Inline::Picture(FlowPicture { image, width, height, ..FlowPicture::default() }));
+            area.inlines.push(Inline::Picture(FlowPicture { image, width, height, place, ..FlowPicture::default() }));
         }
     }
 
@@ -876,6 +923,37 @@ impl Reader {
     }
 }
 
+/// A bitmap (`dib`) or metafile (`wmf`) kept inside a document as the file it would be; other
+/// kinds are files already. `size` is how large it is shown.
+pub fn with_file_header(mut data: Vec<u8>, kind: &str, size: (i32, i32)) -> Vec<u8> {
+    if kind == "dib" && data.len() > 40 {
+        // A bitmap without its file header: where the pixels begin is worked out.
+        let word = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+        let bits = u32::from(u16::from_le_bytes([data[14], data[15]]));
+        let colors = if bits <= 8 { if word(32) > 0 { word(32) } else { 1 << bits } } else { 0 };
+        let mut file = b"BM".to_vec();
+        file.extend_from_slice(&(data.len() as u32 + 14).to_le_bytes());
+        file.extend_from_slice(&[0; 4]);
+        file.extend_from_slice(&14u32.wrapping_add(word(0)).wrapping_add(colors.wrapping_mul(4)).to_le_bytes());
+        file.append(&mut data);
+        return file;
+    }
+    if kind == "wmf" && !data.starts_with(&[0xD7, 0xCD, 0xC6, 0x9A]) {
+        // Placed metafiles say their size first.
+        let (width, height) = ((size.0.max(100) / 5).min(32_000) as i16, (size.1.max(100) / 5).min(32_000) as i16);
+        let mut head = vec![0xD7, 0xCD, 0xC6, 0x9A, 0, 0, 0, 0, 0, 0];
+        head.extend_from_slice(&width.to_le_bytes());
+        head.extend_from_slice(&height.to_le_bytes());
+        head.extend_from_slice(&1440u16.to_le_bytes());
+        head.extend_from_slice(&[0; 4]);
+        let sum = head.chunks_exact(2).fold(0u16, |sum, pair| sum ^ u16::from_le_bytes([pair[0], pair[1]]));
+        head.extend_from_slice(&sum.to_le_bytes());
+        head.append(&mut data);
+        return head;
+    }
+    data
+}
+
 /// Makes tables of the rows gathered deeper than `nest` and puts them where they belong.
 fn close_tables(area: &mut Gathered, nest: usize) {
     if area.levels.is_empty() {
@@ -896,7 +974,7 @@ fn close_tables(area: &mut Gathered, nest: usize) {
 }
 
 /// Rows whose cells end at different places become one grid.
-fn table(rows: Vec<(Row, Vec<Vec<Block>>)>) -> FlowTable {
+pub fn table(rows: Vec<(Row, Vec<Vec<Block>>)>) -> FlowTable {
     let mut edges: Vec<i32> = rows.iter().flat_map(|(row, _)| row.ends.iter().map(|cell| cell.end).chain([row.left])).collect();
     edges.sort_unstable();
     // Edges nearer than about a millimetre are one.

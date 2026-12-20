@@ -9,6 +9,12 @@ struct Writer<'a> {
     fonts: Vec<String>,
     colors: Vec<u32>,
     in_note: bool,
+    /// Memos begun and not ended: rich text writes what one says where it ends.
+    memos: Vec<FlowMemo>,
+    /// Word takes no memo in a header, footer or note.
+    no_memos: bool,
+    /// How many pictures off the line were written.
+    shapes: u32,
 }
 
 fn twips(length: i32) -> i32 {
@@ -16,7 +22,7 @@ fn twips(length: i32) -> i32 {
 }
 
 pub fn write(flow: &Flow) -> Vec<u8> {
-    let mut writer = Writer { flow, fonts: Vec::new(), colors: vec![0], in_note: false };
+    let mut writer = Writer { flow, fonts: Vec::new(), colors: vec![0], in_note: false, memos: Vec::new(), no_memos: false, shapes: 0 };
     let base = flow.sections.iter().flat_map(|section| &section.blocks).find_map(|block| match block {
         Block::Paragraph(paragraph) if !paragraph.is_empty() => Some(paragraph.look.font.clone()),
         _ => None,
@@ -53,7 +59,9 @@ pub fn write(flow: &Flow) -> Vec<u8> {
                 };
                 for end in ends {
                     let _ = write!(body, "{{\\{tag}{end} ");
+                    writer.no_memos = true;
                     writer.blocks(&mut body, blocks, 0, false);
+                    writer.no_memos = false;
                     body.push_str("}\n");
                 }
             }
@@ -334,11 +342,36 @@ impl Writer<'_> {
                     characters(out, name);
                     out.push('}');
                 }
+                Inline::MemoStart(memo) => {
+                    if !self.no_memos && !self.in_note {
+                        let _ = write!(out, "{{\\*\\atrfstart {}}}", memo.id);
+                        self.memos.push(memo.clone());
+                    }
+                }
+                Inline::MemoEnd(id) => {
+                    if let Some(at) = self.memos.iter().position(|memo| memo.id == *id) {
+                        let memo = self.memos.remove(at);
+                        self.memo(out, &memo);
+                    }
+                }
             }
         }
         for _ in 0..links {
             out.push_str("}}");
         }
+    }
+
+    fn memo(&mut self, out: &mut String, memo: &FlowMemo) {
+        let initials: String = memo.author.chars().take(1).collect();
+        let _ = write!(out, "{{\\*\\atrfend {}}}{{\\*\\atnid ", memo.id);
+        characters(out, &initials);
+        out.push_str("}{\\*\\atnauthor ");
+        characters(out, &memo.author);
+        let _ = write!(out, "}}\\chatn{{\\*\\annotation{{\\*\\atnref {}}}", memo.id);
+        self.no_memos = true;
+        self.blocks(out, &memo.blocks, 0, false);
+        self.no_memos = false;
+        out.push('}');
     }
 
     fn letters(&mut self, look: &TextLook) -> String {
@@ -388,6 +421,21 @@ impl Writer<'_> {
         }
         let (width, height) = image_size(&data).unwrap_or((100, 100));
         let kind = if extension == "png" { "pngblip" } else { "jpegblip" };
+        if let Some(place) = picture.place {
+            let (across, down, from) = if place.from_paper { ("\\shpbxpage", "\\shpbypage", (1, 1)) } else { ("\\shpbxcolumn", "\\shpbypara", (2, 2)) };
+            let wrap = match place.wrap {
+                Wrap::Square => 2,
+                Wrap::TopAndBottom => 1,
+                Wrap::Behind | Wrap::InFront => 3,
+            };
+            let behind = u8::from(place.wrap == Wrap::Behind);
+            self.shapes += 1;
+            // The kind 75 is a picture's frame.
+            let _ = write!(out,
+                "{{\\shp{{\\*\\shpinst\\shpleft{}\\shptop{}\\shpright{}\\shpbottom{}\\shpfhdr0{across}\\shpbxignore{down}\\shpbyignore\\shpwr{wrap}\\shpwrk0\\shpfblwtxt{behind}\\shpz{}\\shplid{}{{\\sp{{\\sn shapeType}}{{\\sv 75}}}}{{\\sp{{\\sn posrelh}}{{\\sv {}}}}}{{\\sp{{\\sn posrelv}}{{\\sv {}}}}}{{\\sp{{\\sn fBehindDocument}}{{\\sv {behind}}}}}{{\\sp{{\\sn fLine}}{{\\sv 0}}}}{{\\sp{{\\sn pib}}{{\\sv ",
+                twips(place.x), twips(place.y), twips(place.x + picture.width), twips(place.y + picture.height), self.shapes, 1024 + self.shapes, from.0, from.1,
+            );
+        }
         let _ = write!(out, "{{\\pict\\{kind}\\picw{width}\\pich{height}\\picwgoal{}\\pichgoal{}\n", twips(picture.width), twips(picture.height));
         out.reserve(data.len() * 2 + data.len() / 40);
         for part in data.chunks(64) {
@@ -396,7 +444,7 @@ impl Writer<'_> {
             }
             out.push('\n');
         }
-        out.push('}');
+        out.push_str(if picture.place.is_some() { "}}}}}" } else { "}" });
     }
 
     fn row_setup(&mut self, table: &FlowTable, row: u16) -> String {
@@ -504,5 +552,37 @@ pub fn format_of_kind(kind: i32) -> &'static str {
         25 => "HANGUL_JAMO",
         10 | 39 => "IDEOGRAPH",
         _ => "DIGIT",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_off_the_line_is_read_back_where_it_was() {
+        let data = images::encode_png(2, 1, png::ColorType::Rgb, &[70, 130, 180, 0, 0, 0]).unwrap();
+        let place = PicturePlace { x: 2000, y: 3000, from_paper: true, wrap: Wrap::Behind };
+        let picture = FlowPicture { width: 6000, height: 3000, place: Some(place), ..FlowPicture::default() };
+        let memo = FlowMemo { id: 1, author: "작성자".into(), blocks: vec![Block::Paragraph(FlowParagraph::default())], ..FlowMemo::default() };
+        let paragraph = FlowParagraph {
+            inlines: vec![Inline::MemoStart(memo), Inline::Text("글".into(), TextLook::default()), Inline::MemoEnd(1), Inline::Picture(picture)], ..FlowParagraph::default()
+        };
+        let flow = Flow {
+            sections: vec![FlowSection { blocks: vec![Block::Paragraph(paragraph)], ..FlowSection::default() }],
+            images: vec![FlowImage { data, extension: "png".into() }], ..Flow::default()
+        };
+        let bytes = write(&flow);
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert_eq!(text.matches('{').count(), text.matches('}').count());
+        assert!(text.contains("{\\*\\atrfstart 1}") && text.contains("{\\*\\annotation{\\*\\atnref 1}"));
+        let read = super::super::rtf_read::read(&bytes).unwrap();
+        let mut found = Vec::new();
+        read.each_paragraph(&mut |paragraph| found.extend(paragraph.inlines.iter().filter_map(|inline| match inline {
+            Inline::Picture(picture) => Some((picture.width, picture.height, picture.place)),
+            _ => None,
+        })));
+        assert_eq!(found, [(6000, 3000, Some(place))]);
+        assert!(!read.losses.contains(super::super::hwpx_read::LOST_SHAPES));
     }
 }

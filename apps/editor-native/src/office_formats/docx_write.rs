@@ -42,11 +42,16 @@ impl Relations {
 struct Writer<'a> {
     flow: &'a Flow,
     relations: Relations,
-    /// What the notes name, in a part of their own each: footnotes, endnotes.
-    note_relations: [Relations; 2],
+    /// What the notes name, in a part of their own each: footnotes, endnotes, comments.
+    note_relations: [Relations; 3],
     /// Pictures written so far: image, path in the package, bytes.
     media: Vec<(usize, String, Vec<u8>)>,
     notes: [Vec<String>; 2],
+    comments: Vec<String>,
+    /// The numbers of the memos begun so far, and whether Word takes one here: not in a header,
+    /// footer or note.
+    memos: Vec<u32>,
+    no_memos: bool,
     next: u32,
     bookmarks: u32,
     styles: Vec<(String, ParagraphLook, TextLook, Option<u8>)>,
@@ -71,9 +76,9 @@ pub fn write(flow: &Flow) -> Option<Vec<u8>> {
     let base = TextLook { font: base.font, latin_font: base.latin_font, size: base.size, ..TextLook::default() };
     let mut writer = Writer {
         flow, relations: Relations::default(), note_relations: Default::default(), media: Vec::new(), notes: [Vec::new(), Vec::new()],
-        next: 1, bookmarks: 0, styles: Vec::new(), base, in_note: false,
+        comments: Vec::new(), memos: Vec::new(), no_memos: false, next: 1, bookmarks: 0, styles: Vec::new(), base, in_note: false,
     };
-    const PARTS: [&str; 5] = ["styles", "settings", "numbering", "footnotes", "endnotes"];
+    const PARTS: [&str; 6] = ["styles", "settings", "numbering", "footnotes", "endnotes", "comments"];
     for part in PARTS {
         writer.relations.add(part, &format!("{part}.xml"), false);
     }
@@ -89,7 +94,9 @@ pub fn write(flow: &Flow) -> Option<Vec<u8>> {
             even_and_odd |= split;
             for (kind, blocks) in list {
                 let outside = std::mem::take(&mut writer.relations);
+                writer.no_memos = true;
                 let inside = writer.blocks(blocks, true);
+                writer.no_memos = false;
                 let relations = std::mem::replace(&mut writer.relations, outside);
                 let path = format!("{tag}{}.xml", parts.len() + 1);
                 let root = if tag == "header" { "hdr" } else { "ftr" };
@@ -168,6 +175,8 @@ pub fn write(flow: &Flow) -> Option<Vec<u8>> {
         package.add(&format!("word/{item}s.xml"), out.as_bytes());
         package.add(&format!("word/_rels/{item}s.xml.rels"), writer.note_relations[index].xml().as_bytes());
     }
+    package.add("word/comments.xml", format!("{DECLARATION}<w:comments {NAMES}>{}</w:comments>", writer.comments.concat()).as_bytes());
+    package.add("word/_rels/comments.xml.rels", writer.note_relations[2].xml().as_bytes());
     package.add("word/numbering.xml", writer.numbering().as_bytes());
     package.add("word/styles.xml", writer.style_sheet().as_bytes());
     package.add("word/settings.xml", format!(
@@ -461,7 +470,33 @@ impl Writer<'_> {
                 self.bookmarks += 1;
                 let _ = write!(out, r#"<w:bookmarkStart w:id="{0}" w:name="{1}"/><w:bookmarkEnd w:id="{0}"/>"#, self.bookmarks, escape(name));
             }
+            Inline::MemoStart(memo) => self.memo(out, memo),
+            Inline::MemoEnd(id) => {
+                if let Some(at) = self.memos.iter().position(|known| known == id) {
+                    self.memos.remove(at);
+                    let _ = write!(out, r#"<w:commentRangeEnd w:id="{id}"/><w:r><w:commentReference w:id="{id}"/></w:r>"#);
+                }
+            }
         }
+    }
+
+    /// A memo as a comment: its text goes to the comments' own part.
+    fn memo(&mut self, out: &mut String, memo: &FlowMemo) {
+        if self.in_note || self.no_memos {
+            return;
+        }
+        self.no_memos = true;
+        std::mem::swap(&mut self.relations, &mut self.note_relations[2]);
+        let inside = self.blocks(&memo.blocks, true);
+        std::mem::swap(&mut self.relations, &mut self.note_relations[2]);
+        self.no_memos = false;
+        let date = if memo.date.is_empty() { String::new() } else { format!(r#" w:date="{}""#, escape(&memo.date)) };
+        let initials: String = memo.author.chars().take(1).collect();
+        self.comments.push(format!(
+            r#"<w:comment w:id="{}" w:author="{}"{date} w:initials="{}">{inside}</w:comment>"#, memo.id, escape(&memo.author), escape(&initials),
+        ));
+        self.memos.push(memo.id);
+        let _ = write!(out, r#"<w:commentRangeStart w:id="{}"/>"#, memo.id);
     }
 
     fn note(&mut self, out: &mut String, end: bool, blocks: &[Block], look: &TextLook) {
@@ -660,4 +695,46 @@ fn word_pattern(pattern: &str, level: u8) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flow_with_memo() -> Flow {
+        let text = |text: &str| Inline::Text(text.into(), TextLook::default());
+        let said = Block::Paragraph(FlowParagraph { inlines: vec![text("메모 글")], ..FlowParagraph::default() });
+        let memo = FlowMemo { id: 1, author: "작성자".into(), date: "2026-12-21T09:30:00Z".into(), blocks: vec![said] };
+        let first = FlowParagraph { inlines: vec![text("앞"), Inline::MemoStart(memo), text("가운데")], ..FlowParagraph::default() };
+        let second = FlowParagraph { inlines: vec![text("다음"), Inline::MemoEnd(1), text("뒤")], ..FlowParagraph::default() };
+        Flow { sections: vec![FlowSection { blocks: vec![Block::Paragraph(first), Block::Paragraph(second)], ..FlowSection::default() }], ..Flow::default() }
+    }
+
+    /// Where the memos begin and end, with the text between.
+    fn told(mut flow: Flow) -> String {
+        flow.settle_memos();
+        let mut out = String::new();
+        flow.each_paragraph(&mut |paragraph| {
+            for inline in &paragraph.inlines {
+                match inline {
+                    Inline::Text(text, _) => out.push_str(text),
+                    Inline::MemoStart(memo) => out.push_str(&format!("<{} {}>", memo.author, &memo.date[..19])),
+                    Inline::MemoEnd(_) => out.push_str("</>"),
+                    _ => {}
+                }
+            }
+            out.push('|');
+        });
+        out
+    }
+
+    #[test]
+    fn a_memo_goes_out_and_comes_back_in_word_and_open_documents() {
+        // Its own text is told where it begins, before the rest of the paragraph's blocks.
+        let word = told(super::super::docx_read::read(&write(&flow_with_memo()).unwrap()).unwrap());
+        let open = told(super::super::odt_read::read(&super::super::odt_write::write(&flow_with_memo()).unwrap()).unwrap());
+        for read in [word, open] {
+            assert_eq!(read, "앞<작성자 2026-12-21T09:30:00>가운데|메모 글|다음</>뒤|");
+        }
+    }
 }

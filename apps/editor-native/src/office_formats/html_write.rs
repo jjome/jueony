@@ -11,6 +11,9 @@ struct Writer<'a> {
     lists: Vec<(usize, u8)>,
     /// The picture files written beside the page; None when the pictures are inside it.
     beside: Option<Beside>,
+    /// The memos whose text is going out, and those that go beside the paragraph being written.
+    memos: Vec<u32>,
+    asides: String,
 }
 
 /// The pictures of a page in files of their own.
@@ -56,7 +59,7 @@ fn address_part(name: &str) -> String {
 }
 
 fn write_page(flow: &Flow, beside: Option<Beside>) -> Writer<'_> {
-    let mut writer = Writer { flow, out: String::new(), notes: Vec::new(), lists: Vec::new(), beside };
+    let mut writer = Writer { flow, out: String::new(), notes: Vec::new(), lists: Vec::new(), beside, memos: Vec::new(), asides: String::new() };
     let page = flow.sections.first().map(|section| section.page.clone()).unwrap_or_default();
     let base = flow.sections.iter().flat_map(|section| &section.blocks).find_map(|block| match block {
         Block::Paragraph(paragraph) if !paragraph.is_empty() => Some(paragraph.look.clone()),
@@ -71,6 +74,7 @@ fn write_page(flow: &Flow, beside: Option<Beside>) -> Writer<'_> {
         "h1, h2, h3, h4, h5, h6 {{ margin: 0; font-size: inherit; font-weight: inherit; white-space: pre-wrap; }}\n",
         "table {{ border-collapse: collapse; }}\ntd, th {{ font-weight: inherit; text-align: inherit; }}\n",
         "img {{ max-width: 100%; }}\n.note {{ font-size: 0.8em; vertical-align: super; text-decoration: none; }}\n",
+        "aside.memo {{ margin: 2pt 0 2pt 2em; padding: 2pt 6pt; border-left: 3px solid #e0b000; background: #fff8dc; font-size: 0.85em; }}\n",
         "section.columns {{ column-fill: balance; }}\n</style>\n</head>\n<body>\n",
     ),
         escape(if flow.title.is_empty() { "문서" } else { &flow.title }), millimetres(page.width), millimetres(page.height),
@@ -256,8 +260,11 @@ impl Writer<'_> {
                 "p".into()
             }
         };
+        let outer = std::mem::take(&mut self.asides);
         self.inlines(&paragraph.inlines, &paragraph.look);
-        let _ = writeln!(self.out, "</{tag}>");
+        let asides = std::mem::replace(&mut self.asides, outer);
+        // A paragraph cannot hold an aside, and a list can hold one only in an item.
+        let _ = if tag == "li" { writeln!(self.out, "{asides}</li>") } else { writeln!(self.out, "</{tag}>{asides}") };
     }
 
     fn inlines(&mut self, inlines: &[Inline], look: &TextLook) {
@@ -268,7 +275,8 @@ impl Writer<'_> {
         for inline in inlines {
             match inline {
                 Inline::Text(text, look) => {
-                    let _ = write!(self.out, "<span style=\"{}\">{}</span>", escape(&letter_style(look)), escape(text));
+                    let marked = if self.memos.is_empty() { "" } else { ";border-bottom:2px dotted #e0b000" };
+                    let _ = write!(self.out, "<span style=\"{}{marked}\">{}</span>", escape(&letter_style(look)), escape(text));
                 }
                 Inline::Tab(_) => self.out.push_str("<span style=\"white-space:pre\">&#9;</span>"),
                 Inline::LineBreak(_) => self.out.push_str("<br>"),
@@ -294,6 +302,17 @@ impl Writer<'_> {
                 }
                 Inline::PageNumber(_) | Inline::PageCount(_) => self.out.push_str("<span class=\"page-number\"></span>"),
                 Inline::Bookmark(name) => { let _ = write!(self.out, "<a id=\"{}\"></a>", escape(name)); }
+                Inline::MemoStart(memo) => {
+                    let id = memo.id;
+                    let _ = write!(self.out, "<span class=\"note\" id=\"memo{id}-ref\">[메모 {id}]</span>");
+                    let outside = std::mem::take(&mut self.out);
+                    self.blocks(&memo.blocks);
+                    let inside = std::mem::replace(&mut self.out, outside);
+                    let by = if memo.author.is_empty() { String::new() } else { format!(" {}", escape(&memo.author)) };
+                    let _ = write!(self.asides, "\n<aside class=\"memo\" id=\"memo{id}\"><b>메모 {id}{by}</b>\n{inside}</aside>");
+                    self.memos.push(id);
+                }
+                Inline::MemoEnd(id) => self.memos.retain(|open| open != id),
             }
         }
         for _ in 0..links { self.out.push_str("</a>"); }

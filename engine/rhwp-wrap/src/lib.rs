@@ -48,6 +48,8 @@ pub use rhwp::{DocumentPicture, DocumentVideo, NewPicture, NewVideo, PictureAsse
 pub use rhwp::DocumentSummary;
 pub use rhwp::document_security::{DistributionLimits, DocumentScript, PrivateDetail, PrivateField, PrivatePlace, distribution_limits, open_distribution_document, open_password_document, release_distribution_document};
 pub use rhwp::{CopyPart, document_copy};
+pub use rhwp::objects_as_pictures;
+pub use rhwp::compound_streams;
 pub use rhwp::{translated_document, translation_texts};
 pub use rhwp::{DocumentDifference, KeptVersion, TrackedChange, TrackingChoice, TrackingSession, TrackingView};
 pub use rhwp::{StoryAddress, StoryCharacterFormat, StoryControl, StoryEdit, StoryEditOutcome, StoryField, StoryFormat, StoryKind, StoryLine, StoryLineTabs, StoryParagraphFormat, StoryParagraphInfo, STORY_CONTROL_LABELS};

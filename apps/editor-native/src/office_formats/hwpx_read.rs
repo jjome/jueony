@@ -11,7 +11,7 @@ pub const LOST_BOXES: &str = "글상자의 자리와 모양(내용은 표로 남
 pub const LOST_EQUATIONS: &str = "수식의 모양(수식 스크립트 글자로 남습니다)";
 pub const LOST_OLE: &str = "차트와 OLE 개체";
 pub const LOST_FORMS: &str = "양식 개체";
-pub const LOST_COMMENTS: &str = "메모와 숨은 설명";
+pub const LOST_COMMENTS: &str = "숨은 설명";
 pub const LOST_MASTER: &str = "바탕쪽";
 pub const LOST_BORDER: &str = "쪽 테두리/배경";
 pub const LOST_RUBY: &str = "덧말과 글자 겹침의 모양";
@@ -63,9 +63,19 @@ struct Reader {
     headers: Vec<(PageKind, Vec<Block>)>,
     footers: Vec<(PageKind, Vec<Block>)>,
     first_page_number: Option<u32>,
-    /// For each open field, whether it is a link.
-    fields: Vec<bool>,
+    fields: Vec<OpenField>,
+    /// How many memos were met.
+    memos: u32,
+    /// Captions of the pictures of the paragraph being read, which go after it.
+    captions: Vec<Block>,
     depth: usize,
+}
+
+/// What an open field is to other programs.
+enum OpenField {
+    Link,
+    Memo(u32),
+    Other,
 }
 
 /// Reads `bytes`; none when they are not an HWPX package.
@@ -98,7 +108,8 @@ pub fn read(bytes: &[u8]) -> Option<Flow> {
 
     let mut reader = Reader {
         package, tables, flow, pictures: HashMap::new(), counter: ListCounter::default(), outline: String::new(),
-        page: PageSetup::default(), headers: Vec::new(), footers: Vec::new(), first_page_number: None, fields: Vec::new(), depth: 0,
+        page: PageSetup::default(), headers: Vec::new(), footers: Vec::new(), first_page_number: None, fields: Vec::new(),
+        memos: 0, captions: Vec::new(), depth: 0,
     };
     for path in sections {
         let text = reader.package.text(&path)?;
@@ -449,6 +460,7 @@ impl Reader {
         }
         let first = blocks.len();
         let mut held = false;
+        let outer_captions = std::mem::take(&mut self.captions);
         for run in &runs {
             let look = look_of(&self.tables, run);
             for child in run.children().filter(Node::is_element) {
@@ -473,6 +485,7 @@ impl Reader {
         if !held || !paragraph.is_empty() {
             blocks.push(Block::Paragraph(paragraph));
         }
+        blocks.append(&mut std::mem::replace(&mut self.captions, outer_captions));
     }
 
     /// Adds what `node` shows to `inlines`; returns the tables (and text boxes) it holds, each
@@ -488,6 +501,10 @@ impl Reader {
             "pic" => {
                 if let Some(picture) = self.picture(node) {
                     inlines.push(Inline::Picture(picture));
+                }
+                if let Some(caption) = node.child("caption") {
+                    let mut text = self.sub_list(caption);
+                    self.captions.append(&mut text);
                 }
             }
             "ctrl" => {
@@ -611,16 +628,26 @@ impl Reader {
                         .and_then(|item| item.text()).map(link_target)
                 }).flatten().filter(|target| !target.is_empty());
                 if node.attr("type") == Some("MEMO") {
-                    self.flow.losses.insert(LOST_COMMENTS);
+                    let said = |name: &str| node.descendants().find(|item| item.called("stringParam") && item.attr("name") == Some(name))
+                        .and_then(|item| item.text()).unwrap_or_default().trim().to_owned();
+                    self.memos += 1;
+                    let id = self.memos;
+                    // "MEMO/shape/number/time/time/author/".
+                    let author = Some(said("Author")).filter(|author| !author.is_empty())
+                        .unwrap_or_else(|| said("Command").split('/').nth(5).unwrap_or_default().to_owned());
+                    let memo = FlowMemo { id, author, date: said("CreateDateTime"), blocks: self.sub_list(node) };
+                    self.fields.push(OpenField::Memo(id));
+                    inlines.push(Inline::MemoStart(memo));
+                    return;
                 }
-                self.fields.push(target.is_some());
+                self.fields.push(if target.is_some() { OpenField::Link } else { OpenField::Other });
                 inlines.extend(target.map(Inline::LinkStart));
             }
-            "fieldEnd" => {
-                if self.fields.pop() == Some(true) {
-                    inlines.push(Inline::LinkEnd);
-                }
-            }
+            "fieldEnd" => match self.fields.pop() {
+                Some(OpenField::Link) => inlines.push(Inline::LinkEnd),
+                Some(OpenField::Memo(id)) => inlines.push(Inline::MemoEnd(id)),
+                _ => {}
+            },
             "bookmark" => {
                 if let Some(name) = node.attr("name").filter(|name| !name.is_empty()) {
                     inlines.push(Inline::Bookmark(name.to_owned()));
@@ -753,16 +780,33 @@ impl Reader {
             }
         }
         if let Some(pos) = node.child("pos").filter(|pos| pos.attr("treatAsChar") != Some("1")) {
-            let from_paper = pos.attr("horzRelTo") == Some("PAPER") && pos.attr("vertRelTo") == Some("PAPER");
-            let room = if from_paper { self.page.width } else { self.page.column_width() };
+            // Its height on the page counts from the paper or from its paragraph; what lies across
+            // is measured from the same one.
+            let from_paper = matches!(pos.attr("vertRelTo"), Some("PAPER" | "PAGE"));
+            let (left, room) = match pos.attr("horzRelTo") {
+                Some("PAPER") => (if from_paper { 0 } else { -self.page.left }, self.page.width),
+                Some("PAGE") => (if from_paper { self.page.left } else { 0 }, self.page.text_width()),
+                _ => (if from_paper { self.page.left } else { 0 }, self.page.column_width()),
+            };
             let offset = pos.number("horzOffset").unwrap_or(0);
-            let x = match pos.attr("horzAlign") {
+            let x = left + match pos.attr("horzAlign") {
                 Some("CENTER") => (room - picture.width) / 2 + offset,
                 Some("RIGHT" | "OUTSIDE") => room - picture.width - offset,
                 _ => offset,
             };
+            let (top, tall) = match pos.attr("vertRelTo") {
+                Some("PAPER") => (0, self.page.height),
+                Some("PAGE") => (self.page.top, self.page.height - self.page.top - self.page.bottom),
+                _ => (0, picture.height),
+            };
+            let drop = pos.number("vertOffset").unwrap_or(0);
+            let y = top + match pos.attr("vertAlign") {
+                Some("CENTER") => (tall - picture.height) / 2 + drop,
+                Some("BOTTOM" | "OUTSIDE") => tall - picture.height - drop,
+                _ => drop,
+            };
             picture.place = Some(PicturePlace {
-                x, y: pos.number("vertOffset").unwrap_or(0), from_paper,
+                x, y, from_paper,
                 wrap: match node.attr("textWrap") {
                     Some("TOP_AND_BOTTOM") => Wrap::TopAndBottom,
                     Some("BEHIND_TEXT") => Wrap::Behind,

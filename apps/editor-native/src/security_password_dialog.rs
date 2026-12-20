@@ -63,6 +63,10 @@ pub(crate) enum Ask {
     Distribution,
     /// A recovery draft of a protected document.
     Draft,
+    /// A locked PDF to convert; `again` after a password that was not its.
+    Pdf { again: bool },
+    /// The password of a PDF's owner, who alone may take out what is in it.
+    PdfOwner,
 }
 
 const fn label(y: i32, text: &'static str) -> Control {
@@ -180,6 +184,7 @@ impl Form {
             Form::One(Ask::Open | Ask::Draft) => "문서 암호",
             Form::One(Ask::Write) => "쓰기 암호",
             Form::One(Ask::Distribution) => "배포용 문서 암호",
+            Form::One(Ask::Pdf { .. } | Ask::PdfOwner) => "PDF 암호",
             Form::Distribute => "배포용 문서로 저장",
             Form::DistributeChange => "배포용 문서 암호 변경/해제",
         }
@@ -202,6 +207,9 @@ impl Form {
             Form::One(Ask::Write) => "쓰기 암호가 걸린 문서입니다. 취소하면 읽기 전용으로 엽니다.",
             Form::One(Ask::Distribution) => "배포용 문서로 저장할 때 설정한 암호를 입력하세요.",
             Form::One(Ask::Draft) => "암호가 걸린 문서의 자동 복구본입니다. 그 문서의 암호를 입력하세요.",
+            Form::One(Ask::Pdf { again: false }) => "암호가 걸린 PDF입니다. 여는 암호를 입력하세요.",
+            Form::One(Ask::Pdf { again: true }) => "암호가 맞지 않습니다. PDF의 암호를 다시 입력하세요.",
+            Form::One(Ask::PdfOwner) => "내용을 복사할 수 없게 한 PDF입니다. 만든 사람의 권한 암호를 입력하세요.",
             _ => "",
         }
     }

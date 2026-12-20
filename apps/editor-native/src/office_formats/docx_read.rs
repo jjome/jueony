@@ -5,7 +5,7 @@ use roxmltree::Node;
 
 use super::docx_write::format_of_word;
 use super::flow::*;
-use super::hwpx_read::{LOST_BOXES, LOST_COMMENTS, LOST_EQUATIONS, LOST_OLE, LOST_SHAPES, push_text, readable_bullet};
+use super::hwpx_read::{LOST_BOXES, LOST_EQUATIONS, LOST_OLE, LOST_SHAPES, push_text, readable_bullet};
 use super::package::{Package, XmlNode, parse_xml};
 
 #[derive(Clone, Default)]
@@ -43,10 +43,23 @@ struct Reader<'a, 'input> {
     relations: HashMap<String, (String, bool)>,
     pictures: HashMap<String, Option<usize>>,
     notes: [HashMap<String, (String, HashMap<String, (String, bool)>)>; 2],
+    comments: HashMap<String, Comment>,
+    /// How many memos were made, and those whose end has not come.
+    memos: u32,
+    open_memos: HashMap<String, u32>,
     width: i32,
     /// The open complex fields: the instruction so far, whether its result has begun, whether it is a link.
     fields: Vec<(String, bool, bool)>,
     depth: usize,
+}
+
+#[derive(Clone)]
+struct Comment {
+    author: String,
+    date: String,
+    /// Kept as text, read where its mark stands.
+    inside: String,
+    relations: HashMap<String, (String, bool)>,
 }
 
 const WHOLE: i32 = 9638;
@@ -87,6 +100,19 @@ pub fn read(bytes: &[u8]) -> Option<Flow> {
             }
         }
     }
+    let mut comments = HashMap::new();
+    if let Some(path) = relations_of(&relations, "comments")
+        && let Some(text) = package.text(&path)
+        && let Some(document) = parse_xml(&text)
+    {
+        let named = self::relations(&mut package, &path);
+        for comment in document.root_element().each("comment") {
+            let said = |name: &str| comment.attr(name).unwrap_or_default().trim().to_owned();
+            comments.insert(said("id"), Comment {
+                author: said("author"), date: said("date"), inside: format!("<part{}>{}</part>", names(&document), &text[comment.range()]), relations: named.clone(),
+            });
+        }
+    }
     let mut reader = Reader {
         package, flow: Flow { title, ..Flow::default() }, styles: HashMap::new(),
         defaults: Look {
@@ -94,7 +120,7 @@ pub fn read(bytes: &[u8]) -> Option<Flow> {
             paragraph: ParagraphLook { align: Align::Left, line: LineSpacing::Percent(120), ..ParagraphLook::default() }, ..Look::default()
         },
         default_style: String::new(), themes: themes(&theme_text), lists: HashMap::new(), counter: ListCounter::default(), relations,
-        pictures: HashMap::new(), notes, width: PageSetup::default().text_width(), fields: Vec::new(), depth: 0,
+        pictures: HashMap::new(), notes, comments, memos: 0, open_memos: HashMap::new(), width: PageSetup::default().text_width(), fields: Vec::new(), depth: 0,
     };
     if let Some(styles) = &styles {
         reader.style_sheet(styles.root_element());
@@ -455,7 +481,7 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                     self.block(child, blocks);
                 }
             }
-            "customXml" | "ins" | "moveTo" | "footnote" | "endnote" => {
+            "customXml" | "ins" | "moveTo" | "footnote" | "endnote" | "comment" => {
                 for child in node.children().filter(Node::is_element) {
                     self.block(child, blocks);
                 }
@@ -555,7 +581,12 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                         paragraph.inlines.push(Inline::Bookmark(name.to_owned()));
                     }
                 }
-                "commentRangeStart" => { self.flow.losses.insert(LOST_COMMENTS); }
+                "commentRangeStart" => self.start_memo(child.attr("id").unwrap_or_default(), paragraph),
+                "commentRangeEnd" => {
+                    if let Some(id) = child.attr("id").and_then(|id| self.open_memos.get(id)) {
+                        paragraph.inlines.push(Inline::MemoEnd(*id));
+                    }
+                }
                 "oMath" | "oMathPara" => {
                     self.flow.losses.insert(LOST_EQUATIONS);
                     let text: String = child.descendants().filter(|node| node.called("t")).filter_map(|node| node.text()).collect();
@@ -564,6 +595,14 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                 _ => {}
             }
         }
+    }
+
+    fn start_memo(&mut self, id: &str, paragraph: &mut FlowParagraph) {
+        let Some(comment) = self.comments.get(id).cloned() else { return };
+        let blocks = self.part(&comment.inside, comment.relations);
+        self.memos += 1;
+        self.open_memos.insert(id.to_owned(), self.memos);
+        paragraph.inlines.push(Inline::MemoStart(FlowMemo { id: self.memos, author: comment.author, date: comment.date, blocks }));
     }
 
     fn run_part(&mut self, node: Node<'_, '_>, look: &TextLook, paragraph: &mut FlowParagraph, boxes: &mut Vec<Block>, blocks: &mut Vec<Block>) {
@@ -635,6 +674,16 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                     let blocks = self.part(&text, named);
                     let plain = TextLook { superscript: false, ..look.clone() };
                     paragraph.inlines.push(Inline::Note { end, blocks, look: plain });
+                }
+            }
+            "commentReference" => {
+                // A comment on no text has only this mark.
+                let id = node.attr("id").unwrap_or_default();
+                if !self.open_memos.contains_key(id) {
+                    self.start_memo(id, paragraph);
+                    if let Some(id) = self.open_memos.get(id) {
+                        paragraph.inlines.push(Inline::MemoEnd(*id));
+                    }
                 }
             }
             "drawing" => self.drawing(node, paragraph, boxes),

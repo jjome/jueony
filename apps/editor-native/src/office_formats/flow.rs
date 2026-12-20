@@ -297,6 +297,19 @@ pub enum Inline {
     PageNumber(TextLook),
     PageCount(TextLook),
     Bookmark(String),
+    /// A memo on the text up to the `MemoEnd` of its number, which may stand in a later paragraph.
+    MemoStart(FlowMemo),
+    MemoEnd(u32),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FlowMemo {
+    /// Its number in the document, from 1.
+    pub id: u32,
+    pub author: String,
+    /// When it was made, as "2026-12-21T09:30:00Z"; empty when the document does not say.
+    pub date: String,
+    pub blocks: Vec<Block>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -483,6 +496,23 @@ impl Flow {
         self.images.len() - 1
     }
 
+    pub fn has_memos(&self) -> bool {
+        let mut found = false;
+        self.each_paragraph(&mut |paragraph| found |= paragraph.inlines.iter().any(|inline| matches!(inline, Inline::MemoStart(_))));
+        found
+    }
+
+    /// Ends every memo in the list of blocks it starts in, and drops ends without a start: a file
+    /// may begin one in a table cell and end it after the table.
+    pub fn settle_memos(&mut self) {
+        for section in &mut self.sections {
+            for (_, blocks) in section.headers.iter_mut().chain(&mut section.footers) {
+                settle_in(blocks);
+            }
+            settle_in(&mut section.blocks);
+        }
+    }
+
     /// Adds `list` or finds the same one.
     pub fn add_list(&mut self, list: ListDefinition) -> usize {
         match self.lists.iter().position(|known| *known == list) {
@@ -511,7 +541,7 @@ fn each_in(blocks: &[Block], visit: &mut impl FnMut(&FlowParagraph)) {
             Block::Paragraph(paragraph) => {
                 visit(paragraph);
                 for inline in &paragraph.inlines {
-                    if let Inline::Note { blocks, .. } = inline {
+                    if let Inline::Note { blocks, .. } | Inline::MemoStart(FlowMemo { blocks, .. }) = inline {
                         each_in(blocks, visit);
                     }
                 }
@@ -521,6 +551,59 @@ fn each_in(blocks: &[Block], visit: &mut impl FnMut(&FlowParagraph)) {
                 for cell in &table.cells {
                     each_in(&cell.blocks, visit);
                 }
+            }
+        }
+    }
+}
+
+fn settle_in(blocks: &mut [Block]) {
+    let mut open: Vec<u32> = Vec::new();
+    for block in blocks.iter_mut() {
+        match block {
+            Block::Paragraph(paragraph) => {
+                paragraph.inlines.retain(|inline| match inline {
+                    Inline::MemoStart(memo) => {
+                        open.push(memo.id);
+                        true
+                    }
+                    Inline::MemoEnd(id) => {
+                        let known = open.iter().position(|open| open == id);
+                        if let Some(at) = known {
+                            open.remove(at);
+                        }
+                        known.is_some()
+                    }
+                    _ => true,
+                });
+                for inline in &mut paragraph.inlines {
+                    if let Inline::Note { blocks, .. } = inline {
+                        settle_in(blocks);
+                    }
+                }
+            }
+            Block::Table(table) => {
+                settle_in(&mut table.caption);
+                for cell in &mut table.cells {
+                    settle_in(&mut cell.blocks);
+                }
+            }
+        }
+    }
+    if open.is_empty() {
+        return;
+    }
+    for block in blocks {
+        let Block::Paragraph(paragraph) = block else { continue };
+        let mut at = 0;
+        while at < paragraph.inlines.len() {
+            let unended = match &paragraph.inlines[at] {
+                Inline::MemoStart(memo) if open.contains(&memo.id) => Some(memo.id),
+                _ => None,
+            };
+            at += 1;
+            if let Some(id) = unended {
+                paragraph.inlines.insert(at, Inline::MemoEnd(id));
+                at += 1;
             }
         }
     }
@@ -775,4 +858,29 @@ pub fn natural_size(pixels: (u32, u32), limit: i32) -> (i32, i32) {
     let (width, height) = (f64::from(pixels.0.max(1)) * 75.0, f64::from(pixels.1.max(1)) * 75.0);
     let scale = (f64::from(limit) / width).min(1.0);
     ((width * scale) as i32, (height * scale) as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memo_ends_where_its_blocks_do() {
+        let memo = |id| Inline::MemoStart(FlowMemo { id, ..FlowMemo::default() });
+        let paragraph = |inlines| Block::Paragraph(FlowParagraph { inlines, ..FlowParagraph::default() });
+        let text = || Inline::Text("글".into(), TextLook::default());
+        let cell = FlowCell { blocks: vec![paragraph(vec![memo(1), text()])], ..FlowCell::default() };
+        let table = FlowTable { columns: vec![1000], rows: 1, cells: vec![cell], ..FlowTable::default() };
+        let blocks = vec![Block::Table(table), paragraph(vec![text(), Inline::MemoEnd(1), memo(2)]), paragraph(vec![text(), Inline::MemoEnd(2)])];
+        let mut flow = Flow { sections: vec![FlowSection { blocks, ..FlowSection::default() }], ..Flow::default() };
+        assert!(flow.has_memos());
+        flow.settle_memos();
+        let mut kinds = Vec::new();
+        flow.each_paragraph(&mut |paragraph| kinds.push(paragraph.inlines.iter().map(|inline| match inline {
+            Inline::MemoStart(memo) => format!("<{}", memo.id),
+            Inline::MemoEnd(id) => format!("{id}>"),
+            _ => "t".into(),
+        }).collect::<String>()));
+        assert_eq!(kinds, ["<11>t", "t<2", "t2>"]);
+    }
 }

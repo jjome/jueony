@@ -1,6 +1,7 @@
 //! 다른 이름으로 저장하기 in other programs' formats, 블록 저장, 모바일 최적화 문서로 저장하기, 한글 97 문서로
 //! 저장하기, PDF·그림을 오피스 문서로 변환하기, and 불러오기 of those formats.
 use super::*;
+use crate::security_password_dialog::{Ask, one_password};
 use jueony_editor_native::office_formats::{self, Converted, OfficeFormat};
 use jueony_editor_native::{CopyPart, DocumentFormat};
 use std::io::{Read, Write};
@@ -274,18 +275,21 @@ impl WindowState {
     pub(super) fn convert_pdf(&self, hwnd: HWND) {
         self.convert_files(
             hwnd, || file_dialog::open_pdf_import(hwnd).map(|path| path.map(|path| vec![path])),
-            |files, title, word| office_formats::convert_pdf(&files[0], title, word),
+            |files, title, word, password| office_formats::convert_pdf(&files[0], title, word, password),
         );
     }
 
     /// 그림을 오피스 문서로 변환하기.
     pub(super) fn convert_pictures(&self, hwnd: HWND) {
-        self.convert_files(hwnd, || file_dialog::office_formats::open_pictures(hwnd), office_formats::convert_pictures);
+        self.convert_files(
+            hwnd, || file_dialog::office_formats::open_pictures(hwnd),
+            |files, title, word, _| office_formats::convert_pictures(files, title, word),
+        );
     }
 
     fn convert_files(
         &self, hwnd: HWND, choose: impl FnOnce() -> std::result::Result<Option<Vec<PathBuf>>, file_dialog::FileDialogError>,
-        convert: impl FnOnce(&[Vec<u8>], &str, bool) -> Made<Converted> + Send + 'static,
+        convert: fn(&[Vec<u8>], &str, bool, &str) -> Made<Converted>,
     ) {
         if !self.begin_file_prompt(hwnd) {
             return;
@@ -295,14 +299,25 @@ impl WindowState {
             let Some(target) = file_dialog::office_formats::save_converted(hwnd).map_err(|error| error.to_string())? else { return Ok(None) };
             let title = target.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
             let word = OfficeFormat::of(&target) == Some(OfficeFormat::Docx);
-            let made = convert_apart(self, hwnd, "파일을 바꾸는 중입니다.", move || {
-                let files = sources.iter().map(|source| read_file(source)).collect::<Made<Vec<_>>>()?;
-                convert(&files, &title, word)
-            });
-            let made = match made {
-                Ok(made) => made,
-                Err(Some(message)) => return Err(message.to_owned()),
-                Err(None) => return Ok(None),
+            let mut password = zeroize::Zeroizing::new(String::new());
+            let made = loop {
+                let (sources, title, typed) = (sources.clone(), title.clone(), password.clone());
+                let made = convert_apart(self, hwnd, "파일을 바꾸는 중입니다.", move || {
+                    let files = sources.iter().map(|source| read_file(source)).collect::<Made<Vec<_>>>()?;
+                    convert(&files, &title, word, &typed)
+                });
+                // A locked PDF asks for its password until it opens or the user gives up.
+                let ask = match made {
+                    Ok(made) => break made,
+                    Err(Some(office_formats::NEEDS_PASSWORD)) => Ask::Pdf { again: !password.is_empty() },
+                    Err(Some(office_formats::NEEDS_OWNER)) => Ask::PdfOwner,
+                    Err(Some(message)) => return Err(message.to_owned()),
+                    Err(None) => return Ok(None),
+                };
+                match one_password(hwnd, ask) {
+                    Some(typed) => password = typed,
+                    None => return Ok(None),
+                }
             };
             write_new(&target, &made.bytes)?;
             Ok(Some((target, made.losses)))

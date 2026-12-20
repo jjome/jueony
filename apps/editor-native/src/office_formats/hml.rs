@@ -359,6 +359,8 @@ impl Writer<'_> {
                 Inline::PageNumber(_) => out.push_str(&auto_number("Page", 1, "")),
                 Inline::PageCount(_) => out.push_str(&auto_number("TotalPage", 1, "")),
                 Inline::Bookmark(name) => { let _ = write!(out, "<BOOKMARK Name=\"{}\"/>", escape(name)); }
+                // The window says that memos are left out.
+                Inline::MemoStart(_) | Inline::MemoEnd(_) => out.push_str("<CHAR/>"),
             }
             out.push_str("</TEXT>");
         }
@@ -385,7 +387,7 @@ impl Writer<'_> {
         };
         format!(
             "<SHAPEOBJECT InstId=\"{0}\" Lock=\"false\" NumberingType=\"{kind}\" TextFlow=\"BothSides\" TextWrap=\"{wrap}\" ZOrder=\"{0}\"><SIZE Height=\"{1}\" HeightRelTo=\"Absolute\" Protect=\"false\" Width=\"{2}\" WidthRelTo=\"Absolute\"/><POSITION AffectLSpacing=\"false\" AllowOverlap=\"false\" FlowWithText=\"true\" HoldAnchorAndSO=\"false\" HorzAlign=\"{align}\" HorzOffset=\"{3}\" HorzRelTo=\"{across}\" TreatAsChar=\"{in_line}\" VertAlign=\"Top\" VertOffset=\"{4}\" VertRelTo=\"{down}\"/><OUTSIDEMARGIN Bottom=\"0\" Left=\"0\" Right=\"0\" Top=\"0\"/></SHAPEOBJECT>",
-            self.next, size.1, size.0, place.map_or(0, |place| place.x), place.map_or(0, |place| place.y),
+            self.next, size.1, size.0, place.map_or(0, |place| place.x.max(0)), place.map_or(0, |place| place.y.max(0)),
         )
     }
 

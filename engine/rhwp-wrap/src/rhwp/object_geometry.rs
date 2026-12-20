@@ -667,9 +667,17 @@ fn laid_objects(core: &DocumentCore) -> Vec<Laid> {
 /// `may_reanchor` a connector of the body stays on its page, so that no address changes.
 pub(super) fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjectAddress], may_reanchor: bool) -> Result<(), Failure> {
     let mut connectors = fixed_connectors(core);
+    if connectors.is_empty() {
+        return Ok(());
+    }
+    let mut places = laid_objects(core);
+    let mut changed = false;
     for index in 0..connectors.len() {
         let object = connectors[index];
-        let places = laid_objects(core);
+        // A line laid out again may have moved what stands in the text around it.
+        if std::mem::take(&mut changed) {
+            places = laid_objects(core);
+        }
         let Some((own_page, own)) = places.iter().find(|laid| laid.object == object && laid.leaf.is_none()).map(|laid| (laid.page, laid.place))
         else { continue };
         let (page, from, to, anchor) = {
@@ -696,16 +704,15 @@ pub(super) fn follow_connectors(core: &mut DocumentCore, chosen: &mut [BodyObjec
             (page, from, to, anchor)
         };
         let mut object = object;
+        if page != own_page && (object.is_inner() || !may_reanchor) {
+            continue;
+        }
+        changed = true;
         if object.is_inner() {
-            if page == own_page {
-                inner_line(core, object, from, to)?;
-            }
+            inner_line(core, object, from, to)?;
             continue;
         }
         if page != own_page {
-            if !may_reanchor {
-                continue;
-            }
             let offset = body_paragraph(core, anchor).map_or(0, |paragraph| paragraph.text.chars().count());
             let count = connectors.len();
             let mut known: Vec<BodyObjectAddress> = connectors.iter().chain(chosen.iter()).copied().collect();

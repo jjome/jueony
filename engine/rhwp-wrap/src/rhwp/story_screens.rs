@@ -12,8 +12,11 @@ use ::rhwp::model::page::{BindingMethod, PageAreas, PageDef};
 use ::rhwp::model::paragraph::{CharShapeRef, Paragraph};
 use ::rhwp::parser::tags::HWPTAG_LIST_HEADER;
 
+use super::box_links;
+use super::caption_screen;
 use super::hidden_comment::info_grew;
 use super::modify_data::{keep_stored, keep_stored_added, stored_before};
+use super::object_geometry::follow_connectors;
 use super::text_box_screen;
 use super::{body_paragraph, EngineDocument};
 use crate::{
@@ -632,6 +635,13 @@ impl EngineDocument {
         paragraphs_of_mut(&mut staged, story).ok_or(InvalidRange)?.clear();
         box_links::keep_apart(&staged, &mut paragraphs);
         *paragraphs_of_mut(&mut staged, story).ok_or(InvalidRange)? = paragraphs;
+        let caption = match story {
+            EditedStory::TextBox(place) if place.is_caption() => Some(place),
+            _ => None,
+        };
+        if caption.is_some() {
+            ::rhwp::parser::assign_auto_numbers(&mut staged);
+        }
         match story {
             EditedStory::MasterPage { .. } => finish_masters(&mut staged.sections[section]),
             EditedStory::HeaderFooter(_) | EditedStory::TextBox(_) => text_box_screen::forget_records(&mut staged.sections[section]),
@@ -646,6 +656,10 @@ impl EngineDocument {
             if let Some((section, paragraph, inline)) = grown {
                 core.relayout_objects_native(&[(section, paragraph)], inline);
             }
+            if let Some(place) = &caption {
+                // Its stored records are kept below, after a split table was fitted again.
+                return caption_screen::lay_out(core, place);
+            }
             if resized {
                 follow_connectors(core, &mut [], false)?;
             }
@@ -653,7 +667,18 @@ impl EngineDocument {
                 keep_stored(core, section, before, None);
             }
             Ok(())
-        })
+        })?;
+        if let Some(place) = caption {
+            let owner = place.path().address();
+            if !owner.is_inner() {
+                // The caption is in already; a table that cannot be fitted keeps the height it had.
+                let _ = self.refit_split_table_for_caption(owner);
+            }
+            if let Some(before) = &kept {
+                keep_stored(&mut self.core, section, before, None);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn delete_edited_story(&mut self, story: EditedStory) -> Result<(), EditDocumentError> {

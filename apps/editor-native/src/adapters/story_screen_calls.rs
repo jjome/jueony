@@ -14,7 +14,9 @@ pub(super) fn engine_story(story: EditedStory) -> rhwp_wrap::EditedStory {
 
 pub(super) fn engine_box(place: TextBoxPlace) -> rhwp_wrap::TextBoxPlace {
     // The same limits on both sides, so the place always fits.
-    rhwp_wrap::TextBoxPlace::new(&engine_path(&place.path()), place.children()).expect("a place made from the engine's")
+    let path = engine_path(&place.path());
+    let made = if place.is_caption() { rhwp_wrap::TextBoxPlace::caption(&path) } else { rhwp_wrap::TextBoxPlace::new(&path, place.children()) };
+    made.expect("a place made from the engine's")
 }
 
 pub(super) fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {
@@ -25,11 +27,11 @@ pub(super) fn app_story(story: rhwp_wrap::EditedStory) -> EditedStory {
     }
 }
 
-fn app_box(place: rhwp_wrap::TextBoxPlace) -> Option<TextBoxPlace> {
+pub(super) fn app_box(place: rhwp_wrap::TextBoxPlace) -> Option<TextBoxPlace> {
     let path = rhwp_wrap::ObjectPath {
         section: place.anchor.section, paragraph: place.anchor.paragraph, steps: place.steps().to_vec(), control: place.control,
     };
-    TextBoxPlace::new(&app_path(&path), place.children())
+    if place.is_caption() { TextBoxPlace::caption(&app_path(&path)) } else { TextBoxPlace::new(&app_path(&path), place.children()) }
 }
 
 pub(super) fn text_box_at(document: &Document, page: u32, x: f64, y: f64) -> Option<TextBoxPlace> {

@@ -53,6 +53,7 @@ pub(crate) mod story_evidence;
 mod master_page;
 mod story_screens;
 mod text_box_screen;
+mod caption_screen;
 mod note_screens;
 mod page_number_beside;
 mod page_background;

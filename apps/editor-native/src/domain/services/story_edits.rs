@@ -40,6 +40,10 @@ impl Editing<RhwpWrap> {
         RhwpWrap::story_text_place(&document.document, at)
     }
 
+    pub(crate) fn story_caption_place(&self, document: &EngineDocument<RhwpWrap>, at: &StoryAddress) -> Option<crate::TextBoxPlace> {
+        RhwpWrap::story_caption_place(&document.document, at)
+    }
+
     pub(crate) fn body_line_starts(&self, document: &EngineDocument<RhwpWrap>) -> Vec<TextPosition> {
         RhwpWrap::body_line_starts(&document.document)
     }

@@ -14,6 +14,7 @@ use ::rhwp::model::shape::{ShapeObject, TextBox, TextWrap};
 use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
 
 use super::box_links::chain_head;
+use super::caption_screen;
 use super::object_geometry::grow_height;
 use super::page_objects::{held_paragraphs, path_control, text_boxes, DrawnTextBox};
 use super::EngineDocument;
@@ -85,10 +86,16 @@ pub(super) fn first_box(shape: &ShapeObject, children: &mut Vec<usize>) -> bool 
 }
 
 pub(super) fn paragraphs<'a>(model: &'a Model, place: &TextBoxPlace) -> Option<&'a Vec<Paragraph>> {
+    if place.is_caption() {
+        return caption_screen::paragraphs(model, place);
+    }
     box_in(shape(model, &chain_head(model, *place))?).map(|text_box| &text_box.paragraphs)
 }
 
 pub(super) fn paragraphs_mut<'a>(model: &'a mut Model, place: &TextBoxPlace) -> Option<&'a mut Vec<Paragraph>> {
+    if place.is_caption() {
+        return caption_screen::paragraphs_mut(model, place);
+    }
     let head = chain_head(model, *place);
     shape_mut(model, &head)?.drawing_mut()?.text_box.as_mut().map(|text_box| &mut text_box.paragraphs)
 }
@@ -110,7 +117,7 @@ pub(super) struct BoxArea {
     pub(super) turn: i32,
 }
 
-fn units(pixels: f64) -> i32 {
+pub(super) fn units(pixels: f64) -> i32 {
     (pixels * 75.0).round() as i32
 }
 
@@ -138,6 +145,9 @@ impl EngineDocument {
     }
 
     pub(super) fn text_box_on_page(&self, place: TextBoxPlace, page: u32) -> bool {
+        if place.is_caption() {
+            return self.captioned_object(&place, page).is_some();
+        }
         self.drawn_text_box(&chain_head(self.core.document(), place), page).is_some()
     }
 
@@ -187,6 +197,8 @@ impl EngineDocument {
             match path_control(&self.core, &outer) {
                 Some(Control::Shape(shape)) => shape.common().locked,
                 Some(Control::Table(table)) => table.common.locked,
+                Some(Control::Picture(picture)) => picture.common.locked,
+                Some(Control::Equation(equation)) => equation.common.locked,
                 _ => false,
             }
         })
@@ -194,6 +206,9 @@ impl EngineDocument {
 
     /// Where the lines of the box at `place` run on page `page`, and its turned frame.
     pub(super) fn text_box_area(&self, place: TextBoxPlace, page: u32, (paper_width, paper_height): (u32, u32)) -> Option<BoxArea> {
+        if place.is_caption() {
+            return self.caption_area(&place, page, (paper_width, paper_height));
+        }
         let place = chain_head(self.core.document(), place);
         let drawn = self.drawn_text_box(&place, page)?;
         let text_box = box_in(shape(self.core.document(), &place)?)?;
@@ -227,7 +242,7 @@ impl EngineDocument {
     /// for vertical lines) to the paper's end. Gives the 글자 방향 of the section.
     pub(super) fn text_box_paper(&self, place: TextBoxPlace, page: &mut PageDef, area: [u32; 4], (width, height): (u32, u32)) -> u8 {
         let place = chain_head(self.core.document(), place);
-        let direction = shape(self.core.document(), &place).and_then(box_in).map_or(0, direction);
+        let direction = shape(self.core.document(), &place).filter(|_| !place.is_caption()).and_then(box_in).map_or(0, direction);
         let [left, top, right, bottom] = area;
         if direction == 0 {
             (page.margin_left, page.margin_top) = (left, top);
@@ -251,6 +266,9 @@ impl EngineDocument {
 /// After the box at `place` took its paragraphs: a box written across grows with them. Gives
 /// the body paragraph to lay out again and whether the box stands in its line.
 pub(super) fn grow_to_text(model: &mut Model, place: TextBoxPlace) -> Option<(usize, usize, bool)> {
+    if place.is_caption() {
+        return None;
+    }
     let place = chain_head(model, place);
     let body = place.steps().is_empty();
     let shape = shape_mut(model, &place)?;

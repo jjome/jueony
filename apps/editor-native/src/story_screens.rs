@@ -8,7 +8,8 @@ use crate::{HeaderFooterAddress, ObjectPath, ObjectStep, Paragraph};
 pub enum EditedStory {
     MasterPage { section: usize, index: usize },
     HeaderFooter(HeaderFooterAddress),
-    /// The text of a 글상자 or of a shape that holds text.
+    /// The text of a 글상자 or of a shape that holds text, or the 캡션 of an object
+    /// ([`TextBoxPlace::caption`]).
     TextBox(TextBoxPlace),
 }
 
@@ -21,6 +22,7 @@ pub struct TextBoxPlace {
     pub control: usize,
     children: [usize; Self::MAX_CHILDREN],
     level: u8,
+    caption: bool,
 }
 
 impl TextBoxPlace {
@@ -34,11 +36,21 @@ impl TextBoxPlace {
         }
         let mut place = Self {
             anchor: path.anchor, steps: [ObjectStep { control: 0, cell: 0, paragraph: 0 }; Self::MAX_STEPS], depth: path.steps.len() as u8,
-            control: path.control, children: [0; Self::MAX_CHILDREN], level: children.len() as u8,
+            control: path.control, children: [0; Self::MAX_CHILDREN], level: children.len() as u8, caption: false,
         };
         place.steps[..path.steps.len()].copy_from_slice(&path.steps);
         place.children[..children.len()].copy_from_slice(children);
         Some(place)
+    }
+
+    /// The caption of the object at `path`, whatever kind of object it is.
+    pub fn caption(path: &ObjectPath) -> Option<Self> {
+        Self::new(path, &[]).map(|place| Self { caption: true, ..place })
+    }
+
+    /// Whether this names the object's caption rather than the text in it.
+    pub fn is_caption(&self) -> bool {
+        self.caption
     }
 
     /// The box's object, or the group it is in.

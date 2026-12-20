@@ -29,6 +29,10 @@ impl Host {
         Ok(self.editing.story_text_place(self.current_document(version)?, at))
     }
 
+    pub(crate) fn story_caption_place(&self, version: DocumentVersion, at: &StoryAddress) -> Result<Option<crate::TextBoxPlace>, DocumentError> {
+        Ok(self.editing.story_caption_place(self.current_document(version)?, at))
+    }
+
     pub(crate) fn body_line_starts(&self, version: DocumentVersion) -> Result<Vec<TextPosition>, DocumentError> {
         Ok(self.editing.body_line_starts(self.current_document(version)?))
     }

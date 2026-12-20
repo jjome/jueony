@@ -5783,6 +5783,11 @@ impl Document {
         self.inner.story_text_place(at)
     }
 
+    /// The caption the paragraph at `at` stands in, for its editing screen.
+    pub fn story_caption_place(&self, at: &StoryAddress) -> Option<TextBoxPlace> {
+        self.inner.story_caption_place(at)
+    }
+
     /// Whether the paragraph at `place` can be rewritten by a [`StoryEdit`].
     pub fn story_is_editable(&self, place: &StoryAddress) -> bool {
         self.inner.story_is_editable(place)

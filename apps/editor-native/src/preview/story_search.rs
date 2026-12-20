@@ -3,10 +3,17 @@
 
 use super::*;
 use crate::find_formats::{self, Formats};
+use jueony_editor_native::annotations::MemoView;
 use jueony_editor_native::{CommentParagraph, search};
 use jueony_editor_native::story_edits::{
     StoryAddress, StoryCharacterFormat, StoryEdit, StoryFormat, StoryKind, StoryParagraphFormat, StoryParagraphInfo,
 };
+
+thread_local! {
+    /// The place the search found last before it ended in an editor of its own: 다시 찾기 goes on
+    /// from there.
+    static ENTERED: std::cell::RefCell<Option<(jueony_editor_native::DocumentId, StoryAddress, Range<usize>)>> = const { std::cell::RefCell::new(None) };
+}
 
 /// One place the search found.
 #[derive(Clone)]
@@ -243,8 +250,57 @@ impl Preview {
         let search = self.cell_search.as_ref().filter(|search| search.version == self.version)?;
         let Match::Story(place, bytes) = &search.selected else { return None };
         let info = self.editor.story_paragraphs(self.version).ok()?.into_iter().find(|info| info.place == *place)?;
-        matches!(info.kind, StoryKind::TextBox | StoryKind::Header | StoryKind::Footer | StoryKind::MasterPage | StoryKind::HiddenComment | StoryKind::Footnote | StoryKind::Endnote)
-            .then(|| (info.kind, place.clone(), bytes.clone()))
+        (!matches!(info.kind, StoryKind::Body | StoryKind::Cell)).then(|| (info.kind, place.clone(), bytes.clone()))
+    }
+
+    /// The search ends at `place`, whose editor opens now.
+    pub(crate) fn keep_entered_place(&self, place: &StoryAddress, bytes: &Range<usize>) {
+        ENTERED.set(Some((self.version.document, place.clone(), bytes.clone())));
+    }
+
+    /// 다시 찾기 after the search ended in a story's editor: it goes on from the place found there.
+    pub(crate) fn go_on_from_entered_place(&mut self, scope: FindScope, query: &str) {
+        let Some((document, place, bytes)) = ENTERED.take() else { return };
+        if document == self.version.document && self.active_cell_search(scope, query).is_none() {
+            self.cell_search = Some(CellSearch {
+                version: self.version, scope, query: query.to_owned(), selected: Match::Story(place, bytes), fragments: Vec::new(),
+            });
+        }
+    }
+
+    /// The caption a place found stands in, for its editing screen.
+    pub(crate) fn caption_of_story(&self, place: &StoryAddress) -> Option<jueony_editor_native::TextBoxPlace> {
+        self.editor.story_caption_place(self.version, place).ok().flatten()
+    }
+
+    /// The memo a paragraph of one belongs to, with the found bytes as UTF-16 units of the text its
+    /// box shows, whose lines end in CR LF.
+    pub(crate) fn memo_of_story(&self, place: &StoryAddress, bytes: &Range<usize>) -> Option<(MemoView, Range<usize>)> {
+        let (&(control, _, line), holder) = place.steps.split_last()?;
+        let holder = StoryAddress { steps: holder.to_vec(), ..place.clone() };
+        let memos = self.annotations();
+        let at = self.editor.story_text_place(self.version, &holder).ok().flatten();
+        let memo = match at {
+            Some(at) => memos.memos.iter().find(|memo| memo.place.paragraph == at && memo.place.control == control)?,
+            // A holder no caret address names: the memo is known by its text alone, when only one has it.
+            None => {
+                let text = self.memo_text_at(place)?;
+                let mut same = memos.memos.iter().filter(|memo| memo.text == text && memo.place.control == control);
+                same.next().filter(|_| same.next().is_none())?
+            }
+        };
+        Some((memo.clone(), shown_units(&memo.text, line, bytes)?))
+    }
+
+    /// The whole text of the memo `place` is a paragraph of.
+    fn memo_text_at(&self, place: &StoryAddress) -> Option<String> {
+        let (last, holder) = place.steps.split_last()?;
+        let infos = self.editor.story_paragraphs(self.version).ok()?;
+        let lines: Vec<&str> = infos.iter().filter(|info| {
+            (info.place.section, info.place.master, info.place.root) == (place.section, place.master, place.root)
+                && info.place.steps.split_last().is_some_and(|(own, above)| above == holder && (own.0, own.1) == (last.0, last.1))
+        }).map(|info| info.text.as_str()).collect();
+        Some(lines.join("\n"))
     }
 
     /// Selects `bytes` of body paragraph `index`, on the editing screen a found place opened.
@@ -274,6 +330,14 @@ impl Preview {
         if info.kind == StoryKind::Body {
             let range = TextRange { paragraph: anchor, bytes: bytes.clone() };
             return self.select_search_range(&range, forward).ok().map(|bounds| (bounds, Vec::new()));
+        }
+        // The caret goes to the text a memo is over; its box beside the page shows the words.
+        if info.kind == StoryKind::Memo
+            && let Some((memo, _)) = self.memo_of_story(&info.place, bytes)
+            && self.go_to_annotation(&memo.place, memo.bytes.start)
+            && let Some(caret) = self.annotation_caret_rect()
+        {
+            return Some(([caret; 2], Vec::new()));
         }
         let fragments = match info.cell {
             Some((owner, control, row, column)) => {
@@ -434,6 +498,15 @@ impl Preview {
     }
 }
 
+/// `bytes` of line `line` of `text` in UTF-16 units of the same text with CR LF between its lines.
+fn shown_units(text: &str, line: usize, bytes: &Range<usize>) -> Option<Range<usize>> {
+    let units = |part: &str| part.encode_utf16().count();
+    let before: usize = text.split('\n').take(line).map(|line| units(line) + 2).sum();
+    let line = text.split('\n').nth(line)?;
+    let start = before + units(line.get(..bytes.start)?);
+    Some(start..start + units(line.get(bytes.clone())?))
+}
+
 fn ordered(left: TextPosition, right: TextPosition) -> (TextPosition, TextPosition) {
     let key = |at: TextPosition| (at.paragraph.section, at.paragraph.index, at.byte);
     if key(left) <= key(right) { (left, right) } else { (right, left) }
@@ -448,4 +521,53 @@ fn story_change(text: &str, bytes: Range<usize>, replacement: &str, formats: &Fo
     }
     let (bytes, replacement) = search::particle_corrected(text, bytes, &replacement);
     (bytes, Some(replacement))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn found_words_of_a_memo_are_named_as_its_box_shows_them() {
+        let text = "첫 줄\nab 다시";
+        assert_eq!(shown_units(text, 0, &(0..3)), Some(0..1));
+        // `첫 줄` and its CR LF are five units.
+        assert_eq!(shown_units(text, 1, &(3..9)), Some(8..10));
+        assert_eq!(shown_units(text, 2, &(0..0)), None);
+        assert_eq!(shown_units("📝메모", 0, &(4..10)), Some(2..4));
+    }
+
+    #[test]
+    fn words_in_captions_and_memos_are_replaced_in_one_undo_with_their_formats() {
+        use jueony_editor_native::annotations::AnnotationEdit;
+        use jueony_editor_native::story_edits::{StoryCharacterFormat, StoryFormat};
+        let mut preview = Preview::new().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        for unit in "본문 낱말".encode_utf16() {
+            let _ = preview.committed_unit(unit);
+        }
+        let memo = AnnotationEdit::InsertMemo {
+            paragraph: CommentParagraph::Body(first), bytes: 0.."본문".len(), last: None, word: false, text: "앞줄\n굵은 낱말".into(), author: "가".into(),
+            created: 134_000_000_000_000_000,
+        };
+        preview.apply_annotation(&memo, None).unwrap();
+        let infos = preview.editor.story_paragraphs(preview.version).unwrap();
+        let line = infos.iter().find(|info| info.kind == StoryKind::Memo && info.text.ends_with("낱말")).expect("the memo's second line").clone();
+        let at = "굵은 ".len();
+        let bold = StoryFormat { character: StoryCharacterFormat { bold: Some(true), ..Default::default() }, ..Default::default() };
+        let edit = StoryEdit::Replace { changes: vec![(line.place.clone(), at..line.text.len(), None)], format: bold.clone() };
+        let (version, _) = preview.editor.apply_story_edit(preview.version, &edit).unwrap();
+        preview.after_story_edit(version);
+
+        let (found, units) = preview.memo_of_story(&line.place, &(at..line.text.len())).expect("the memo of its line");
+        assert_eq!((found.text.as_str(), units), ("앞줄\n굵은 낱말", 7..9));
+        let before = preview.version;
+        preview.replace_all_in_scope(FindScope::Everywhere, "낱말", "말");
+        let text = |preview: &Preview| preview.editor.story_paragraphs(preview.version).unwrap().into_iter().map(|info| info.text).collect::<Vec<_>>();
+        assert!(text(&preview).iter().any(|text| text == "굵은 말") && text(&preview).iter().all(|text| !text.contains("낱말")));
+        assert_eq!(preview.editor.story_format_matches(preview.version, &[(line.place.clone(), at..at + 3)], &bold).unwrap(), vec![true]);
+        assert_ne!(preview.version, before);
+        let version = preview.editor.undo(preview.version).unwrap();
+        assert_eq!(preview.editor.story_paragraphs(version).unwrap().iter().filter(|info| info.text.contains("낱말")).count(), 2, "one undo brings both back");
+    }
 }

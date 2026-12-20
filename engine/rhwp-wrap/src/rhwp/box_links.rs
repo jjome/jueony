@@ -85,7 +85,8 @@ fn linked_beside(model: &Model, place: &TextBoxPlace) -> Vec<(TextBoxPlace, Link
 }
 
 fn link_at(model: &Model, place: &TextBoxPlace) -> Link {
-    shape(model, place).and_then(box_in).map_or((0, 0), TextBox::link)
+    // The caption of a linked box is no part of the chain.
+    shape(model, place).filter(|_| !place.is_caption()).and_then(box_in).map_or((0, 0), TextBox::link)
 }
 
 fn before(boxes: &[(TextBoxPlace, Link)], own: u32) -> Option<(TextBoxPlace, Link)> {

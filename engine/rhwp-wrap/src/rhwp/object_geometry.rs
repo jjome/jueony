@@ -268,6 +268,35 @@ fn vertical_offset(common: &CommonObjAttr, delta: i32, growth: i32) -> i32 {
     }
 }
 
+/// The paper's width when the object hangs in the body of a vertical section: there 세로 위치 runs
+/// from the paper's right edge to the left and 가로 위치 down the column (Hangul 2024, 12-21).
+fn vertical_paper(core: &DocumentCore, object: BodyObjectAddress) -> Option<i32> {
+    if object.is_inner() {
+        return None;
+    }
+    let page = &core.document().sections.get(object.anchor.section)?.section_def.page_def;
+    let width = if page.landscape { page.height } else { page.width };
+    (page.writing != 0).then_some(width as i32)
+}
+
+/// The offsets from the paper's corner of an object `width` wide that stands at (`left`, `top`).
+fn paper_offsets(paper: Option<i32>, (left, top): (i32, i32), width: u32) -> (i32, i32) {
+    match paper {
+        Some(paper) => (top, paper - left - width as i32),
+        None => (left, top),
+    }
+}
+
+/// The offsets after the object's upper left corner moves by `delta` on the page and its size
+/// grows by `grown`.
+fn moved_offsets(vertical: bool, common: &CommonObjAttr, delta: (i32, i32), grown: (i32, i32)) -> (i32, i32) {
+    if vertical {
+        (horizontal_offset(common, delta.1, grown.1), vertical_offset(common, -delta.0 - grown.0, grown.0))
+    } else {
+        (horizontal_offset(common, delta.0, grown.0), vertical_offset(common, delta.1, grown.1))
+    }
+}
+
 /// Every point of the shape's own drawing, scaled; afterwards its own size is `width` × `height`.
 fn bake_size(shape: &mut ShapeObject, width: u32, height: u32) {
     let (original, current) = {
@@ -426,13 +455,15 @@ fn answers_to(control: &Control, number: u32) -> bool {
 
 /// Lays a line or connector between two points on the paper and routes a bent one.
 fn set_line(core: &mut DocumentCore, object: BodyObjectAddress, start: (i32, i32), end: (i32, i32)) -> Result<(), Failure> {
+    let paper = vertical_paper(core, object);
     let sides = {
         let ShapeObject::Line(line) = shape_mut(core, object)? else { return Err(Failure::UnsupportedContent) };
         let (left, top) = (start.0.min(end.0), start.1.min(end.1));
         let flat = u32::from(line.connector.is_some());
         let width = ((start.0 - end.0).unsigned_abs()).max(flat);
         let height = ((start.1 - end.1).unsigned_abs()).max(flat);
-        place_on_paper(&mut line.common, left, top);
+        let (across, down) = paper_offsets(paper, (left, top), width);
+        place_on_paper(&mut line.common, across, down);
         (line.common.width, line.common.height) = (width, height);
         line.start = Point { x: start.0 - left, y: start.1 - top };
         line.end = Point { x: end.0 - left, y: end.1 - top };
@@ -503,7 +534,7 @@ fn set_offsets(core: &mut DocumentCore, object: BodyObjectAddress, horizontal: i
 /// Moves a floating object by a distance.
 fn shift(core: &mut DocumentCore, object: BodyObjectAddress, dx: i32, dy: i32) -> Result<(), Failure> {
     let common = control_at(core, object).and_then(common_of).ok_or(Failure::InvalidRange)?;
-    let (horizontal, vertical) = (horizontal_offset(common, dx, 0), vertical_offset(common, dy, 0));
+    let (horizontal, vertical) = moved_offsets(vertical_paper(core, object).is_some(), common, (dx, dy), (0, 0));
     set_offsets(core, object, horizontal, vertical, "")
 }
 
@@ -800,6 +831,7 @@ fn move_inner(
         let inline = common_of(control).ok_or(Failure::UnsupportedContent)?.treat_as_char;
         let steps = steps_of(path);
         if !inline && !copy {
+            let vertical = vertical_paper(core, path.address()).is_some();
             let common = match super::inner_address::object_control_mut(core, path.address()).ok_or(Failure::InvalidRange)? {
                 Control::Table(table) => &mut table.common,
                 Control::Picture(picture) => &mut picture.common,
@@ -807,7 +839,7 @@ fn move_inner(
                 Control::Equation(equation) => &mut equation.common,
                 _ => return Err(Failure::UnsupportedContent),
             };
-            let offsets = (horizontal_offset(common, dx, 0), vertical_offset(common, dy, 0));
+            let offsets = moved_offsets(vertical, common, (dx, dy), (0, 0));
             (common.horizontal_offset, common.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
             seal_offsets(core, path.address())?;
             touched.push(path.clone());
@@ -998,7 +1030,7 @@ fn resize(core: &mut DocumentCore, object: BodyObjectAddress, (dx, dy): (i32, i3
     let thin = matches!(kind, ObjectKind::Line | ObjectKind::Connector);
     let (width, height) = if thin { (width, height) } else { (width.max(MIN_SIDE), height.max(MIN_SIDE)) };
     let growth = (width as i32 - old_width as i32, height as i32 - old_height as i32);
-    let (horizontal, vertical) = (horizontal_offset(common, dx, growth.0), vertical_offset(common, dy, growth.1));
+    let (horizontal, vertical) = moved_offsets(vertical_paper(core, object).is_some(), common, (dx, dy), growth);
     let size = format!(r#","width":{width},"height":{height}"#);
     match kind {
         ObjectKind::Table => {
@@ -1082,6 +1114,7 @@ fn rotate(core: &mut DocumentCore, object: BodyObjectAddress, angle: i16) -> Res
             set_line(core, object, turn(a), turn(b))?;
         }
         Some(ObjectKind::Rectangle | ObjectKind::TextBox | ObjectKind::Ellipse | ObjectKind::Arc | ObjectKind::Polygon | ObjectKind::Curve) => {
+            let vertical = vertical_paper(core, object).is_some();
             let shape = shape_mut(core, object)?;
             let own = {
                 let (attr, common) = (shape.shape_attr(), shape.common());
@@ -1091,7 +1124,7 @@ fn rotate(core: &mut DocumentCore, object: BodyObjectAddress, angle: i16) -> Res
             let (width, height) = turned_box(own.0, own.1, angle);
             let common = shape.common_mut();
             let grown = (width as i32 - common.width as i32, height as i32 - common.height as i32);
-            let offsets = (horizontal_offset(common, -grown.0 / 2, grown.0), vertical_offset(common, -grown.1 / 2, grown.1));
+            let offsets = moved_offsets(vertical, common, (-grown.0 / 2, -grown.1 / 2), grown);
             (common.width, common.height) = (width, height);
             (common.horizontal_offset, common.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
             // The points take their shown size first, so the turn is all the matrix holds.
@@ -1144,6 +1177,7 @@ fn set_points(core: &mut DocumentCore, object: BodyObjectAddress, points: &[(i32
     let (_, place) = place_of(core, object).ok_or(Failure::UnsupportedContent)?;
     let (local, (left, top, right, bottom)) = local_points(points, closed)?;
     let (width, height) = (((right - left) as u32).max(1), ((bottom - top) as u32).max(1));
+    let vertical = vertical_paper(core, object).is_some();
     let shape = shape_mut(core, object)?;
     if shape.shape_attr().rotation_angle.rem_euclid(360) != 0 {
         return Err(Failure::UnsupportedContent);
@@ -1158,7 +1192,7 @@ fn set_points(core: &mut DocumentCore, object: BodyObjectAddress, points: &[(i32
     }
     let common = shape.common_mut();
     let grown = (width as i32 - common.width as i32, height as i32 - common.height as i32);
-    let offsets = (horizontal_offset(common, left - units(place.x), grown.0), vertical_offset(common, top - units(place.y), grown.1));
+    let offsets = moved_offsets(vertical, common, (left - units(place.x), top - units(place.y)), grown);
     (common.width, common.height) = (width, height);
     (common.horizontal_offset, common.vertical_offset) = (offsets.0 as u32, offsets.1 as u32);
     let inline = common.treat_as_char;
@@ -1222,8 +1256,10 @@ fn draw(core: &mut DocumentCore, shape: &DrawnShape) -> Result<BodyObjectAddress
     if line {
         set_line(core, object, first, last)?;
     } else {
+        let paper = vertical_paper(core, object);
         let common = shape_mut(core, object)?.common_mut();
-        (common.horizontal_offset, common.vertical_offset) = (left as u32, top as u32);
+        let (across, down) = paper_offsets(paper, (left, top), common.width);
+        (common.horizontal_offset, common.vertical_offset) = (across as u32, down as u32);
     }
     core.relayout_objects_native(&[(anchor.section, anchor.paragraph)], false);
     Ok(object)
@@ -1291,7 +1327,12 @@ fn put_picture(
     super::control_codes::repoint_field_ranges(core, anchor, &links)?;
     let top_order = core.document().sections[anchor.section].paragraphs.iter().flat_map(|paragraph| &paragraph.controls)
         .filter_map(common_of).map(|common| common.z_order).max().unwrap_or(0);
+    let paper = vertical_paper(core, BodyObjectAddress { anchor, control });
     if let Some(Control::Picture(picture)) = core.document_mut().sections[anchor.section].paragraphs[anchor.paragraph].controls.get_mut(control) {
+        if paper.is_some() {
+            let (across, down) = paper_offsets(paper, (left.max(0), top.max(0)), picture.common.width);
+            (picture.common.horizontal_offset, picture.common.vertical_offset) = (across as u32, down as u32);
+        }
         picture.common.z_order = top_order + 1;
         // Hangul numbers a new picture as a picture, so its 캡션 넣기 reads 그림 n.
         picture.common.numbering_type = ::rhwp::model::shape::ObjectNumberingType::Picture;
@@ -1305,4 +1346,27 @@ fn put_picture(
 fn control_index(reply: &str) -> Option<usize> {
     let (_, rest) = reply.split_once("\"controlIdx\":")?;
     rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
+#[cfg(test)]
+mod vertical_tests {
+    use super::{moved_offsets, paper_offsets};
+    use ::rhwp::model::shape::{CommonObjAttr, HorzAlign};
+
+    /// Hangul 2024 (12-21): on a page 59528 wide, 가로 10000 and 세로 20000 put a 15000 wide
+    /// rectangle 10000 below the top with its right side 20000 from the right edge.
+    #[test]
+    fn an_object_of_a_vertical_section_is_placed_from_the_right_edge() {
+        assert_eq!(paper_offsets(Some(59_528), (24_528, 10_000), 15_000), (10_000, 20_000));
+        assert_eq!(paper_offsets(None, (24_528, 10_000), 15_000), (24_528, 10_000));
+        let mut common = CommonObjAttr { horizontal_offset: 10_000, vertical_offset: 20_000, ..Default::default() };
+        common.horz_align = HorzAlign::Left;
+        // Moved 300 to the right and 200 down.
+        assert_eq!(moved_offsets(true, &common, (300, 200), (0, 0)), (10_200, 19_700));
+        assert_eq!(moved_offsets(false, &common, (300, 200), (0, 0)), (10_300, 20_200));
+        // Its left side pulled 500 to the left: the right side stays.
+        assert_eq!(moved_offsets(true, &common, (-500, 0), (500, 0)), (10_000, 20_000));
+        common.horz_align = HorzAlign::Right;
+        assert_eq!(moved_offsets(true, &common, (0, 200), (0, 100)), (9_700, 20_000));
+    }
 }

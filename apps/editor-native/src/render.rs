@@ -846,6 +846,10 @@ impl Surface {
                     // An empty 누름틀 shows its prompt in red until something is typed in it.
                     self.paper.SetColor(&rgb(220, 40, 40));
                     for guide in &self.field_guides {
+                        if let Some(width) = guide.column {
+                            vertical_text::guide(&self.target, &self.paper, formats, &paper, guide, width, page.zoom)?;
+                            continue;
+                        }
                         let text: Vec<u16> = guide.text.replace(['\r', '\n'], " ").encode_utf16().collect();
                         let left = paper.left + guide.x * page.zoom;
                         let family = if guide.family.is_empty() { "Segoe UI" } else { &guide.family };

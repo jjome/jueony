@@ -56,12 +56,38 @@ impl MemoPaint {
 pub(crate) struct MemoMark {
     pub(crate) field: u32,
     pub(crate) boxes: Vec<PageBox>,
+    /// In the body of a vertical section: where beyond the ends of the columns its guide line goes
+    /// across to the margin, in page DIPs ([`margin_level`]).
+    pub(crate) level: Option<f32>,
     pub(crate) text: String,
     pub(crate) paint: MemoPaint,
     /// The memo the caret is in, or whose text is being typed.
     pub(crate) chosen: bool,
     /// Its text is being typed in its box, which has room for a few lines then.
     pub(crate) typed: bool,
+}
+
+/// Where the guide line of a memo over `word` goes across in vertical text whose columns run from
+/// `top` to `bottom`: past the nearer of the two.
+pub(crate) fn margin_level([_, y, _, height]: PageBox, (top, bottom): (f32, f32)) -> f32 {
+    const CLEAR: f32 = 6.0;
+    if y - top <= bottom - (y + height) { top - CLEAR } else { bottom + CLEAR }
+}
+
+/// The guide line of a memo, in window DIPs, to `to` on its box. From level text it runs along the
+/// bottom of the line. From vertical text it leaves beside the word, runs between the columns past
+/// their ends and goes across there, over no letter.
+fn guide_path(boxes: &[PageBox], level: Option<f32>, paper: (f32, f32), zoom: f32, edge: f32, to: (f32, f32)) -> Vec<(f32, f32)> {
+    let (Some(&first), Some(&last)) = (boxes.first(), boxes.last()) else { return Vec::new() };
+    let place = |x: f32, y: f32| (paper.0 + x * zoom, paper.1 + y * zoom);
+    let Some(level) = level else {
+        let from = place(last[0] + last[2], last[1] + last[3]);
+        return vec![from, (edge, from.1), to];
+    };
+    let (word, y) = if level < first[1] { (first, first[1]) } else { (last, last[1] + last[3]) };
+    let x = word[0] + word[2] + 2.0;
+    let across = place(x, level);
+    vec![place(x, y), across, (edge, across.1), to]
 }
 
 /// How tall the box of a memo being typed is at least, at 100%.
@@ -92,12 +118,14 @@ impl AnnotationMarks {
 }
 
 /// An empty 누름틀's prompt on a page, in page DIPs: where it starts, its line's baseline, and the
-/// look of the text beside it.
+/// look of the text beside it. With `column` it runs down a column of that width: `x` is the
+/// column's left side, `baseline` the prompt's top and `right` the cell's bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FieldGuide {
     pub(crate) x: f32,
     pub(crate) baseline: f32,
     pub(crate) size: f32,
+    pub(crate) column: Option<f32>,
     /// Where it is cut off: its cell's right edge, if it is in one.
     pub(crate) right: Option<f32>,
     pub(crate) family: String,
@@ -238,12 +266,12 @@ pub(crate) fn draw(
         unsafe {
             brush.SetColor(&colour(paint.edge, 1.0));
             if marks.guides && paint.line != 1 {
-                let last = mark.boxes.last().expect("not empty");
-                let from = Vector2 { X: paper.left + (last[0] + last[2]) * zoom, Y: paper.top + (last[1] + last[3]) * zoom };
-                let elbow = Vector2 { X: paper.right.min(left), Y: from.Y };
-                let to = Vector2 { X: left, Y: top + (line * zoom / 2.0).min((bounds.bottom - top) / 2.0) };
-                target.DrawLine(from, elbow, brush, weight.max(1.0), style.as_ref());
-                target.DrawLine(elbow, to, brush, weight.max(1.0), style.as_ref());
+                let to = (left, top + (line * zoom / 2.0).min((bounds.bottom - top) / 2.0));
+                let path = guide_path(&mark.boxes, mark.level, (paper.left, paper.top), zoom, paper.right.min(left), to);
+                for pair in path.windows(2) {
+                    let [from, to] = [pair[0], pair[1]].map(|(x, y)| Vector2 { X: x, Y: y });
+                    target.DrawLine(from, to, brush, weight.max(1.0), style.as_ref());
+                }
             }
             brush.SetColor(&colour(if mark.chosen { paint.active } else { paint.fill }, 1.0));
             target.FillRectangle(&bounds, brush);
@@ -268,4 +296,40 @@ pub(crate) fn draw(
     }
     unsafe { brush.SetColor(&colour(0x00FF_FFFF, 1.0)) };
     PAINTED.set(painted);
+}
+
+/// The letters of a prompt running down a column, each with how far below the top it stands.
+pub(crate) fn letters_down(text: &str, size: f32) -> Vec<(char, f32)> {
+    let mut down = 0.0;
+    text.chars().filter_map(|letter| {
+        let at = down;
+        down += if letter.is_whitespace() { size / 2.0 } else { size };
+        (!letter.is_whitespace()).then_some((letter, at))
+    }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{guide_path, letters_down, margin_level};
+
+    #[test]
+    fn a_guide_line_from_vertical_text_goes_round_the_columns() {
+        let near_top = [300.0, 120.0, 14.0, 14.0];
+        assert_eq!(margin_level(near_top, (100.0, 900.0)), 94.0);
+        let near_bottom = [300.0, 800.0, 14.0, 14.0];
+        assert_eq!(margin_level(near_bottom, (100.0, 900.0)), 906.0);
+        let boxes = [near_top, [300.0, 134.0, 14.0, 14.0]];
+        assert_eq!(guide_path(&boxes, Some(94.0), (10.0, 20.0), 1.0, 700.0, (712.0, 150.0)),
+            [(326.0, 140.0), (326.0, 114.0), (700.0, 114.0), (712.0, 150.0)]);
+        assert_eq!(guide_path(&boxes, Some(906.0), (10.0, 20.0), 1.0, 700.0, (712.0, 150.0)),
+            [(326.0, 168.0), (326.0, 926.0), (700.0, 926.0), (712.0, 150.0)]);
+        // Level text keeps its line along the bottom.
+        assert_eq!(guide_path(&boxes[..1], None, (10.0, 20.0), 1.0, 700.0, (712.0, 150.0)),
+            [(324.0, 154.0), (700.0, 154.0), (712.0, 150.0)]);
+    }
+
+    #[test]
+    fn a_prompt_runs_down_with_half_a_letter_for_a_space() {
+        assert_eq!(letters_down("이름 쓰기", 10.0), [('이', 0.0), ('름', 10.0), ('쓰', 25.0), ('기', 35.0)]);
+    }
 }

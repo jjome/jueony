@@ -210,6 +210,12 @@ const FEATURES: &[(&str, Build, Read)] = &[
         let look = CellLook { diagonal: Some(CellDiagonal { back_slash: 1, slash: 1, centre: 0, line }), each: true, ..CellLook::default() };
         document.edit_cells(&at, &[CellsEdit::Look(look)]).unwrap();
     }, cells),
+    ("cell-diagonal-fan", |document| {
+        let at = one_table(document);
+        let line = TableBorder { kind: 1, width: 6, color: [200, 0, 0] };
+        let look = CellLook { diagonal: Some(CellDiagonal { back_slash: 5, slash: 7, centre: 0, line }), each: true, ..CellLook::default() };
+        document.edit_cells(&at, &[CellsEdit::Look(look)]).unwrap();
+    }, cells),
     ("cell-fill", |document| {
         let at = one_table(document);
         let fill = CellFill::Gradient(TableGradient {

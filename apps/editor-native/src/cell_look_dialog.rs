@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
     CreatePen, CreateSolidBrush, DeleteObject, FillRect, FrameRect, HGDIOBJ, InvalidateRect, LineTo, MoveToEx, PS_SOLID, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, CheckRadioButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, CheckDlgButton, DRAWITEMSTRUCT, IsDlgButtonChecked, ODS_DISABLED};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -71,6 +71,9 @@ const D_DOWN: u16 = 4810;
 const D_UP: u16 = 4820;
 const D_CENTRE: u16 = 4830;
 const D_PREVIEW: u16 = 4840;
+/// The tiles of the ＼ and ／ rows from the left, by the kinds of [`CellDiagonal`]: none, straight,
+/// the fans from the upper corner, the ones from the lower corner, and bent.
+const D_KINDS: [u8; 9] = [0, 1, 3, 4, 5, 6, 7, 8, 2];
 // Every tab
 const SCOPE: u16 = 5001;
 const SCOPE_LABEL: u16 = 5000;
@@ -86,7 +89,11 @@ const fn spin(id: u16, x: i32, y: i32) -> Control {
     c(id + SPIN, Kind::Spin, [x, y, 15, 25], "")
 }
 
-static CONTROLS: [Control; 91] = [
+const fn tile(id: u16, index: i32, y: i32, name: &'static str) -> Control {
+    c(id + index as u16, Kind::OwnerButton, [44 + index * 42, y, 36, 28], name)
+}
+
+static CONTROLS: [Control; 103] = [
     c(SET, Kind::DefaultButton, [463, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [463, 45, 80, 28], "취소"),
     c(SCOPE_LABEL, Kind::Label, [32, 570, 50, 24], "적용 범위"),
@@ -164,23 +171,35 @@ static CONTROLS: [Control; 91] = [
     c(4805, Kind::Label, [44, 139, 14, 24], "색"),
     c(D_COLOUR, Kind::OwnerButton, [72, 139, 127, 24], "색(&C)"),
     c(4807, Kind::Section, [29, 175, 407, 16], "＼ 대각선"),
-    c(D_DOWN, Kind::Radio, [44, 200, 60, 18], "없음"),
-    c(D_DOWN + 1, Kind::Radio, [120, 200, 70, 18], "곧은 선"),
-    c(D_DOWN + 2, Kind::Radio, [210, 200, 70, 18], "꺾은 선"),
-    c(4808, Kind::Section, [29, 228, 407, 16], "／ 대각선"),
-    c(D_UP, Kind::Radio, [44, 253, 60, 18], "없음"),
-    c(D_UP + 1, Kind::Radio, [120, 253, 70, 18], "곧은 선"),
-    c(D_UP + 2, Kind::Radio, [210, 253, 70, 18], "꺾은 선"),
-    c(4809, Kind::Section, [29, 281, 407, 16], "＋ 중심선"),
-    c(D_CENTRE, Kind::Radio, [44, 306, 60, 18], "없음"),
-    c(D_CENTRE + 1, Kind::Radio, [120, 306, 60, 18], "가로"),
-    c(D_CENTRE + 2, Kind::Radio, [210, 306, 60, 18], "세로"),
-    c(D_CENTRE + 3, Kind::Radio, [290, 306, 80, 18], "가로세로"),
-    c(4834, Kind::Section, [29, 334, 407, 16], "미리 보기"),
-    c(D_PREVIEW, Kind::OwnerStatic, [44, 360, 240, 180], ""),
-    c(4835, Kind::Label, [300, 360, 130, 24], "중심선을 고르면"),
-    c(4836, Kind::Label, [300, 384, 130, 24], "대각선은 없어집니다."),
-    c(4837, Kind::Label, [300, 430, 130, 24], ""),
+    tile(D_DOWN, 0, 196, "＼ 대각선 없애기"),
+    tile(D_DOWN, 1, 196, "＼ 곧은 선"),
+    tile(D_DOWN, 2, 196, "＼ 부채꼴, 왼쪽 위에서 아래쪽으로"),
+    tile(D_DOWN, 3, 196, "＼ 부채꼴, 왼쪽 위에서 오른쪽으로"),
+    tile(D_DOWN, 4, 196, "＼ 부채꼴, 왼쪽 위에서 양쪽으로"),
+    tile(D_DOWN, 5, 196, "＼ 부채꼴, 오른쪽 아래에서 위쪽으로"),
+    tile(D_DOWN, 6, 196, "＼ 부채꼴, 오른쪽 아래에서 왼쪽으로"),
+    tile(D_DOWN, 7, 196, "＼ 부채꼴, 오른쪽 아래에서 양쪽으로"),
+    tile(D_DOWN, 8, 196, "＼ 꺾은 선"),
+    c(4808, Kind::Section, [29, 231, 407, 16], "／ 대각선"),
+    tile(D_UP, 0, 252, "／ 대각선 없애기"),
+    tile(D_UP, 1, 252, "／ 곧은 선"),
+    tile(D_UP, 2, 252, "／ 부채꼴, 오른쪽 위에서 아래쪽으로"),
+    tile(D_UP, 3, 252, "／ 부채꼴, 오른쪽 위에서 왼쪽으로"),
+    tile(D_UP, 4, 252, "／ 부채꼴, 오른쪽 위에서 양쪽으로"),
+    tile(D_UP, 5, 252, "／ 부채꼴, 왼쪽 아래에서 위쪽으로"),
+    tile(D_UP, 6, 252, "／ 부채꼴, 왼쪽 아래에서 오른쪽으로"),
+    tile(D_UP, 7, 252, "／ 부채꼴, 왼쪽 아래에서 양쪽으로"),
+    tile(D_UP, 8, 252, "／ 꺾은 선"),
+    c(4809, Kind::Section, [29, 287, 407, 16], "＋ 중심선"),
+    tile(D_CENTRE, 0, 308, "중심선 없애기"),
+    tile(D_CENTRE, 1, 308, "가로 중심선"),
+    tile(D_CENTRE, 2, 308, "세로 중심선"),
+    tile(D_CENTRE, 3, 308, "가로세로 중심선"),
+    c(4834, Kind::Section, [29, 343, 407, 16], "미리 보기"),
+    c(D_PREVIEW, Kind::OwnerStatic, [44, 366, 240, 144], ""),
+    c(4835, Kind::Label, [300, 366, 130, 24], "부채꼴 선은 합친 셀"),
+    c(4836, Kind::Label, [300, 388, 130, 24], "옆의 셀이 나뉜 자리"),
+    c(4837, Kind::Label, [300, 410, 130, 24], "마다 그어집니다."),
 ];
 
 fn tab_of(id: u16) -> Option<usize> {
@@ -213,6 +232,8 @@ struct State {
     picture: RefCell<Option<Vec<u8>>>,
     fill_changed: Cell<bool>,
     diagonal_colour: Cell<[u8; 3]>,
+    /// The kinds of ＼, ／ and 중심선 shown as chosen.
+    diagonals: Cell<[u8; 3]>,
     diagonal_changed: Cell<bool>,
     filling: Cell<bool>,
     start: CellLook,
@@ -251,6 +272,7 @@ pub(crate) fn edit(owner: HWND, current: &CellsState, each: bool, block: bool, t
         picture: RefCell::new(None),
         fill_changed: Cell::new(false),
         diagonal_colour: Cell::new(look.diagonal.map_or([0; 3], |diagonal| diagonal.line.color)),
+        diagonals: Cell::new(look.diagonal.map_or([0; 3], |diagonal| [diagonal.back_slash, diagonal.slash, diagonal.centre])),
         diagonal_changed: Cell::new(false),
         filling: Cell::new(false),
         start: look,
@@ -293,12 +315,43 @@ fn tick(window: HWND, id: u16, on: bool) {
     let _ = unsafe { CheckDlgButton(window, i32::from(id), if on { BST_CHECKED } else { BST_UNCHECKED }) };
 }
 
-fn choose(window: HWND, first: u16, last: u16, chosen: u16) {
-    let _ = unsafe { CheckRadioButton(window, i32::from(first), i32::from(last), i32::from(chosen)) };
+/// What a tile of the 대각선 tab stands for: its row (＼, ／, 중심선) and kind.
+fn diagonal_tile(id: u16) -> Option<(usize, u8)> {
+    match id {
+        D_DOWN..4819 => Some((0, D_KINDS[usize::from(id - D_DOWN)])),
+        D_UP..4829 => Some((1, D_KINDS[usize::from(id - D_UP)])),
+        D_CENTRE..4834 => Some((2, (id - D_CENTRE) as u8)),
+        _ => None,
+    }
 }
 
-fn chosen(window: HWND, first: u16, last: u16) -> u8 {
-    (first..=last).find(|&id| checked(window, id)).map_or(0, |id| (id - first) as u8)
+/// The lines of `kind` in row `row` of the 대각선 tab in a box, a fan's as in a cell merged of two
+/// rows and two columns.
+fn diagonal_paths(row: usize, kind: u8, [left, top, right, bottom]: [i32; 4]) -> Vec<Vec<(i32, i32)>> {
+    let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+    if row == 2 {
+        let lines = [(1, vec![(left, y), (right, y)]), (2, vec![(x, top), (x, bottom)])];
+        return lines.into_iter().filter(|(bit, _)| kind & bit != 0).map(|(_, line)| line).collect();
+    }
+    // ＼ goes down to the right, ／ down to the left.
+    let (upper, lower) = if row == 0 { (left, right) } else { (right, left) };
+    if kind == 0 {
+        return Vec::new();
+    }
+    let bend = (f64::from(bottom - top) / 2.0 / 3.0_f64.sqrt()).round() as i32;
+    if kind == 2 && bend * 2 < right - left {
+        let inward = if upper < lower { bend } else { -bend };
+        return vec![vec![(upper, top), (upper + inward, y), (lower - inward, y), (lower, bottom)]];
+    }
+    let mut paths = vec![vec![(upper, top), (lower, bottom)]];
+    let (corner, across, beside) = if kind >= 6 { ((lower, bottom), top, upper) } else { ((upper, top), bottom, lower) };
+    if matches!(kind, 3 | 5 | 6 | 8) {
+        paths.push(vec![corner, (x, across)]);
+    }
+    if matches!(kind, 4 | 5 | 7 | 8) {
+        paths.push(vec![corner, (beside, y)]);
+    }
+    paths
 }
 
 fn enable(window: HWND, id: u16, on: bool) {
@@ -429,7 +482,7 @@ fn read_fill(window: HWND, state: &State) -> Result<CellFill, &'static str> {
 }
 
 fn read_diagonal(window: HWND, state: &State) -> CellDiagonal {
-    let centre = chosen(window, D_CENTRE, D_CENTRE + 3);
+    let [back_slash, slash, centre] = state.diagonals.get();
     let line = TableBorder {
         kind: hd::combo_selection(window, D_KIND).map_or(1, |index| (index + 1).min(11) as u8),
         width: hd::combo_selection(window, D_WIDTH).map_or(0, |index| index.min(15) as u8),
@@ -438,7 +491,7 @@ fn read_diagonal(window: HWND, state: &State) -> CellDiagonal {
     let wanted = if centre != 0 {
         CellDiagonal { centre, line, ..CellDiagonal::default() }
     } else {
-        CellDiagonal { back_slash: chosen(window, D_DOWN, D_DOWN + 2), slash: chosen(window, D_UP, D_UP + 2), centre: 0, line }
+        CellDiagonal { back_slash, slash, centre: 0, line }
     };
     if (wanted.back_slash, wanted.slash, wanted.centre) == (0, 0, 0) { CellDiagonal::default() } else { wanted }
 }
@@ -508,9 +561,6 @@ fn fill_controls(window: HWND, state: &State) {
     let diagonal = state.start.diagonal.unwrap_or_default();
     hd::fill_combo(window, D_KIND, &LINE_KINDS[1..], usize::from(diagonal.line.kind.clamp(1, 11) - 1));
     hd::fill_combo(window, D_WIDTH, &LINE_WIDTHS, usize::from(diagonal.line.width.min(15)));
-    choose(window, D_DOWN, D_DOWN + 2, D_DOWN + u16::from(diagonal.back_slash.min(2)));
-    choose(window, D_UP, D_UP + 2, D_UP + u16::from(diagonal.slash.min(2)));
-    choose(window, D_CENTRE, D_CENTRE + 3, D_CENTRE + u16::from(diagonal.centre.min(3)));
     let scopes: &[&str] = if state.block { &["선택된 셀", "모든 셀"] } else { &["모든 셀", "현재 셀"] };
     // Without a cell block Hangul offers 모든 셀 only; Jueony starts on the caret's own cell.
     hd::fill_combo(window, SCOPE, scopes, usize::from(!state.block));
@@ -572,26 +622,34 @@ fn draw_sides(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
 fn draw_diagonals(window: HWND, item: &DRAWITEMSTRUCT, state: &State) {
     clear(item);
     let wanted = read_diagonal(window, state);
-    let inner = RECT { left: item.rcItem.left + 12, top: item.rcItem.top + 12, right: item.rcItem.right - 12, bottom: item.rcItem.bottom - 12 };
-    let (width, height) = (inner.right - inner.left, inner.bottom - inner.top);
-    let middle = inner.top + height / 2;
-    let path = |up: bool, shape: u8| -> Vec<(i32, i32)> {
-        let (from, to) = if up { (inner.bottom, inner.top) } else { (inner.top, inner.bottom) };
-        match shape {
-            0 => Vec::new(),
-            1 => vec![(inner.left, from), (inner.right, to)],
-            _ => vec![(inner.left, from), (inner.left + width * 2 / 5, middle), (inner.left + width * 3 / 5, middle), (inner.right, to)],
-        }
-    };
-    let mut paths = vec![path(false, wanted.back_slash), path(true, wanted.slash)];
-    if wanted.centre & 1 != 0 {
-        paths.push(vec![(inner.left, middle), (inner.right, middle)]);
-    }
-    if wanted.centre & 2 != 0 {
-        paths.push(vec![(inner.left + width / 2, inner.top), (inner.left + width / 2, inner.bottom)]);
-    }
+    let kinds = [wanted.back_slash, wanted.slash, wanted.centre];
+    let paths = (0..3).flat_map(|row| diagonal_paths(row, kinds[row], inside(item, 12))).collect();
+    draw_paths(item, paths, 1 + i32::from(wanted.line.width) / 4, wanted.line.color);
+}
+
+fn inside(item: &DRAWITEMSTRUCT, by: i32) -> [i32; 4] {
+    [item.rcItem.left + by, item.rcItem.top + by, item.rcItem.right - by - 1, item.rcItem.bottom - by - 1]
+}
+
+fn draw_tile(item: &DRAWITEMSTRUCT, row: usize, kind: u8, chosen: bool) {
+    clear(item);
+    let [left, top, right, bottom] = inside(item, 5);
     unsafe {
-        let pen = CreatePen(PS_SOLID, 1 + i32::from(wanted.line.width) / 4, colour_ref(wanted.line.color));
+        let edge = CreateSolidBrush(COLORREF(0x00C0_C0C0));
+        FrameRect(item.hDC, &RECT { left, top, right: right + 1, bottom: bottom + 1 }, edge);
+        let _ = DeleteObject(HGDIOBJ(edge.0));
+        if chosen {
+            let edge = CreateSolidBrush(COLORREF(0x00D7_7800));
+            FrameRect(item.hDC, &item.rcItem, edge);
+            let _ = DeleteObject(HGDIOBJ(edge.0));
+        }
+    }
+    draw_paths(item, diagonal_paths(row, kind, [left, top, right, bottom]), 1, [40; 3]);
+}
+
+fn draw_paths(item: &DRAWITEMSTRUCT, paths: Vec<Vec<(i32, i32)>>, width: i32, colour: [u8; 3]) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, width, colour_ref(colour));
         let old = SelectObject(item.hDC, HGDIOBJ(pen.0));
         for path in paths {
             if let Some((&(x, y), rest)) = path.split_first() {
@@ -612,6 +670,11 @@ fn draw(window: HWND, item: &DRAWITEMSTRUCT, state: &State) -> bool {
     match id {
         SIDES => draw_sides(window, item, state),
         D_PREVIEW => draw_diagonals(window, item, state),
+        id if diagonal_tile(id).is_some() => {
+            if let Some((row, kind)) = diagonal_tile(id) {
+                draw_tile(item, row, kind, state.diagonals.get()[row] == kind);
+            }
+        }
         id if GRAD_SHAPES.iter().any(|(shape, _)| *shape == id) => {
             clear(item);
             if let Some(&(_, kind)) = GRAD_SHAPES.iter().find(|(shape, _)| *shape == id) {
@@ -779,25 +842,57 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 repaint(window, &[D_COLOUR, D_PREVIEW]);
             }
         }
-        (id, 0) if (D_DOWN..D_DOWN + 3).contains(&id) || (D_UP..D_UP + 3).contains(&id) || (D_CENTRE..D_CENTRE + 4).contains(&id) => {
-            // Radios of one tab share a group in Windows' eyes; each row keeps its own choice.
-            if id >= D_CENTRE {
-                choose(window, D_CENTRE, D_CENTRE + 3, id);
-                if id != D_CENTRE {
-                    choose(window, D_DOWN, D_DOWN + 2, D_DOWN);
-                    choose(window, D_UP, D_UP + 2, D_UP);
-                }
-            } else {
-                let first = if id >= D_UP { D_UP } else { D_DOWN };
-                choose(window, first, first + 2, id);
-                if id != first {
-                    choose(window, D_CENTRE, D_CENTRE + 3, D_CENTRE);
+        (id, 0) if diagonal_tile(id).is_some() => {
+            let Some((row, kind)) = diagonal_tile(id) else { return 0 };
+            let mut kinds = state.diagonals.get();
+            kinds[row] = kind;
+            // A 중심선 and diagonals take each other's place.
+            if kind != 0 {
+                match row {
+                    2 => (kinds[0], kinds[1]) = (0, 0),
+                    _ => kinds[2] = 0,
                 }
             }
+            state.diagonals.set(kinds);
             state.diagonal_changed.set(true);
             repaint(window, &[D_PREVIEW]);
+            for control in CONTROLS.iter().filter(|control| diagonal_tile(control.id).is_some()) {
+                repaint(window, &[control.id]);
+            }
         }
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONTROLS, D_CENTRE, D_DOWN, D_UP, diagonal_paths, diagonal_tile};
+
+    #[test]
+    fn every_kind_of_diagonal_has_one_tile() {
+        for (first, count, row) in [(D_DOWN, 9, 0), (D_UP, 9, 1), (D_CENTRE, 4, 2)] {
+            let mut kinds: Vec<u8> = (first..first + count).map(|id| {
+                assert!(CONTROLS.iter().any(|control| control.id == id));
+                let (at, kind) = diagonal_tile(id).unwrap();
+                assert_eq!(at, row);
+                kind
+            }).collect();
+            kinds.sort_unstable();
+            assert_eq!(kinds, (0..count as u8).collect::<Vec<_>>());
+            assert_ne!(diagonal_tile(first + count).map(|(at, _)| at), Some(row));
+        }
+    }
+
+    #[test]
+    fn a_fan_leaves_the_corner_of_its_kind() {
+        let area = [0, 0, 100, 60];
+        assert!(diagonal_paths(0, 0, area).is_empty());
+        assert_eq!(diagonal_paths(0, 5, area), [vec![(0, 0), (100, 60)], vec![(0, 0), (50, 60)], vec![(0, 0), (100, 30)]]);
+        assert_eq!(diagonal_paths(0, 8, area), [vec![(0, 0), (100, 60)], vec![(100, 60), (50, 0)], vec![(100, 60), (0, 30)]]);
+        assert_eq!(diagonal_paths(1, 3, area), [vec![(100, 0), (0, 60)], vec![(100, 0), (50, 60)]]);
+        assert_eq!(diagonal_paths(1, 7, area), [vec![(100, 0), (0, 60)], vec![(0, 60), (100, 30)]]);
+        assert_eq!(diagonal_paths(1, 2, area), [vec![(100, 0), (83, 30), (17, 30), (0, 60)]]);
+        assert_eq!(diagonal_paths(2, 3, area).len(), 2);
+    }
 }

@@ -197,9 +197,24 @@ impl Preview {
                 || memo.tail.iter().any(|(later, end)| *later == paragraph && byte < *end)).map(|(memo, _)| memo.field_id)
         });
         let default = MemoPaint::chosen();
+        // The columns of the page's vertical body text, for the guide lines of memos over it.
+        let columns: Vec<_> = self.page().map_or(Vec::new(), |page| page.text.iter().filter(|run| run.effects.vertical != 0).map(|run| run.bounds).collect());
+        let ends = columns.iter().fold(None, |ends: Option<(f64, f64)>, bounds| {
+            let (top, bottom) = ends.unwrap_or((bounds.y, bounds.y));
+            Some((top.min(bounds.y), bottom.max(bounds.y + bounds.height)))
+        });
+        let level = |memo: &MemoView, boxes: &[PageBox]| {
+            let (word, (top, bottom)) = (*boxes.first()?, ends?);
+            let middle = (f64::from(word[0] + word[2] / 2.0), f64::from(word[1] + word[3] / 2.0));
+            let over_column = columns.iter().any(|bounds| {
+                (bounds.x..=bounds.x + bounds.width).contains(&middle.0) && (bounds.y..=bounds.y + bounds.height).contains(&middle.1)
+            });
+            (over_column && matches!(memo.place.paragraph, CommentParagraph::Body(_)))
+                .then(|| crate::memo_boxes::margin_level(word, (top as f32, bottom as f32)))
+        };
         AnnotationMarks {
             memos: shown.memos.iter().filter(|_| memos).map(|(memo, boxes)| MemoMark {
-                field: memo.field_id, boxes: boxes.clone(), text: memo.text.clone(),
+                field: memo.field_id, boxes: boxes.clone(), level: level(memo, boxes), text: memo.text.clone(),
                 paint: memo.shape.as_ref().map_or(default, MemoPaint::of_shape), chosen: chosen == Some(memo.field_id),
                 typed: TYPED_MEMO.get() == Some(memo.field_id),
             }).collect(),

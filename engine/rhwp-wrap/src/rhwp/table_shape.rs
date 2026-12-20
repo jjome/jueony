@@ -870,7 +870,7 @@ impl Shape {
 }
 
 /// Puts the table's offsets and size into the control bytes the HWP writer reuses.
-fn store_common(table: &mut Table) {
+pub(super) fn store_common(table: &mut Table) {
     let common = &table.common;
     for (range, value) in [
         (4..8, common.vertical_offset), (8..12, common.horizontal_offset), (12..16, common.width), (16..20, common.height),

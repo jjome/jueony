@@ -7,7 +7,7 @@ use ::rhwp::model::paragraph::Paragraph;
 use ::rhwp::model::style::{BorderFill, BorderLine, BorderLineType};
 use ::rhwp::model::table::{Cell, Table, TablePageBreak};
 
-use super::table_shape::{is_blank, turn_margins, Shape, X, Y};
+use super::table_shape::{is_blank, store_common, turn_margins, Shape, X, Y};
 use super::{EngineDocument, TableFlip};
 use crate::{BodyParagraph, CellParagraph, CellTextPosition, EditDocumentError, NestedTableOwner, PageLength, TableAddress, TextPosition};
 
@@ -232,10 +232,7 @@ impl EngineDocument {
                     if mirror_columns {
                         turned.borders.swap(0, 1);
                     }
-                    if mirror_rows != mirror_columns {
-                        let (slash, back) = ((turned.attr >> 2) & 7, (turned.attr >> 5) & 7);
-                        turned.attr = (turned.attr & !0x00FC) | (back << 2) | (slash << 5);
-                    }
+                    turned.attr = turned_diagonals(fill.attr, turn, mirror_rows, mirror_columns);
                     if turned != *fill {
                         piece.cell.border_fill_id = border_id(fills, &mut made, turned).ok_or(UnsupportedContent)?;
                     }
@@ -343,6 +340,14 @@ impl EngineDocument {
         }
         let (mut next, reflow) = shape.write(table).ok_or(UnsupportedContent)?;
         next.padding = padding;
+        // In a vertical section the table hangs from its right side: what its left side moves by
+        // says nothing, and its top side moves it down the column (Hangul 2024, 12-21).
+        if owners.is_empty() && !next.common.treat_as_char && self.core.document().sections[section].section_def.page_def.writing != 0 {
+            let down = (next.common.vertical_offset as i32).saturating_sub(table.common.vertical_offset as i32);
+            next.common.horizontal_offset = (table.common.horizontal_offset as i32).saturating_add(down) as u32;
+            next.common.vertical_offset = table.common.vertical_offset;
+            store_common(&mut next);
+        }
         let (first, last) = shape.chosen_cells().unwrap_or(((0, 0), (0, 0)));
         let splits = owners.is_empty() && next.page_break != TablePageBreak::None && !next.common.treat_as_char;
         self.atomic_edit(|core| {
@@ -420,5 +425,56 @@ impl EngineDocument {
         }
         self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
         result
+    }
+}
+
+/// The diagonals in a border/fill's `attr` after its cell is turned about ＼ and then mirrored. A
+/// fan keeps reaching the sides it reached.
+fn turned_diagonals(attr: u16, turn: bool, mirror_rows: bool, mirror_columns: bool) -> u16 {
+    const CENTRE_LINE: u16 = 1 << 13;
+    if attr & CENTRE_LINE != 0 {
+        return attr;
+    }
+    // The lines (below, middle, beside), whether bent and whether from the lower corner. Jueony
+    // used to write a bent ＼ in bit 10.
+    let mut slash = ((attr >> 2) & 7, attr & (1 << 8) != 0, attr & (1 << 11) != 0);
+    let mut back = ((attr >> 5) & 7, attr & (0b11 << 9) != 0, attr & (1 << 12) != 0);
+    if turn {
+        for line in [&mut slash, &mut back] {
+            line.0 = (line.0 & 0b010) | (line.0 & 1) << 2 | line.0 >> 2;
+        }
+        slash.2 = !slash.2;
+    }
+    if mirror_rows {
+        std::mem::swap(&mut slash, &mut back);
+        (slash.2, back.2) = (!slash.2, !back.2);
+    }
+    if mirror_columns {
+        std::mem::swap(&mut slash, &mut back);
+    }
+    let bits = |(lines, bent, lower): (u16, bool, bool), shape: u16, bent_bit: u16, lower_bit: u16| {
+        // Only a fan has a corner of its own.
+        lines << shape | u16::from(bent) << bent_bit | u16::from(lower && lines & 0b101 != 0) << lower_bit
+    };
+    (attr & !0x1FFC) | bits(slash, 2, 8, 11) | bits(back, 5, 9, 12)
+}
+
+#[cfg(test)]
+mod diagonal_tests {
+    use super::turned_diagonals;
+
+    #[test]
+    fn fans_turn_with_their_cell() {
+        // ＼ from the upper left to the cells below.
+        let below = 0b011 << 5;
+        assert_eq!(turned_diagonals(below, true, false, false), 0b110 << 5);
+        assert_eq!(turned_diagonals(below, false, false, true), 0b011 << 2);
+        assert_eq!(turned_diagonals(below, false, true, false), 0b011 << 2 | 1 << 11);
+        assert_eq!(turned_diagonals(below, false, true, true), 0b011 << 5 | 1 << 12);
+        // Plain and bent ones only change sides.
+        assert_eq!(turned_diagonals(0b010 << 5 | 1 << 9, false, true, false), 0b010 << 2 | 1 << 8);
+        assert_eq!(turned_diagonals(0b010 << 2, true, false, false), 0b010 << 2);
+        let centre = 1 << 13 | 3 << 8;
+        assert_eq!(turned_diagonals(centre, true, true, false), centre);
     }
 }

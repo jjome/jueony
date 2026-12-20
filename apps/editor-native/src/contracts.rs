@@ -610,6 +610,14 @@ pub(crate) trait DocumentEngine {
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
 
+    /// The body paragraphs 찾기 looks in; also those that hold objects beside their text.
+    fn searchable_body_paragraphs<'a>(
+        &self,
+        document: &'a Self::Document,
+    ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
+        self.editable_body_paragraphs(document)
+    }
+
     fn editable_body_addresses_in_section<'a>(
         &self, document: &'a Self::Document, section: usize,
     ) -> impl Iterator<Item = Paragraph> + 'a {

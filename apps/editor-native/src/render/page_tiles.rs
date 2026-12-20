@@ -17,7 +17,7 @@ pub(crate) struct TilePage {
     pub(crate) body_gutter: (f32, u8),
     pub(crate) paragraph_marks: Vec<[f32; 3]>,
     pub(crate) quick_marks: Vec<([f32; 3], char)>,
-    pub(crate) field_guides: Vec<([f32; 3], String)>,
+    pub(crate) field_guides: Vec<crate::memo_boxes::FieldGuide>,
     pub(crate) memos: crate::memo_boxes::AnnotationMarks,
     pub(crate) form_marks: Vec<([f32; 4], u8, String, bool)>,
     pub(crate) control_marks: Vec<([f32; 3], String)>,

@@ -79,6 +79,17 @@ pub(crate) struct OpenDocument<D, C> {
     pub(crate) edit_policy: Option<(Option<std::path::PathBuf>, std::path::PathBuf)>,
 }
 
+/// Replaces `changes`, given last first so that the places before them stand, and counts those
+/// made. A match the engine cannot rewrite, such as one that covers an object, is left alone.
+fn replace_each<'a, E: DocumentEngine>(
+    engine: &E, document: &mut E::Document, changes: impl Iterator<Item = (&'a TextRange, &'a str)>,
+) -> usize {
+    changes.filter(|(range, text)| {
+        engine.paragraph(document, range.paragraph).ok().and_then(|old| old.get(range.bytes.clone())) != Some(*text)
+            && engine.replace(document, (*range).clone(), text).is_ok()
+    }).count()
+}
+
 impl<D, C> OpenDocument<D, C> {
     #[cfg(windows)]
     pub(crate) fn seal_content(&mut self) {
@@ -905,7 +916,7 @@ impl<E: DocumentEngine> Editing<E> {
         if needle.is_empty() {
             return Err(DocumentError::InvalidRange);
         }
-        let ranges = self.engine.editable_body_paragraphs(&document.document)
+        let ranges = self.engine.searchable_body_paragraphs(&document.document)
             .flat_map(|(paragraph, text)| crate::search::search_matches(text, needle).into_iter().map(move |bytes| {
                 TextRange { paragraph, bytes }
             }));
@@ -946,15 +957,26 @@ impl<E: DocumentEngine> Editing<E> {
                 let (bytes, text) = crate::search::particle_corrected(text, range.bytes.clone(), replacement);
                 corrected.push((TextRange { paragraph: range.paragraph, bytes }, text));
             }
-            let replaced = corrected.len();
-            let requests = corrected.iter()
-                .map(|(range, text)| ReplaceText { version, range: range.clone(), replacement: text })
-                .collect();
-            let next = self.replace_batch(document, version, requests)?;
-            return Ok(BodyReplacementReceipt { version: next, replaced: if next == version { 0 } else { replaced } });
+            let (next, replaced) = self.record_optional_change(document, |engine, document| {
+                let count = replace_each(engine, document, corrected.iter().map(|(range, text)| (range, text.as_str())).rev());
+                Ok((count, count != 0))
+            })?;
+            if replaced == corrected.len() {
+                document.describe_edit(version, corrected.iter().rev().map(|(range, text)| crate::TextChange::in_paragraph(
+                    DocumentSourceLocation::Body(range.paragraph), range.bytes.clone(), text.len(),
+                )).collect());
+            }
+            return Ok(BodyReplacementReceipt { version: next, replaced });
+        }
+        if replacement.chars().any(char::is_control) {
+            return Err(DocumentError::Unsupported);
         }
         let (next, replaced) = self.record_optional_change(document, |engine, document| {
-            let count = engine.replace_body_ranges(document, &found.ranges, replacement)?;
+            // The plain paragraphs go in one edit; a match beside an object goes on its own.
+            let plain: std::collections::HashSet<_> = engine.editable_body_paragraphs(document).map(|(at, _)| (at.section, at.index)).collect();
+            let (together, alone): (Vec<_>, Vec<_>) = found.ranges.iter().cloned().partition(|range| plain.contains(&(range.paragraph.section, range.paragraph.index)));
+            let count = engine.replace_body_ranges(document, &together, replacement)?
+                + replace_each(engine, document, alone.iter().map(|range| (range, replacement)).rev());
             Ok((count, count != 0))
         })?;
         if replaced == found.ranges.len() {

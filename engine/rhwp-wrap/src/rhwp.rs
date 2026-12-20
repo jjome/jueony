@@ -330,6 +330,17 @@ impl EngineDocument {
         (0..self.core.document().sections.len()).flat_map(|section| self.editable_body_paragraphs_in_section(section))
     }
 
+    /// The body paragraphs 찾기 looks in: also those that hold objects beside their text.
+    pub(super) fn searchable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.core.document().sections.iter().enumerate().flat_map(move |(section, body)| {
+            body.paragraphs.iter().enumerate().filter_map(move |(paragraph, source)| {
+                let at = BodyParagraph { section, paragraph };
+                (supports_plain_body_edit(source) || body_objects::with_objects(&self.core, at).is_ok())
+                    .then_some(EditableBodyParagraph { paragraph: at, text: source.text.as_str() })
+            })
+        })
+    }
+
     pub(super) fn single_section_body_edge(&self, end: bool) -> Option<TextPosition> {
         if self.core.document().sections.len() != 1 {
             return None;

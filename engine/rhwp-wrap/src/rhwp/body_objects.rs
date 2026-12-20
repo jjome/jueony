@@ -79,6 +79,9 @@ impl EngineDocument {
             .any(|(control, place)| !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)) && start < place && place < end);
         let on_field = paragraph.field_ranges.iter().any(|field| if replacement.is_empty() {
             start < field.end_char_idx && end > field.start_char_idx
+        } else if count > 1 {
+            // New text goes in among the old, so only a field that ends or starts inside matters.
+            [field.start_char_idx, field.end_char_idx].iter().any(|edge| start < *edge && *edge < end)
         } else {
             start <= field.end_char_idx && end >= field.start_char_idx
         });
@@ -91,13 +94,33 @@ impl EngineDocument {
         }
         let after = after_objects(paragraph, start);
         let controls = kept(paragraph);
+        // What stood before the old text stays before the new, and what stood after it after.
+        let added = replacement.chars().count();
+        let moved = move |place: usize| if place >= end && end > start { place + added - count } else { place };
+        let places: Vec<usize> = paragraph.control_text_positions().into_iter().map(moved).collect();
+        let fields: Vec<_> = paragraph.field_ranges.iter().map(|field| (moved(field.start_char_idx), moved(field.end_char_idx))).collect();
+        let replaces = count > 0 && added > 0;
         let mut expected = paragraph.text.clone();
         expected.replace_range(range.bytes, replacement);
         let apply = |core: &mut DocumentCore| {
-            if count > 0 {
+            if replaces {
+                // First the new text, after the first old letter whose look it takes, then the old goes.
+                let into = start + usize::from(count > 1);
+                core.insert_text_at_caret_native(target.section, target.paragraph, into, true, replacement).map_err(|_| EditFailed)?;
+                let (rest, first) = if count > 1 { (count - 1, 1) } else { (1, 0) };
+                core.delete_text_native(target.section, target.paragraph, into + added, rest).map_err(|_| EditFailed)?;
+                if first > 0 {
+                    core.delete_text_native(target.section, target.paragraph, start, first).map_err(|_| EditFailed)?;
+                }
+                let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+                if paragraph.control_text_positions() != places
+                    || !paragraph.field_ranges.iter().map(|field| (field.start_char_idx, field.end_char_idx)).eq(fields.iter().copied())
+                {
+                    return Err(EditFailed);
+                }
+            } else if count > 0 {
                 core.delete_text_native(target.section, target.paragraph, start, count).map_err(|_| EditFailed)?;
-            }
-            if !replacement.is_empty() {
+            } else {
                 core.insert_text_at_caret_native(target.section, target.paragraph, start, after, replacement).map_err(|_| EditFailed)?;
             }
             let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;

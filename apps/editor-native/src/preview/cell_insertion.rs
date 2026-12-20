@@ -73,6 +73,35 @@ impl Preview {
         }))
     }
 
+    /// The cell paragraph the caret is in, its text and the block in it (empty at the caret).
+    pub(crate) fn cell_text_at_caret(&self) -> Option<(ConversionPlace, String, std::ops::Range<usize>)> {
+        let (span, bytes) = match self.story_format_target()? {
+            FormatTarget::Cell(CellConversionSpan::Text(mut range)) => {
+                let bytes = range.bytes.clone();
+                range.bytes.start = 0;
+                (CellConversionSpan::Text(range), bytes)
+            }
+            FormatTarget::Cell(CellConversionSpan::NestedText { address, bytes }) => {
+                (CellConversionSpan::NestedText { address, bytes: 0..bytes.end }, bytes)
+            }
+            _ => return None,
+        };
+        let scope = jueony_editor_native::ConversionScope::Cell(span);
+        let first = self.editor.conversion_paragraphs(self.version, &scope).ok()?.into_iter().next()?;
+        Some((first.place, first.text, bytes))
+    }
+
+    /// Puts `text` in place of `bytes` of a paragraph [`Self::cell_text_at_caret`] gave, with the
+    /// caret after it, as one undo step.
+    pub(crate) fn replace_at_cell_caret(&mut self, place: ConversionPlace, bytes: std::ops::Range<usize>, text: String) -> Result<(), DocumentError> {
+        let after = bytes.start + text.len();
+        let change = jueony_editor_native::StoryCharacterReplacement { place, bytes, text };
+        let version = self.editor.replace_story_characters(self.version, &[change])?;
+        self.cancel_pending_input();
+        self.show_cell_caret(version, after);
+        Ok(())
+    }
+
     /// Shows `version` with the caret at `byte` of the cell paragraph it is in.
     fn show_cell_caret(&mut self, version: DocumentVersion, byte: usize) {
         if let Some((path, cell, paragraph)) = self.active_cell_view().and_then(|view| match view.location {

@@ -196,7 +196,7 @@ fn native_six_alignments_survive_hwp_and_hwpx_and_keep_other_text_and_styles() {
 }
 
 #[test]
-fn repeat_missing_and_table_anchors_are_non_destructive() {
+fn repeats_and_missing_paragraphs_change_nothing_and_a_table_paragraph_keeps_its_table() {
     let mut original = sample();
     original.apply(DocumentEdit::InsertTable {
         at: TextPosition { paragraph: SECOND, byte: SECOND_TEXT.len() }, rows: 1, columns: 1,
@@ -210,11 +210,14 @@ fn repeat_missing_and_table_anchors_are_non_destructive() {
         let before = document.encode(format).unwrap();
         let same = document.body_paragraph_alignment(FIRST).unwrap();
         assert!(!document.set_body_paragraph_alignment(FIRST, same).unwrap().changed);
-        assert_eq!(document.body_paragraph_alignment(anchor), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(document.set_body_paragraph_alignment(anchor, ParagraphAlignment::Center), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(document.body_paragraph_alignment(missing), Err(EditDocumentError::ParagraphNotFound));
         assert_eq!(document.set_body_paragraph_alignment(missing, ParagraphAlignment::Center), Err(EditDocumentError::ParagraphNotFound));
         assert!(document.encode(format).unwrap() == before, "{format:?} encoding changed after a rejected edit");
+        // A table's paragraph is aligned as any other, as in Hangul.
+        assert!(document.set_body_paragraph_alignment(anchor, ParagraphAlignment::Center).unwrap().changed);
+        let again = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(again.body_paragraph_alignment(anchor), Ok(ParagraphAlignment::Center));
+        assert_eq!(again.tables_in_paragraph(anchor).unwrap().len(), 1);
     }
 }
 

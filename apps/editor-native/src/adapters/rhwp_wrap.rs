@@ -5744,6 +5744,13 @@ impl DocumentEngine for RhwpWrap {
         ))
     }
 
+    fn searchable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
+        document.searchable_body_paragraphs().map(|entry| (
+            Paragraph { section: entry.paragraph.section, index: entry.paragraph.paragraph },
+            entry.text,
+        ))
+    }
+
     fn editable_body_addresses_in_section<'a>(
         &self, document: &'a Document, section: usize,
     ) -> impl Iterator<Item = Paragraph> + 'a {

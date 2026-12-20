@@ -2966,6 +2966,12 @@ impl Document {
         self.inner.editable_body_paragraphs()
     }
 
+    /// The body paragraphs with text to look in, in document order: the plain ones and those that
+    /// hold objects beside their text.
+    pub fn searchable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.inner.searchable_body_paragraphs()
+    }
+
     pub fn editable_body_paragraphs_in_section(&self, section: usize) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
         self.inner.editable_body_paragraphs_in_section(section)
     }

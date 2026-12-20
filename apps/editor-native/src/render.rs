@@ -170,7 +170,7 @@ pub struct Renderer {
     /// 쉬운 책갈피: where each marked paragraph starts (x, y, height in page DIPs) and its key.
     quick_marks: Vec<([f32; 3], char)>,
     /// Empty 누름틀 prompts (x, y, height in page DIPs, text), drawn in red as Hangul does.
-    field_guides: Vec<([f32; 3], String)>,
+    field_guides: Vec<crate::memo_boxes::FieldGuide>,
     /// Memos (anchor x, y, height in page DIPs, text) drawn in the right margin.
     memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
@@ -282,7 +282,7 @@ impl Renderer {
     }
 
     /// Sets the empty 누름틀 prompts to draw on the shown page.
-    pub fn set_field_guides(&mut self, guides: Vec<([f32; 3], String)>) {
+    pub fn set_field_guides(&mut self, guides: Vec<crate::memo_boxes::FieldGuide>) {
         self.field_guides = guides;
     }
 
@@ -409,7 +409,7 @@ struct Surface {
     body_gutter: (f32, u8),
     paragraph_marks: Vec<[f32; 3]>,
     quick_marks: Vec<([f32; 3], char)>,
-    field_guides: Vec<([f32; 3], String)>,
+    field_guides: Vec<crate::memo_boxes::FieldGuide>,
     memos: crate::memo_boxes::AnnotationMarks,
     form_marks: Vec<([f32; 4], u8, String, bool)>,
     control_marks: Vec<([f32; 3], String)>,
@@ -845,19 +845,23 @@ impl Surface {
                 if !self.field_guides.is_empty() {
                     // An empty 누름틀 shows its prompt in red until something is typed in it.
                     self.paper.SetColor(&rgb(220, 40, 40));
-                    for ([x, y, height], guide) in &self.field_guides {
-                        let text: Vec<u16> = guide.encode_utf16().collect();
-                        let left = paper.left + x * page.zoom;
-                        let top = paper.top + y * page.zoom;
-                        let bounds = D2D_RECT_F { left, top, right: paper.right, bottom: top + height * page.zoom };
-                        self.target.DrawText(&text, status_format, &bounds, &self.paper,
-                            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
+                    for guide in &self.field_guides {
+                        let text: Vec<u16> = guide.text.replace(['\r', '\n'], " ").encode_utf16().collect();
+                        let left = paper.left + guide.x * page.zoom;
+                        let family = if guide.family.is_empty() { "Segoe UI" } else { &guide.family };
+                        let layout = formats.layout(&text, family, (guide.size * page.zoom).max(1.0),
+                            (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL), ((paper.right - left).max(1.0), (paper.bottom - paper.top).max(1.0)))?;
+                        let mut line = [DWRITE_LINE_METRICS::default()];
+                        let mut count = 0;
+                        layout.GetLineMetrics(Some(&mut line), &mut count)?;
+                        let top = paper.top + guide.baseline * page.zoom - line[0].baseline;
+                        self.target.DrawTextLayout(Vector2::new(left, top), &layout, &self.paper, windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP);
                     }
                     self.paper.SetColor(&rgb(255, 255, 255));
                 }
                 if !self.form_marks.is_empty() {
-                    // 양식 개체, drawn as plain Windows controls as Hangul shows them.
+                    // 양식 개체, drawn as plain Windows controls as Hangul shows them, their text at the page's zoom.
+                    let label_format = &formats.label(12.0 * page.zoom)?;
                     let line = |target: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget, brush: &ID2D1SolidColorBrush, from: (f32, f32), to: (f32, f32), width: f32| unsafe {
                         target.DrawLine(
                             windows_numerics::Vector2 { X: from.0, Y: from.1 },
@@ -872,10 +876,10 @@ impl Surface {
                         };
                         let middle = (bounds.top + bounds.bottom) / 2.0;
                         let mark = ((bounds.bottom - bounds.top) * 0.62).min(13.0 * page.zoom);
-                        let mut text_left = bounds.left + 4.0;
-                        let mut text_right = bounds.right - 4.0;
+                        let mut text_left = bounds.left + 4.0 * page.zoom;
+                        let mut text_right = bounds.right - 4.0 * page.zoom;
                         if matches!(kind, 5 | 6) {
-                            crate::form_list_draw::draw(&self.target, &self.paper, status_format, &bounds, page.zoom, *kind, label);
+                            crate::form_list_draw::draw(&self.target, &self.paper, label_format, &bounds, page.zoom, *kind, label);
                             continue;
                         }
                         match kind {
@@ -894,7 +898,7 @@ impl Surface {
                                 line(&self.target, &self.paper, (left + 1.0, bottom - 1.5), (right - 1.0, bottom - 1.5), 1.0);
                                 line(&self.target, &self.paper, (right - 1.5, top + 1.0), (right - 1.5, bottom - 1.0), 1.0);
                                 // Centre the caption by its rough width.
-                                let estimate = label.chars().map(|c| if c.is_ascii() { 6.5 } else { 12.0 }).sum::<f32>();
+                                let estimate = label.chars().map(|c| if c.is_ascii() { 6.5 } else { 12.0 }).sum::<f32>() * page.zoom;
                                 text_left = ((bounds.left + bounds.right) / 2.0 - estimate / 2.0).max(bounds.left + 2.0);
                             }
                             1 | 3 => {
@@ -921,7 +925,7 @@ impl Surface {
                                         self.target.FillEllipse(&dot, &self.paper);
                                     }
                                 }
-                                text_left = left + mark + 4.0;
+                                text_left = left + mark + 4.0 * page.zoom;
                             }
                             100..=120 => {
                                 // 교정 부호, in red as Hangul draws them round or beside the text.
@@ -946,7 +950,7 @@ impl Surface {
                                         crate::proof_marks::ProofShape::Text([left, top, right, bottom], text) => {
                                             let wide: Vec<u16> = text.encode_utf16().collect();
                                             let area = D2D_RECT_F { left, top, right, bottom };
-                                            self.target.DrawText(&wide, status_format, &area, &self.paper,
+                                            self.target.DrawText(&wide, label_format, &area, &self.paper,
                                                 windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
                                                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                                         }
@@ -991,8 +995,8 @@ impl Surface {
                             let placeholder = matches!(kind, 2 | 4) && *checked;
                             self.paper.SetColor(&if placeholder { rgb(230, 30, 30) } else { rgb(0, 0, 0) });
                             let wide: Vec<u16> = label.encode_utf16().collect();
-                            let area = D2D_RECT_F { left: text_left, top: middle - 8.0, right: text_right.max(text_left + 1.0), bottom: middle + 9.0 };
-                            self.target.DrawText(&wide, status_format, &area, &self.paper,
+                            let area = D2D_RECT_F { left: text_left, top: middle - 8.0 * page.zoom, right: text_right.max(text_left + 1.0), bottom: middle + 9.0 * page.zoom };
+                            self.target.DrawText(&wide, label_format, &area, &self.paper,
                                 windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
                                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL);
                         }
@@ -1486,7 +1490,10 @@ impl Surface {
                     }
                 }
                 object_overlay::draw_grid(&self.target, &self.paper, &page, body_margins, true);
-                object_overlay::draw(&self.target, &self.paper, &page);
+                // Only the edited page: the overlay's places are its own.
+                if self.pass.own_sheet.is_none() {
+                    object_overlay::draw(&self.target, &self.paper, &page);
+                }
                 self.target.SetTransform(&view);
                 self.target.PopAxisAlignedClip();
                 let (memo_left, note_left) = crate::memo_boxes::columns(

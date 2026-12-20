@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
 };
 use windows::core::{Interface, PCWSTR, Result, w};
@@ -137,6 +137,18 @@ impl TextFormats {
         #[cfg(test)]
         { self.layouts += 1; }
         Ok(layout)
+    }
+
+    /// The plain format of labels that belong to the page (양식 개체, 조판 부호), at its zoom.
+    pub(super) fn label(&self, size: f32) -> Result<IDWriteTextFormat> {
+        unsafe {
+            let format = self.factory.CreateTextFormat(
+                w!("Segoe UI"), None::<&IDWriteFontCollection>, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, size.max(1.0), w!("ko-KR"),
+            )?;
+            format.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            Ok(format)
+        }
     }
 
     fn format(&mut self, family: &str, style: FontStyle) -> Result<IDWriteTextFormat> {

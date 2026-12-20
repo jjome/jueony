@@ -91,6 +91,17 @@ impl AnnotationMarks {
     }
 }
 
+/// An empty 누름틀's prompt on a page, in page DIPs: where it starts, its line's baseline, and the
+/// look of the text beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FieldGuide {
+    pub(crate) x: f32,
+    pub(crate) baseline: f32,
+    pub(crate) size: f32,
+    pub(crate) family: String,
+    pub(crate) text: String,
+}
+
 /// What [`draw`] puts over and beside a page.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AnnotationMarks {

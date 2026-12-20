@@ -1331,6 +1331,31 @@ impl WindowState {
             }
             return;
         }
+        // In a table cell: the word or syllable at the caret there, or the block.
+        let cell = self.preview.borrow().cell_text_at_caret();
+        if let Some((place, text, selected)) = cell {
+            let target = crate::edit_box_conversion::hanja_target(&text, selected, &words);
+            let bytes = target.as_ref().map(|target| target.bytes());
+            self.file_prompt.set(true);
+            let replacement = if target.is_none() {
+                crate::hanja_dialog::report_nothing_to_convert(hwnd);
+                None
+            } else {
+                crate::edit_box_conversion::choose_hanja_replacement(hwnd, target)
+            };
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let (Some(bytes), Some(replacement)) = (bytes, replacement) else { return };
+            let result = self.preview.borrow_mut().replace_at_cell_caret(place, bytes, replacement);
+            match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "이 위치의 글자는 한자로 바꿀 수 없습니다."),
+            }
+            return;
+        }
         {
             let found = {
                 let preview = self.preview.borrow();

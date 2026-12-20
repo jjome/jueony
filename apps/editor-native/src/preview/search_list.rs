@@ -183,18 +183,18 @@ impl Preview {
         Some((TextRange { paragraph, bytes: start..end }, hangul, written))
     }
 
-    /// A Hanja dictionary word ending at the caret (two syllables or more, no block): its range, the
+    /// A Hanja dictionary word ending at the caret or making up the block (two syllables or more): its range, the
     /// Hangul word and the Hanja words the dictionary lists for it.
     pub(crate) fn hanja_dictionary_target(&self) -> Option<(TextRange, String, Vec<String>)> {
-        if self.cell_focus.is_some() || self.active_cell_view().is_some()
-            || self.selected_bytes().ok()?.is_some_and(|bytes| !bytes.is_empty())
-        {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() {
             return None;
         }
         let paragraph = self.caret.paragraph;
         let text = self.editor.paragraph(self.version, paragraph).ok()?;
-        let end = self.caret.byte;
-        let (length, hangul, written) = crate::hanja_dictionary::word_ending(text.get(..end)?)?;
+        let block = self.selected_bytes().ok()?.filter(|bytes| !bytes.is_empty());
+        let end = block.as_ref().map_or(self.caret.byte, |bytes| bytes.end);
+        let before = text.get(block.as_ref().map_or(0, |bytes| bytes.start)..end)?;
+        let (length, hangul, written) = crate::hanja_dictionary::word_ending(before).filter(|(length, _, _)| block.is_none() || *length == before.len())?;
         let written = written.iter().map(|word| (*word).to_owned()).collect();
         Some((TextRange { paragraph, bytes: end - length..end }, hangul.to_owned(), written))
     }
@@ -1691,12 +1691,25 @@ impl Preview {
     }
 
     /// Empty 누름틀 on the shown page with their prompt text, placed at the field's caret.
-    pub(crate) fn field_guide_marks(&self) -> Vec<([f32; 3], String)> {
-        let Some(shown) = self.page().map(|page| page.index) else { return Vec::new() };
+    pub(crate) fn field_guide_marks(&self) -> Vec<crate::memo_boxes::FieldGuide> {
+        let Some(page) = self.page() else { return Vec::new() };
         let Ok(guides) = self.editor.empty_field_guides(self.version) else { return Vec::new() };
         guides.into_iter().filter_map(|(at, guide)| {
             let rect = self.editor.caret_rect(self.version, at).ok()?;
-            (rect.page_index == shown).then(|| ([rect.x as f32, rect.y as f32, rect.height as f32], guide))
+            if rect.page_index != page.index {
+                return None;
+            }
+            // It looks like the text next to it on its line.
+            let beside = page.text.iter().filter(|run| run.baseline_y > rect.y && run.baseline_y <= rect.y + rect.height * 1.1)
+                .min_by(|left, right| {
+                    let away = |run: &jueony_editor_native::PageTextRun| (run.bounds.x + run.bounds.width - rect.x).abs().min((run.bounds.x - rect.x).abs());
+                    away(left).total_cmp(&away(right))
+                });
+            let (baseline, size, family) = beside.map_or_else(
+                || (rect.y + rect.height * 0.85, rect.height * 0.8, String::new()),
+                |run| (run.baseline_y, run.font_size, run.font_family.clone()),
+            );
+            Some(crate::memo_boxes::FieldGuide { x: rect.x as f32, baseline: baseline as f32, size: size as f32, family, text: guide })
         }).collect()
     }
 

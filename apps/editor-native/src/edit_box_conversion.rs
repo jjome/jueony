@@ -241,8 +241,8 @@ impl HanjaTarget {
 
 /// F9 in `text` with the block `selected` (bytes; empty for the caret), as in the body
 /// (`Preview::hanja_word_target`, `hanja_dictionary_target` and `hanja_target`): a registered word
-/// ending at the caret or making up the block, then (without a block) a dictionary word ending at
-/// the caret, then a block of one Hangul syllable or the syllable before the caret, when it has
+/// ending at the caret or making up the block, then a dictionary word ending at the caret or making
+/// up the block, then a block of one Hangul syllable or the syllable before the caret, when it has
 /// Hanja. None when there is nothing to convert, which Hangul reports in an error box.
 pub(crate) fn hanja_target(text: &str, selected: std::ops::Range<usize>, words: &crate::hanja_words::HanjaWords) -> Option<HanjaTarget> {
     let block = !selected.is_empty();
@@ -250,11 +250,11 @@ pub(crate) fn hanja_target(text: &str, selected: std::ops::Range<usize>, words: 
     let end = selected.end;
     let user = words.word_ending(before).map(|(length, hangul, written)| (end - length..end, hangul, written))
         .filter(|(bytes, _, _)| !block || bytes.start == selected.start);
-    let dictionary = if block { None } else {
-        crate::hanja_dictionary::word_ending(before).map(|(length, hangul, written)| {
+    let reach = if block { text.get(selected.clone())? } else { before };
+    let dictionary = crate::hanja_dictionary::word_ending(reach).filter(|(length, _, _)| !block || *length == reach.len())
+        .map(|(length, hangul, written)| {
             (end - length..end, hangul.to_owned(), written.iter().map(|word| (*word).to_owned()).collect())
-        })
-    };
+        });
     if let Some((bytes, hangul, written)) = crate::hanja_dialog::merged_word_target(user, dictionary) {
         return Some(HanjaTarget::Word { bytes, hangul, written });
     }
@@ -635,8 +635,10 @@ mod tests {
         let han = text.find("한 ").unwrap();
         assert_eq!(hanja_target(text, caret(han + "한".len()), &none), Some(HanjaTarget::Syllable { bytes: han..han + "한".len(), syllable: '한' }));
         assert_eq!(hanja_target(text, han..han + "한".len(), &none), Some(HanjaTarget::Syllable { bytes: han..han + "한".len(), syllable: '한' }));
-        // A block of a word is not a dictionary word; nothing to convert after Latin letters or a blank.
-        assert_eq!(hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &none), None);
+        // A block of a dictionary word is that word, one of more than it is none.
+        assert!(matches!(hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &none), Some(HanjaTarget::Word { .. })));
+        assert_eq!(hanja_target(text, 0..end_of("대한민국"), &none), None);
+        // Nothing to convert after Latin letters or a blank.
         assert_eq!(hanja_target(text, caret(text.len()), &none), None);
         assert_eq!(hanja_target(text, caret(end_of("머리 ")), &none), None);
         assert_eq!(hanja_target(text, caret(0), &none), None);
@@ -645,7 +647,8 @@ mod tests {
         let registered = Some(HanjaTarget::Word { bytes: end_of("대한")..end_of("대한민국"), hangul: "민국".into(), written: vec!["民國".into()] });
         assert_eq!(hanja_target(text, end_of("대한")..end_of("대한민국"), &words), registered);
         assert_eq!(hanja_target(text, caret(end_of("대한민국")), &words), registered, "the user's word before the dictionary's, as in the body");
-        assert_eq!(hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &words), None, "the block is not the registered word");
+        let Some(HanjaTarget::Word { written, .. }) = hanja_target(text, text.find("대한민국").unwrap()..end_of("대한민국"), &words) else { panic!() };
+        assert!(written.iter().any(|word| word == "大韓民國"), "the block is the dictionary's word, not the registered one");
         // A cut character is no target.
         assert_eq!(hanja_target(text, caret(1), &none), None);
     }

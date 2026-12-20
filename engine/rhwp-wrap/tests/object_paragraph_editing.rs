@@ -336,3 +336,43 @@ fn pasted_notes_are_numbered_again() {
     let marks: String = document.layout(PageRange(0..1)).unwrap().pages[0].text.iter().map(|run| run.text.as_str()).collect();
     assert!(marks.contains("1)") && marks.contains("2)"), "{marks}");
 }
+
+/// A word put in place of one beside an object leaves the object where it stood: a note's number
+/// stays after the word, and a memo stays over it.
+#[test]
+fn a_word_replaced_beside_an_object_keeps_its_place() {
+    let origin = source();
+    let (texts, counts) = content(&origin);
+    let mut refused = Vec::new();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = origin.encode(format).unwrap();
+        for index in 0..7 {
+            let length = texts[index].len();
+            let letter = texts[index].chars().next().unwrap().len_utf8();
+            for (range, new) in [(0..length, "새로운 말"), (0..length, "새"), (0..letter, "처음"), (letter..length, "나중")] {
+                let what = format!("{format:?} {} {range:?} {new}", NAMES[index]);
+                let mut document = open_document(&bytes).unwrap();
+                let edit = DocumentEdit::ReplaceText { range: TextRange { paragraph: paragraph(index), bytes: range.clone() }, replacement: new };
+                if let Err(error) = document.apply(edit) {
+                    refused.push(format!("{what}: {error:?}"));
+                    assert_eq!(content(&document).0, texts, "{what}");
+                    continue;
+                }
+                let mut text = texts[index].clone();
+                text.replace_range(range, new);
+                let (now, kept) = content(&document);
+                assert_eq!((&now[index], kept), (&text, counts), "{what}");
+                stays_in_files(&document, &what);
+                if matches!(index, 2 | 3) {
+                    let page = &document.layout(PageRange(0..1)).unwrap().pages[0];
+                    let y = document.caret_rect(at(index, 0)).unwrap().y;
+                    let mark = page.note_marks.iter().find(|mark| (mark.bounds.y - y).abs() < 10.0).unwrap_or_else(|| panic!("{what}: no mark"));
+                    let words = page.text.iter().filter(|run| (run.bounds.y - y).abs() < 10.0).map(|run| run.bounds.x + run.bounds.width).fold(0.0, f64::max);
+                    assert!(mark.bounds.x + 1.0 >= words, "{what}: the number at {} stands before the text's end {words}", mark.bounds.x);
+                }
+            }
+        }
+    }
+    // Only one letter next to a field's edge is left alone: which side new text is on is not known.
+    assert!(refused.iter().all(|line| (line.contains("메모") || line.contains("누름")) && line.contains("Unsupported")), "{refused:#?}");
+}

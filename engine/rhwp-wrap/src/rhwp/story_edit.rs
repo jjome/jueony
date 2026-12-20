@@ -597,7 +597,7 @@ impl EngineDocument {
         }
         let times: serde_json::Value = serde_json::from_str(&self.core.get_document_stored_information_native()).unwrap_or_default();
         for (name, key) in [("만든 날짜", "created"), ("마지막 저장한 날짜", "modified"), ("마지막 인쇄한 날짜", "lastPrinted")] {
-            let stored = times[key].as_object().and_then(|value| value.values().filter_map(serde_json::Value::as_str).find(|text| text.ends_with('Z')));
+            let stored = times[key].as_object().and_then(|value| value.values().filter_map(serde_json::Value::as_str).find(|text| text.ends_with('Z') && !text.starts_with("1601-")));
             found.push((name.to_owned(), stored.unwrap_or("").to_owned()));
         }
         // 사용자 지정, from Jueony's stream of an HWP file or the package, then the package's others.

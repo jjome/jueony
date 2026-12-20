@@ -623,6 +623,19 @@ impl Jueony {
         self.host.set_paragraph_breaking(version, paragraph, breaking)
     }
 
+    /// Whether one body paragraph is written from right to left.
+    pub fn paragraph_rtl(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        self.host.paragraph_rtl(version, paragraph)
+    }
+
+    /// Makes one body paragraph run from right to left, or takes that away. An equal setting leaves the
+    /// version unchanged.
+    pub fn set_paragraph_rtl(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, rtl: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_rtl(version, paragraph, rtl)
+    }
+
     pub fn paragraph_options(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphOptions, DocumentError> {
         self.host.paragraph_options(version, paragraph)
     }

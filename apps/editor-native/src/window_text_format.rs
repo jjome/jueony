@@ -63,6 +63,8 @@ impl WindowState {
             MenuCommand::SingleLineInput => self.switch_paragraph(hwnd, ParagraphSwitch::SingleLine, "한 줄로 입력"),
             MenuCommand::KeepWithNextParagraph => self.switch_paragraph(hwnd, ParagraphSwitch::KeepWithNext, "다음 문단과 함께"),
             MenuCommand::ProtectParagraph => self.switch_paragraph(hwnd, ParagraphSwitch::KeepLines, "문단 보호"),
+            MenuCommand::ParagraphLeftToRight => self.direct_paragraph(hwnd, false),
+            MenuCommand::ParagraphRightToLeft => self.direct_paragraph(hwnd, true),
             MenuCommand::ToggleNumbering => self.toggle_paragraph_list(hwnd, BodyList::Numbering),
             MenuCommand::ToggleBullet => self.toggle_paragraph_list(hwnd, BodyList::Bullet),
             MenuCommand::TogglePictureBullet => self.toggle_picture_bullet(hwnd),
@@ -113,6 +115,14 @@ impl WindowState {
         if let Some(on) = on.get() {
             self.set_notice(hwnd, &format!("{name}: {}", if on { "켬" } else { "끔" }));
         }
+    }
+
+    /// 왼쪽에서 오른쪽 and 오른쪽에서 왼쪽, once 환경 설정 shows them.
+    fn direct_paragraph(&self, hwnd: HWND, rtl: bool) {
+        if !crate::phrases::preference(crate::phrases::RTL_DIRECTION) {
+            return self.set_notice(hwnd, "환경 설정 › 편집의 ‘RTL 언어 글자 방향 변경 옵션 표시’를 켜면 문단 방향을 바꿀 수 있습니다.");
+        }
+        self.format_text_key(hwnd, |preview| preview.set_paragraph_rtl(rtl));
     }
 
     fn toggle_picture_bullet(&self, hwnd: HWND) {

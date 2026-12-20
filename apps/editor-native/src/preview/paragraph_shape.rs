@@ -49,6 +49,29 @@ impl Preview {
         Ok(ParagraphShapeTarget { version: self.version, paragraph, story: false, shape })
     }
 
+    /// Whether the caret's body paragraph is written from right to left; none where that cannot be read.
+    pub(crate) fn paragraph_rtl(&self) -> Option<bool> {
+        if self.cell_focus.is_some() || self.story_format_target().is_some() {
+            return None;
+        }
+        self.editor.paragraph_rtl(self.version, self.caret.paragraph).ok()
+    }
+
+    /// 오른쪽에서 왼쪽 (or back) for the caret's body paragraph, as one undo step.
+    pub(crate) fn set_paragraph_rtl(&mut self, rtl: bool) {
+        if self.paragraph_rtl().is_none() {
+            return self.show_notice("문단 방향은 본문의 한 문단에 캐럿을 놓고 바꾸세요.");
+        }
+        match self.editor.set_paragraph_rtl(self.version, self.caret.paragraph, rtl) {
+            Ok(version) if version == self.version => {}
+            Ok(version) => {
+                self.refresh_formatted_body(version);
+                self.show_notice(if rtl { "문단 방향: 오른쪽에서 왼쪽" } else { "문단 방향: 왼쪽에서 오른쪽" });
+            }
+            Err(_) => self.show_notice("이 문단의 방향은 바꿀 수 없습니다."),
+        }
+    }
+
     pub(crate) fn apply_paragraph_shape(&mut self, target: &ParagraphShapeTarget, after: &ParagraphShape) {
         if target.version != self.version {
             return self.show_notice("문서가 바뀌어 문단 모양을 적용하지 않았습니다.");

@@ -953,6 +953,7 @@ impl WindowState {
             | MenuCommand::WiderRatio | MenuCommand::CharacterBorder | MenuCommand::Strikethrough | MenuCommand::TextColourBlack
             | MenuCommand::TextColourRed | MenuCommand::TextColourBlue | MenuCommand::TextColourPurple | MenuCommand::TextColourGreen
             | MenuCommand::TextColourYellow | MenuCommand::TextColourCyan | MenuCommand::TextColourWhite | MenuCommand::SingleLineInput
+            | MenuCommand::ParagraphLeftToRight | MenuCommand::ParagraphRightToLeft
             | MenuCommand::KeepWithNextParagraph | MenuCommand::ProtectParagraph | MenuCommand::ToggleNumbering | MenuCommand::ToggleBullet
             | MenuCommand::TogglePictureBullet | MenuCommand::BulletDialog | MenuCommand::PictureBulletDialog | MenuCommand::InsertLineTabs
             | MenuCommand::RemoveLineTabs | MenuCommand::StyleMadang | MenuCommand::InsertTableGrid | MenuCommand::ApplyStyle11

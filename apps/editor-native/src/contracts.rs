@@ -820,6 +820,15 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Whether a paragraph is written from right to left.
+    fn paragraph_rtl(&self, _: &Self::Document, _: Paragraph) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_rtl(&self, _: &mut Self::Document, _: Paragraph, _: bool) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_options(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphOptions, DocumentError> {
         Err(DocumentError::Unsupported)
     }

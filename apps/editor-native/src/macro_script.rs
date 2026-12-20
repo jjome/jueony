@@ -8,18 +8,25 @@
 //!
 //! - `Key("Ctrl+B")`, `Key("Right", 3)`: a key with its modifiers, pressed once or several times.
 //! - `InsertText("글")`: types text.
-//! - `HAction.Run("MoveRight")`: one of the actions in [`action`].
+//! - `HAction.Run("MoveRight")`: one of the actions in `macro_actions.rs`.
 //! - `HAction.GetDefault("InsertText", ...)`, `HParameterSet.HInsertText.Text = "글"` and
-//!   `HAction.Execute("InsertText", ...)`: what Hangul records for typed text.
+//!   `HAction.Execute("InsertText", ...)`: what Hangul records for typed text, and the same for
+//!   글자 모양, 문단 모양, 찾기와 바꾸기, 표 만들기 and 편집 용지.
+//! - `Math.floor(x)`, `parseInt(x)`, `text.length`, `text.substr(0, 2)` and the like.
 //!
 //! A script runs to a list of [`Step`]s before anything is sent, so one that uses an unknown call,
-//! loops without end or fails half way changes nothing.
+//! loops without end or fails half way changes nothing. For the same reason it cannot read what the
+//! document holds.
 
 use std::collections::HashMap;
 
+use crate::dialog_presets::Values;
 use crate::document_menu::MenuCommand;
 use crate::keyboard_macro::MacroKey;
 
+#[path = "macro_actions.rs"]
+pub(crate) mod actions;
+use actions::Member;
 #[path = "macro_script_reader.rs"]
 mod reader;
 use reader::{Expression, Node, Statement};
@@ -37,6 +44,12 @@ pub(crate) enum Step {
     Key(MacroKey),
     Text(String),
     Command(MenuCommand),
+    /// Items of 글자 모양, 문단 모양 or 편집 용지 to change, named as Hangul's parameter sets do.
+    CharacterShape(Values),
+    ParagraphShape(Values),
+    PageSetup(Values),
+    Search(actions::Search),
+    Table(actions::NewTable),
 }
 
 /// Why a script cannot run, with the line it is about.
@@ -139,73 +152,6 @@ fn parse_key(name: &str) -> Option<MacroKey> {
     Some(key)
 }
 
-/// What `HAction.Run(name)` does, for the actions of Hangul that Jueony has an equal for.
-fn action(name: &str) -> Option<Step> {
-    use MenuCommand as M;
-    let command = match name {
-        "Undo" => M::Undo,
-        "Redo" => M::Redo,
-        "Cut" => M::Cut,
-        "Copy" => M::Copy,
-        "Paste" => M::Paste,
-        "SelectAll" => M::SelectAllBody,
-        "FileSave" => M::Save,
-        "CharShapeBold" => M::Bold,
-        "CharShapeItalic" => M::Italic,
-        "CharShapeUnderline" => M::Underline,
-        "CharShapeSuperscript" => M::BodySuperscript,
-        "CharShapeSubscript" => M::BodySubscript,
-        "ParagraphShapeAlignLeft" => M::ParagraphLeft,
-        "ParagraphShapeAlignCenter" => M::ParagraphCenter,
-        "ParagraphShapeAlignRight" => M::ParagraphRight,
-        "ParagraphShapeAlignJustify" => M::ParagraphJustify,
-        "ParagraphShapeAlignDistribute" => M::ParagraphDistribute,
-        "ParagraphShapeAlignDivision" => M::ParagraphSplit,
-        "BreakPage" => M::InsertPageBreak,
-        "BreakColumn" => M::InsertColumnBreak,
-        _ => {
-            let key = match name {
-                "MoveLeft" => "Left",
-                "MoveRight" => "Right",
-                "MoveUp" | "MoveLineUp" => "Up",
-                "MoveDown" | "MoveLineDown" => "Down",
-                "MoveLineBegin" => "Home",
-                "MoveLineEnd" => "End",
-                "MovePageUp" => "PageUp",
-                "MovePageDown" => "PageDown",
-                "MovePrevWord" => "Ctrl+Left",
-                "MoveNextWord" => "Ctrl+Right",
-                "MoveDocBegin" | "MoveTopLevelBegin" => "Ctrl+PageUp",
-                "MoveDocEnd" | "MoveTopLevelEnd" => "Ctrl+PageDown",
-                "MoveSelLeft" => "Shift+Left",
-                "MoveSelRight" => "Shift+Right",
-                "MoveSelUp" => "Shift+Up",
-                "MoveSelDown" => "Shift+Down",
-                "MoveSelLineBegin" => "Shift+Home",
-                "MoveSelLineEnd" => "Shift+End",
-                "MoveSelPageUp" => "Shift+PageUp",
-                "MoveSelPageDown" => "Shift+PageDown",
-                "MoveSelPrevWord" => "Ctrl+Shift+Left",
-                "MoveSelNextWord" => "Ctrl+Shift+Right",
-                "BreakPara" => "Enter",
-                "BreakLine" => "Shift+Enter",
-                "Delete" => "Delete",
-                "DeleteBack" => "BackSpace",
-                "DeleteWord" => "Ctrl+T",
-                "DeleteWordBack" => "Ctrl+BackSpace",
-                "DeleteLine" => "Ctrl+Y",
-                "DeleteLineEnd" => "Alt+Y",
-                "InsertTab" => "Tab",
-                "InsertSpace" => "Space",
-                "Cancel" => "Esc",
-                _ => return None,
-            };
-            return parse_key(key).map(Step::Key);
-        }
-    };
-    Some(Step::Command(command))
-}
-
 /// The function a slot's script starts with.
 fn function_name(title: &str) -> String {
     let name: String = title.chars().map(|ch| if ch.is_alphanumeric() { ch } else { '_' }).collect();
@@ -302,11 +248,87 @@ struct Run<'a> {
     text: usize,
 }
 
-/// The only outside value a script may set, as Hangul records typed text.
+/// The text Hangul records as typed.
 const INSERT_TEXT: &str = "HParameterSet.HInsertText.Text";
 
 fn known_object(path: &str) -> bool {
-    matches!(path, "HAction" | "HParameterSet" | "HParameterSet.HInsertText" | "HParameterSet.HInsertText.HSet") || path == INSERT_TEXT
+    matches!(path, "HAction" | "HParameterSet") || actions::member(path).is_some()
+}
+
+/// A position in a text a script gives, in letters.
+fn place(value: Option<&Value>, otherwise: usize, length: usize) -> usize {
+    match value.map(Value::number) {
+        Some(number) if number.is_nan() => 0,
+        Some(number) => number.clamp(0.0, length as f64) as usize,
+        None => otherwise,
+    }
+}
+
+/// What `text.method(…)` gives; none for a method that is not supported.
+fn text_method(text: &str, method: &str, arguments: &[Value]) -> Option<Value> {
+    let letters: Vec<char> = text.chars().collect();
+    let part = |from: usize, to: usize| Value::Text(letters[from.min(to)..to.max(from)].iter().collect());
+    let first = || arguments.first().map(Value::text).unwrap_or_default();
+    Some(match method {
+        "charAt" => {
+            let at = place(arguments.first(), 0, letters.len());
+            part(at, (at + 1).min(letters.len()))
+        }
+        "substring" => part(place(arguments.first(), 0, letters.len()), place(arguments.get(1), letters.len(), letters.len())),
+        "substr" | "slice" => {
+            // Counted from the end when it is below 0.
+            let counted = |value: Option<&Value>| value.map(|value| match value.number() {
+                number if number < 0.0 => Value::Number(letters.len() as f64 + number),
+                number => Value::Number(number),
+            });
+            let from = place(counted(arguments.first()).as_ref(), 0, letters.len());
+            let to = if method == "substr" { from + place(arguments.get(1), letters.len() - from, letters.len() - from) }
+                else { place(counted(arguments.get(1)).as_ref(), letters.len(), letters.len()) };
+            part(from, to.max(from))
+        }
+        "indexOf" => Value::Number(text.find(&first()).map_or(-1.0, |at| text[..at].chars().count() as f64)),
+        "replace" => Value::Text(text.replacen(&first(), &arguments.get(1).map(Value::text).unwrap_or_default(), 1)),
+        "toUpperCase" => Value::Text(text.to_uppercase()),
+        "toLowerCase" => Value::Text(text.to_lowercase()),
+        "toString" => Value::Text(text.to_owned()),
+        _ => return None,
+    })
+}
+
+/// What the plain functions of the language, and Hangul's own that only make a number, give.
+fn function_value(name: &str, arguments: &[Value]) -> Option<Value> {
+    let number = |at: usize| arguments.get(at).map_or(f64::NAN, Value::number);
+    let all = || (0..arguments.len()).map(number);
+    Some(Value::Number(match name {
+        "Math.floor" => number(0).floor(),
+        "Math.ceil" => number(0).ceil(),
+        "Math.round" => (number(0) + 0.5).floor(),
+        "Math.abs" => number(0).abs(),
+        "Math.sqrt" => number(0).sqrt(),
+        "Math.pow" => number(0).powf(number(1)),
+        "Math.min" => all().fold(f64::INFINITY, f64::min),
+        "Math.max" => all().fold(f64::NEG_INFINITY, f64::max),
+        "Number" | "parseFloat" => number(0),
+        "parseInt" => {
+            let text = arguments.first()?.text();
+            let text = text.trim();
+            let end = text.char_indices().find(|(at, ch)| !(ch.is_ascii_digit() || (*at == 0 && matches!(*ch, '-' | '+')))).map_or(text.len(), |(at, _)| at);
+            text[..end].parse().unwrap_or(f64::NAN)
+        }
+        "String" => return Some(Value::Text(arguments.first().map(Value::text).unwrap_or_default())),
+        "isNaN" => return Some(Value::Truth(number(0).is_nan())),
+        // HWPUNIT: 1/7200 inch.
+        "PointToHwpUnit" => (number(0) * 100.0).round(),
+        "MiliToHwpUnit" => (number(0) * 7200.0 / 25.4).round(),
+        "RGBColor" => {
+            let part = |at: usize| number(at).clamp(0.0, 255.0).round();
+            part(0) + part(1) * 256.0 + part(2) * 65536.0
+        }
+        _ => match arguments.first()? {
+            Value::Text(named) => actions::constant(name, named)? as f64,
+            _ => return None,
+        },
+    }))
 }
 
 impl Run<'_> {
@@ -462,12 +484,22 @@ impl Run<'_> {
                 let full = self.full_path(path);
                 match self.variable(&full) {
                     Some(value) => value.clone(),
+                    None if actions::member(&full) == Some(Member::Item) =>
+                        return error(node.line, format!("문서의 값은 읽을 수 없습니다. 스크립트에서 먼저 정하세요: {path}")),
                     None if known_object(&full) => Value::Nothing,
+                    None if path.ends_with(".length") => match self.text_before(path, ".length") {
+                        Some(text) => Value::Number(text.chars().count() as f64),
+                        None => return error(node.line, format!("알 수 없는 이름입니다: {path}")),
+                    },
                     None => return error(node.line, format!("알 수 없는 이름입니다: {path}")),
                 }
             }
             Expression::Not(inner) => Value::Truth(!self.value(inner)?.truth()),
             Expression::Negative(inner) => Value::Number(-self.value(inner)?.number()),
+            Expression::Choose(condition, yes, no) => {
+                let chosen = if self.value(condition)?.truth() { yes } else { no };
+                self.value(chosen)?
+            }
             Expression::Binary(sign, left, right) => {
                 let left = self.value(left)?;
                 if (*sign == "&&" && !left.truth()) || (*sign == "||" && left.truth()) {
@@ -479,7 +511,7 @@ impl Run<'_> {
             Expression::Assign { path, sign, value, old } => {
                 let value = self.value(value)?;
                 let full = self.full_path(path);
-                if full.contains('.') && full != INSERT_TEXT {
+                if full.contains('.') && actions::member(&full) != Some(Member::Item) {
                     return error(node.line, format!("지원하지 않는 개체입니다: {path}"));
                 }
                 let before = self.variable(&full).cloned().unwrap_or(Value::Nothing);
@@ -495,6 +527,49 @@ impl Run<'_> {
                 self.call(path, values, node.line)?
             }
         })
+    }
+
+    /// The text of the variable `path` names before `member`.
+    fn text_before(&self, path: &str, member: &str) -> Option<String> {
+        match self.variable(path.strip_suffix(member)?)? {
+            Value::Text(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// The items the script gave a parameter set, by their names inside it.
+    fn items(&self, set: &str) -> Values {
+        let start = format!("HParameterSet.{set}.");
+        let mut items: Values = self.globals.iter().filter_map(|(path, value)| {
+            let text = match value {
+                Value::Nothing => return None,
+                Value::Truth(truth) => u8::from(*truth).to_string(),
+                value => value.text(),
+            };
+            Some((path.strip_prefix(&start)?.to_owned(), text))
+        }).collect();
+        items.sort();
+        items
+    }
+
+    /// `HAction.GetDefault`: the set has nothing but what the script puts in it from here on.
+    fn clear_set(&mut self, set: &str) {
+        let start = format!("HParameterSet.{set}.");
+        self.globals.retain(|path, _| !path.starts_with(&start));
+        if set == "HInsertText" {
+            self.globals.insert(INSERT_TEXT.to_owned(), Value::Text(String::new()));
+        }
+    }
+
+    /// `HParameterSet.HCharShape.HSet.SetItem("Height", 1000)` and the like.
+    fn set_item(&mut self, full: &str, arguments: &[Value], line: usize) -> Outcome<Value> {
+        let Some(object) = full.strip_suffix(".HSet.SetItem") else { return Ok(Value::Nothing) };
+        let item = format!("{object}.{}", arguments.first().map(Value::text).unwrap_or_default());
+        if actions::member(&item) != Some(Member::Item) {
+            return error(line, format!("지원하지 않는 항목입니다: {item}"));
+        }
+        self.globals.insert(item, arguments.get(1).cloned().unwrap_or(Value::Nothing));
+        Ok(Value::Nothing)
     }
 
     fn call(&mut self, path: &str, arguments: Vec<Value>, line: usize) -> Outcome<Value> {
@@ -528,21 +603,46 @@ impl Run<'_> {
                 Ok(Value::Nothing)
             }
             "HAction.Run" => {
-                let Some(step) = action(&first) else { return error(line, format!("지원하지 않는 액션입니다: {first}")) };
+                let Some(step) = actions::action(&first) else { return error(line, format!("지원하지 않는 액션입니다: {first}")) };
                 self.push(step, line)?;
                 Ok(Value::Truth(true))
             }
-            "HAction.GetDefault" if first == "InsertText" => {
-                self.globals.insert(INSERT_TEXT.to_owned(), Value::Text(String::new()));
-                Ok(Value::Truth(true))
-            }
+            "HAction.GetDefault" => match actions::set_of(&first) {
+                Some(set) => {
+                    self.clear_set(set);
+                    Ok(Value::Truth(true))
+                }
+                None if actions::action(&first).is_some() => Ok(Value::Truth(true)),
+                None => error(line, format!("지원하지 않는 액션입니다: {first}")),
+            },
             "HAction.Execute" if first == "InsertText" => {
                 let text = self.globals.get(INSERT_TEXT).map(Value::text).unwrap_or_default();
                 self.insert_text(&text, line)?;
                 Ok(Value::Truth(true))
             }
-            "HAction.GetDefault" | "HAction.Execute" => error(line, format!("지원하지 않는 액션입니다: {first}")),
-            _ => error(line, format!("지원하지 않는 명령입니다: {path}")),
+            "HAction.Execute" => {
+                let step = match actions::set_of(&first) {
+                    Some(set) => actions::execute(&first, self.items(set)).or_else(|reason| error(line, reason))?,
+                    // An action without a set is run as it is.
+                    None => match actions::action(&first) {
+                        Some(step) => step,
+                        None => return error(line, format!("지원하지 않는 액션입니다: {first}")),
+                    },
+                };
+                self.push(step, line)?;
+                Ok(Value::Truth(true))
+            }
+            _ if actions::member(&full) == Some(Member::Object) => self.set_item(&full, &arguments, line),
+            _ => {
+                let on_text = path.rsplit_once('.').and_then(|(_, method)| {
+                    text_method(&self.text_before(path, &format!(".{method}"))?, method, &arguments)
+                });
+                match on_text.or_else(|| function_value(path, &arguments)) {
+                    Some(Value::Text(text)) if text.len() > MAX_TEXT => error(line, "매크로가 만드는 글이 너무 깁니다."),
+                    Some(value) => Ok(value),
+                    None => error(line, format!("지원하지 않는 명령입니다: {path}")),
+                }
+            }
         }
     }
 
@@ -640,5 +740,36 @@ mod tests {
         assert!(unknown.message.contains("CreateObject"));
         assert!(slot_steps("function a() { while (true) { } }").is_err());
         assert_eq!(Script::read("function a() {} function b(x) {}").unwrap().macros(), ["a"]);
+    }
+
+    #[test]
+    fn parameter_sets_of_recorded_macros_become_steps() {
+        let source = "function OnScriptMacro_b()\n{\n HAction.GetDefault(\"CharShape\", HParameterSet.HCharShape.HSet);\n\
+            with (HParameterSet.HCharShape)\n {\n  FaceNameHangul = \"바탕\";\n  Height = PointToHwpUnit(12.0);\n  Bold = 1;\n\
+              TextColor = RGBColor(255, 0, 0);\n }\n HAction.Execute(\"CharShape\", HParameterSet.HCharShape.HSet);\n\
+            HParameterSet.HParaShape.HSet.SetItem(\"AlignType\", HAlign(\"Center\"));\n HAction.Execute(\"ParagraphShape\", HParameterSet.HParaShape.HSet);\n\
+            HAction.Run(\"MoveDown\"); HAction.Execute(\"TableMergeCell\");\n}";
+        let steps = slot_steps(source).unwrap();
+        let item = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+        assert_eq!(steps[0], Step::CharacterShape(vec![
+            item("Bold", "1"), item("FaceNameHangul", "바탕"), item("Height", "1200"), item("TextColor", "255"),
+        ]));
+        assert_eq!(steps[1], Step::ParagraphShape(vec![item("AlignType", "3")]));
+        assert_eq!(steps.len(), 4);
+        // Items of one GetDefault do not stay for the next, and nobody can read the document or a file.
+        let again = "function a() { HParameterSet.HCharShape.Bold = 1; HAction.GetDefault(\"CharShape\", 0); HAction.Execute(\"CharShape\", 0); }";
+        assert_eq!(slot_steps(again).unwrap(), [Step::CharacterShape(Vec::new())]);
+        assert!(slot_steps("function a() { if (HParameterSet.HCharShape.Bold) HAction.Run(\"MoveUp\"); }").is_err());
+        assert!(slot_steps("function a() { HParameterSet.HFileOpenSave.filename = \"C:\\\\a.hwp\"; }").is_err());
+        assert!(slot_steps("function a() { HAction.Run(\"FileSave\"); }").is_err());
+    }
+
+    #[test]
+    fn scripts_count_and_cut_text() {
+        let source = "function twice(x) { return x * 2; }\nvar words = \"가나다\";\nfunction a() {\n var out = \"\";\n\
+            for (var i = 0; i < words.length; i++) out = words.substr(i, 1) + out;\n\
+            InsertText(out + (words.indexOf(\"나\") == 1 ? \"!\" : \"?\") + Math.floor(+\"7.9\" / twice(1)) + words.slice(-1) + words.substring(0, 2));\n}";
+        assert_eq!(slot_steps(source).unwrap(), [Step::Text("다나가!3다가나".to_owned())]);
+        assert!(slot_steps("function a() { var t = \"가\"; t.eval(); }").is_err());
     }
 }

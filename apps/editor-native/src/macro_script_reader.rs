@@ -15,9 +15,9 @@ enum Word {
 }
 
 /// Longer signs first, so `==` is not read as two `=`.
-const SIGNS: [&str; 32] = [
+const SIGNS: [&str; 34] = [
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=", "*=", "/=", "(", ")", "{", "}", "[", "]", ";", ",",
-    ".", "=", "<", ">", "!", "+", "-", "*", "/", "%",
+    ".", "=", "<", ">", "!", "+", "-", "*", "/", "%", "?", ":",
 ];
 
 struct Letters {
@@ -134,6 +134,8 @@ pub(super) enum Expression {
     Path(String),
     Not(Box<Node>),
     Negative(Box<Node>),
+    /// `condition ? yes : no`.
+    Choose(Box<Node>, Box<Node>, Box<Node>),
     Binary(&'static str, Box<Node>, Box<Node>),
     /// `=`, `+=` and the like; `++` and `--` add or take one. `old` gives the value before it.
     Assign { path: String, sign: &'static str, value: Box<Node>, old: bool },
@@ -424,6 +426,12 @@ impl Reader {
     fn assignment(&mut self) -> Outcome<Node> {
         self.deeper(|reader| {
             let target = reader.binary(0)?;
+            if reader.takes("?") {
+                let yes = reader.assignment()?;
+                reader.expect(":")?;
+                let no = reader.assignment()?;
+                return Ok(Node { line: target.line, what: Expression::Choose(Box::new(target), Box::new(yes), Box::new(no)) });
+            }
             let Some(sign) = reader.takes_one(&["=", "+=", "-=", "*=", "/="]) else { return Ok(target) };
             let value = reader.assignment()?;
             Self::assign(target, sign, value, false)
@@ -459,6 +467,11 @@ impl Reader {
             }
             if reader.takes("-") {
                 return Ok(Node { line, what: Expression::Negative(Box::new(reader.prefix()?)) });
+            }
+            // +x is x as a number, as taking 0 from it gives.
+            if reader.takes("+") {
+                let none = Node { line, what: Expression::Number(0.0) };
+                return Ok(Node { line, what: Expression::Binary("-", Box::new(reader.prefix()?), Box::new(none)) });
             }
             let value = reader.value()?;
             match reader.takes_one(&["++", "--"]) {

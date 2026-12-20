@@ -512,6 +512,21 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn paragraph_rtl(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<bool, DocumentError> {
+        self.engine.paragraph_rtl(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_rtl(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, rtl: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_rtl(doc, paragraph, rtl).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_options(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphOptions, DocumentError> {

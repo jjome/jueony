@@ -1,9 +1,10 @@
 //! Hangul 2024's 환경 설정 dialog, tab for tab. The choices Jueony acts on can be changed: 최근 문서 and
 //! its count, 첫 줄로 커서 이동, <Tab>으로 셀 이동, 확인하고 끝내기, 백업 파일, 자동 저장, 사용자 정보,
 //! 최근에 사용한 글꼴, 새 문서's 용지 and 제목 표시줄 경로, 금칙 문자, and 개체's 그림(메타 파일) 형식으로
-//! 개체 붙이기 (OLE objects other programs copy). OLE Client 동작 지원 stays greyed: it is about
-//! Hangul running as an object inside another program, and Jueony is no OLE server.
-//! The rest are shown where Hangul has them, greyed. The control table below is generated from
+//! 개체 붙이기 (OLE objects other programs copy). OLE Client 동작 지원 stays greyed: Hangul's help says it
+//! is about Hangul running as an object inside another program, and Jueony is no OLE server.
+//! 최근 문서 and 불러오기 have a third choice Hangul lacks, in place of the open document, because that is
+//! what Jueony does until one is chosen. The rest are shown where Hangul has them, greyed. The control table below is generated from
 //! Hangul's measured layout.
 
 use std::cell::Cell;
@@ -43,13 +44,22 @@ static LAYOUT: Layout = Layout {
     decor: &[Decor::Tabs { x: 26, y: 11, labels: &["편집", "파일", "일반", "글꼴", "새 문서", "코드 형식", "개체", "기타"] }, Decor::Frame([16, 40, 552, 567])],
 };
 
-static CONTROLS: [Control; 233] = [
+/// Opening in place of the document shown, beside Hangul's 새 창으로 and 현재 창에 새 탭으로.
+const RECENT_HERE: u16 = 3090;
+const OPEN_HERE: u16 = 3091;
+/// The three places of each setting, in the order `phrases::open_target` numbers the first two.
+const OPEN_PLACES: [(u16, [u16; 3]); 2] = [
+    (crate::phrases::RECENT_TARGET, [3001, 3002, RECENT_HERE]), (crate::phrases::OPEN_TARGET, [3008, 3009, OPEN_HERE]),
+];
+
+static CONTROLS: [Control; 235] = [
     c(SET, Kind::DefaultButton, [580, 11, 80, 28], "설정(&D)"),
     c(CANCEL, Kind::Button, [580, 45, 80, 28], "취소"),
     c(RECOVERY, Kind::Button, [580, 93, 80, 28], "자동 복구..."),
     c(3000, Kind::Section, [35, 57, 517, 16], "최근 문서"),
     c(3001, Kind::Radio, [45, 78, 82, 20], "새 창으로"),
     c(3002, Kind::Radio, [125, 78, 132, 20], "현재 창에 새 탭으로"),
+    c(RECENT_HERE, Kind::Radio, [262, 78, 122, 20], "지금 문서 자리에"),
     c(3003, Kind::Check, [45, 105, 179, 20], "파일 메뉴에 최근 문서 보이기"),
     field(3004, [221, 106, 81, 18], ""),
     c(3005, Kind::Check, [45, 132, 218, 20], "최근 문서 목록에 임시 폴더 문서 표시"),
@@ -57,6 +67,8 @@ static CONTROLS: [Control; 233] = [
     c(3007, Kind::Section, [35, 184, 247, 16], "불러오기"),
     c(3008, Kind::Radio, [45, 205, 82, 20], "새 창으로"),
     c(3009, Kind::Radio, [125, 205, 132, 20], "현재 창에 새 탭으로"),
+    // The row is full, so this one stands on the heading's rule.
+    c(OPEN_HERE, Kind::Radio, [160, 182, 122, 20], "지금 문서 자리에"),
     c(3010, Kind::Check, [45, 229, 232, 20], "문서를 불러올 때 문서 첫 줄로 커서 이동"),
     c(3011, Kind::Section, [303, 184, 249, 16], "붙이기"),
     c(3012, Kind::Check, [313, 205, 143, 20], "붙이기 옵션 단추 표시"),
@@ -69,7 +81,7 @@ static CONTROLS: [Control; 233] = [
     off(3019, Kind::Check, [297, 326, 129, 20], "맞춤법 도우미 작동"),
     c(3020, Kind::Check, [45, 350, 82, 20], "삽입 잠금"),
     c(3021, Kind::Check, [297, 350, 129, 20], "스크립트 실행 확인"),
-    off(3022, Kind::Check, [45, 374, 205, 20], "RTL 언어 글자 방향 변경 옵션 표시"),
+    c(3022, Kind::Check, [45, 374, 205, 20], "RTL 언어 글자 방향 변경 옵션 표시"),
     c(3023, Kind::Label, [45, 401, 57, 20], "시작 설정"),
     c(3024, Kind::Combo, [98, 399, 250, 23], ""),
     c(3025, Kind::Section, [35, 432, 517, 16], "하이퍼링크 글자 모양"),
@@ -433,11 +445,9 @@ fn initialize_values(window: HWND, state: &State) {
     for id in crate::phrases::USER_INFO {
         set_text(window, id, &crate::phrases::preference_text(id));
     }
-    for (id, first) in [(crate::phrases::RECENT_TARGET, 3001u16), (crate::phrases::OPEN_TARGET, 3008)] {
-        let target = crate::phrases::open_target(id);
-        if target != 0 {
-            let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(first + u16::from(target) - 1)) };
-        }
+    for (id, places) in OPEN_PLACES {
+        let chosen = match crate::phrases::open_target(id) { 1 => places[0], 2 => places[1], _ => places[2] };
+        crate::simple_dialog::choose(window, &places, chosen);
     }
     // 코드 형식 › 텍스트 읽기: 지정 with its code, or 판단 후 확인.
     let fixed = crate::phrases::preference_text(crate::phrases::TEXT_READ_FIXED).trim() == "1";
@@ -602,12 +612,10 @@ fn read_values(window: HWND, state: &State) -> Result<(), &'static str> {
     for id in [crate::phrases::LINK_SHADE, crate::phrases::LINK_COLOUR, crate::phrases::LINK_VISITED_COLOUR, crate::phrases::SIM_SAVE_FORMAT, crate::phrases::SIM_SAVE_PLACE, crate::phrases::SAVE_FORMAT] {
         texts.push((id, hd::combo_selection(window, id).unwrap_or(0).to_string()));
     }
-    // 새 창으로 / 현재 창에 새 탭으로; with neither pressed a document opens in place, as before.
-    for (id, first) in [(crate::phrases::RECENT_TARGET, 3001u16), (crate::phrases::OPEN_TARGET, 3008)] {
-        let target = if ticked(window, first) { "1" } else if ticked(window, first + 1) { "2" } else { "" };
-        if !target.is_empty() {
-            texts.push((id, target.to_owned()));
-        }
+    // 새 창으로 (1), 현재 창에 새 탭으로 (2) or in place (0).
+    for (id, places) in OPEN_PLACES {
+        let target = if ticked(window, places[0]) { "1" } else if ticked(window, places[1]) { "2" } else { "0" };
+        texts.push((id, target.to_owned()));
     }
     // 표 위치 is kept once it was chosen; left alone, new tables stay as the engine makes them.
     let combo = |id| hd::combo_selection(window, id).and_then(|index| u8::try_from(index).ok()).unwrap_or(0);
@@ -854,9 +862,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             (id @ (3506 | 3508), 0) => {
                 let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, 3506, 3508, i32::from(id)) };
             }
-            (id @ (3001 | 3002 | 3008 | 3009), 0) => {
-                let first = if id < 3005 { 3001 } else { 3008 };
-                let _ = unsafe { windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(first), i32::from(first + 1), i32::from(id)) };
+            (id @ (3001 | 3002 | RECENT_HERE | 3008 | 3009 | OPEN_HERE), 0) => {
+                for (_, places) in OPEN_PLACES {
+                    if places.contains(&id) {
+                        crate::simple_dialog::choose(window, &places, id);
+                    }
+                }
             }
             (3604..=3607, 0) => {
                 state.table_wrap.set((word.0 as u16 - 3604) as u8);

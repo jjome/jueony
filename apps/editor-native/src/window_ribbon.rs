@@ -132,6 +132,8 @@ impl ShownFacts<'_> {
             M::SingleLineInput => self.text(|look| look.options.single_line),
             M::KeepWithNextParagraph => self.text(|look| look.options.keep_with_next),
             M::ProtectParagraph => self.text(|look| look.options.keep_lines),
+            M::ParagraphLeftToRight => window.preview.try_borrow().is_ok_and(|preview| preview.paragraph_rtl() == Some(false)),
+            M::ParagraphRightToLeft => window.preview.try_borrow().is_ok_and(|preview| preview.paragraph_rtl() == Some(true)),
             M::ToggleNumbering => self.text(|look| matches!(look.head, ParagraphHead::Number(..))),
             M::ToggleBullet => self.text(|look| matches!(look.head, ParagraphHead::Bullet(_))),
             M::ParagraphJustify => self.text(|look| look.alignment == ParagraphAlignment::Justify),

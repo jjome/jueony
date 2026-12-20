@@ -38,7 +38,7 @@ static EDIT_CONTROLS: [Control; 6] = [
     c(CODE, Kind::TextArea, [16, 18, 568, 400], ""),
     c(STATUS, Kind::Status, [12, 430, 676, 36], ""),
     c(0, Kind::Status, [12, 470, 676, 40],
-        "Key(\"Ctrl+B\"), Key(\"Right\", 3), InsertText(\"글\"), HAction.Run(\"MoveRight\")와 변수, if, for, while, 함수를 쓸 수 있습니다."),
+        "Key(\"Ctrl+B\"), Key(\"Right\", 3), InsertText(\"글\"), HAction.Run(\"MoveRight\"), HAction.Execute(\"CharShape\", …)와 변수, if, for, while, 함수를 쓸 수 있습니다."),
 ];
 
 static VIEW_LAYOUT: Layout = Layout { width: 700, height: 520, controls: &VIEW_CONTROLS, decor: &[] };

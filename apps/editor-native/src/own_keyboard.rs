@@ -1,14 +1,22 @@
-//! Jueony's own 글자판 for 글자판 바꾸기: 두벌식 and 세벌식 (최종, 390) for Hangul, and QWERTY, Dvorak
-//! and a 기호 글자판. They work from the key pressed, whatever the Windows input method is, and the
-//! syllable being typed is put together here.
+//! Jueony's own 글자판 for 글자판 바꾸기: 두벌식, 두벌식 옛글 and 세벌식 (최종, 390, 순아래) for Hangul, and
+//! QWERTY, Dvorak, Colemak, other scripts and sets of signs (`own_keyboard_foreign`). They work from the
+//! key pressed, whatever the Windows input method is, and the syllable being typed is put together here.
 
 use std::cell::Cell;
+
+#[path = "own_keyboard_foreign.rs"]
+mod foreign;
+pub(crate) use foreign::{Phonetic, Sound};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HangulLayout {
     TwoSet,
     ThreeSetFinal,
     ThreeSet390,
+    /// 세벌식 순아래: every letter without Shift.
+    ThreeSetPlain,
+    /// 두벌식 with ㅿ ㆁ ㆆ ㆍ on Shift, and syllables of old letters.
+    OldTwoSet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,12 +24,45 @@ pub(crate) enum LatinLayout {
     Qwerty,
     Dvorak,
     Symbols,
+    Colemak,
+    Russian,
+    Greek,
+    /// Japanese typed by its Latin spelling.
+    Hiragana,
+    Katakana,
+    /// A kana on each key.
+    Kana,
+    Maths,
+    Lines,
+    Circled,
+    Scripts,
 }
 
-pub(crate) const HANGUL_LAYOUTS: [(HangulLayout, &str); 3] =
-    [(HangulLayout::TwoSet, "두벌식"), (HangulLayout::ThreeSetFinal, "세벌식 최종"), (HangulLayout::ThreeSet390, "세벌식 390")];
-pub(crate) const LATIN_LAYOUTS: [(LatinLayout, &str); 3] =
-    [(LatinLayout::Qwerty, "쿼티(QWERTY)"), (LatinLayout::Dvorak, "드보락(Dvorak)"), (LatinLayout::Symbols, "기호")];
+/// The kept choice is a place in these lists, so new layouts go at the end.
+pub(crate) const HANGUL_LAYOUTS: [(HangulLayout, &str); 5] = [
+    (HangulLayout::TwoSet, "두벌식"), (HangulLayout::ThreeSetFinal, "세벌식 최종"), (HangulLayout::ThreeSet390, "세벌식 390"),
+    (HangulLayout::ThreeSetPlain, "세벌식 순아래"), (HangulLayout::OldTwoSet, "두벌식 옛글"),
+];
+pub(crate) const LATIN_LAYOUTS: [(LatinLayout, &str); 13] = [
+    (LatinLayout::Qwerty, "쿼티(QWERTY)"), (LatinLayout::Dvorak, "드보락(Dvorak)"), (LatinLayout::Symbols, "기호"),
+    (LatinLayout::Colemak, "콜맥(Colemak)"), (LatinLayout::Russian, "러시아어"), (LatinLayout::Greek, "그리스어"),
+    (LatinLayout::Hiragana, "일본어 로마자(ひ)"), (LatinLayout::Katakana, "일본어 로마자(カ)"), (LatinLayout::Kana, "일본어 가나"),
+    (LatinLayout::Maths, "기호 - 수학"), (LatinLayout::Lines, "기호 - 선 그리기"), (LatinLayout::Circled, "기호 - 원 문자"),
+    (LatinLayout::Scripts, "기호 - 첨자"),
+];
+
+impl LatinLayout {
+    /// How its keys are put together, when one key is not always one character.
+    pub(crate) fn sound(self) -> Option<Sound> {
+        match self {
+            Self::Hiragana => Some(Sound::Romaji(false)),
+            Self::Katakana => Some(Sound::Romaji(true)),
+            Self::Kana => Some(Sound::Kana),
+            Self::Greek => Some(Sound::Greek),
+            _ => None,
+        }
+    }
+}
 
 /// Which layouts are used; `on` off leaves typing to the Windows input method.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,11 +157,23 @@ const KEYS: [u16; 47] = [
 pub(crate) fn latin(layout: LatinLayout, vk: u16, shift: bool, caps: bool) -> Option<char> {
     let place = KEYS.iter().position(|key| *key == vk)?;
     let (plain, shifted) = match layout {
-        LatinLayout::Qwerty => (QWERTY_PLAIN, QWERTY_SHIFT),
+        // A Japanese spelling is typed on the QWERTY keys.
+        LatinLayout::Qwerty | LatinLayout::Hiragana | LatinLayout::Katakana => (QWERTY_PLAIN, QWERTY_SHIFT),
         LatinLayout::Dvorak => (DVORAK_PLAIN, DVORAK_SHIFT),
         LatinLayout::Symbols => (SYMBOL_PLAIN, SYMBOL_SHIFT),
+        LatinLayout::Colemak => foreign::COLEMAK.into(),
+        LatinLayout::Russian => foreign::RUSSIAN.into(),
+        LatinLayout::Greek => foreign::GREEK.into(),
+        LatinLayout::Kana => foreign::KANA.into(),
+        LatinLayout::Maths => foreign::MATHS.into(),
+        LatinLayout::Lines => foreign::LINES.into(),
+        LatinLayout::Circled => foreign::CIRCLED.into(),
+        LatinLayout::Scripts => foreign::SCRIPTS.into(),
     };
     let typed = if shift { shifted } else { plain }.chars().nth(place)?;
+    if caps && matches!(layout, LatinLayout::Russian | LatinLayout::Greek) {
+        return if shift { typed.to_lowercase().next() } else { typed.to_uppercase().next() };
+    }
     Some(if !caps || !typed.is_ascii_alphabetic() { typed }
         else if shift { typed.to_ascii_lowercase() } else { typed.to_ascii_uppercase() })
 }
@@ -136,6 +189,27 @@ pub(crate) fn hangul(layout: HangulLayout, vk: u16, shift: bool) -> Option<Strok
         }
         HangulLayout::ThreeSetFinal => three_set(key, true),
         HangulLayout::ThreeSet390 => three_set(key, false),
+        HangulLayout::ThreeSetPlain => match key {
+            '-' => Stroke::Final('ㅈ'),
+            '=' => Stroke::Final('ㅊ'),
+            '[' => Stroke::Final('ㅌ'),
+            ']' => Stroke::Final('ㅍ'),
+            '\\' => Stroke::Final('ㅋ'),
+            '`' => Stroke::Final('ㄷ'),
+            // Shift has 세벌식 390's digits and signs, and no letters.
+            _ if shift => match three_set(key, false) {
+                Stroke::Other(sign) => Stroke::Other(sign),
+                _ => Stroke::Other(key),
+            },
+            _ => three_set(key, false),
+        },
+        HangulLayout::OldTwoSet => match key {
+            'A' => Stroke::Consonant('ㅿ'),
+            'D' => Stroke::Consonant('ㆁ'),
+            'G' => Stroke::Consonant('ㆆ'),
+            'K' => Stroke::Vowel('ㆍ'),
+            _ => return hangul(HangulLayout::TwoSet, vk, shift),
+        },
     })
 }
 
@@ -172,9 +246,33 @@ const VOWELS: &str = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡ�
 const FINALS: &str = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
 /// Two parts typed one after the other and what they make.
 const DOUBLE_INITIALS: [(char, char, char); 5] = [('ㄱ', 'ㄱ', 'ㄲ'), ('ㄷ', 'ㄷ', 'ㄸ'), ('ㅂ', 'ㅂ', 'ㅃ'), ('ㅅ', 'ㅅ', 'ㅆ'), ('ㅈ', 'ㅈ', 'ㅉ')];
-const DOUBLE_VOWELS: [(char, char, char); 7] = [
+const DOUBLE_VOWELS: [(char, char, char); 8] = [
     ('ㅗ', 'ㅏ', 'ㅘ'), ('ㅗ', 'ㅐ', 'ㅙ'), ('ㅗ', 'ㅣ', 'ㅚ'), ('ㅜ', 'ㅓ', 'ㅝ'), ('ㅜ', 'ㅔ', 'ㅞ'), ('ㅜ', 'ㅣ', 'ㅟ'), ('ㅡ', 'ㅣ', 'ㅢ'),
+    ('ㆍ', 'ㅣ', 'ㆎ'),
 ];
+/// What 두벌식 옛글 makes of consonants typed before a vowel.
+const OLD_INITIALS: [(char, char, char); 20] = [
+    ('ㅂ', 'ㅇ', 'ㅸ'), ('ㅃ', 'ㅇ', 'ㅹ'), ('ㅁ', 'ㅇ', 'ㅱ'), ('ㅍ', 'ㅇ', 'ㆄ'), ('ㅇ', 'ㅇ', 'ㆀ'), ('ㅎ', 'ㅎ', 'ㆅ'), ('ㄴ', 'ㄴ', 'ㅥ'),
+    ('ㅂ', 'ㄱ', 'ㅲ'), ('ㅂ', 'ㄷ', 'ㅳ'), ('ㅂ', 'ㅅ', 'ㅄ'), ('ㅄ', 'ㄱ', 'ㅴ'), ('ㅄ', 'ㄷ', 'ㅵ'), ('ㅂ', 'ㅈ', 'ㅶ'), ('ㅂ', 'ㅌ', 'ㅷ'),
+    ('ㅅ', 'ㄱ', 'ㅺ'), ('ㅅ', 'ㄴ', 'ㅻ'), ('ㅅ', 'ㄷ', 'ㅼ'), ('ㅅ', 'ㅂ', 'ㅽ'), ('ㅅ', 'ㅈ', 'ㅾ'), ('ㅅ', 'ㅅ', 'ㅆ'),
+];
+/// The old letters that can end a syllable.
+const OLD_FINALS: &str = "ㅿㆁㆆ";
+/// Old letters as the parts of a syllable: the first part, or the vowel, and the last (0 for none).
+const OLD_PARTS: [(char, u32, u32); 24] = [
+    ('ㅿ', 0x1140, 0x11EB), ('ㆁ', 0x114C, 0x11F0), ('ㆆ', 0x1159, 0x11F9), ('ㆍ', 0x119E, 0), ('ㆎ', 0x11A1, 0),
+    ('ㅸ', 0x112B, 0), ('ㅹ', 0x112C, 0), ('ㅱ', 0x111D, 0), ('ㆄ', 0x1157, 0), ('ㆀ', 0x1147, 0), ('ㆅ', 0x1158, 0), ('ㅥ', 0x1114, 0),
+    ('ㅲ', 0x111E, 0), ('ㅳ', 0x1120, 0), ('ㅄ', 0x1121, 0), ('ㅴ', 0x1122, 0), ('ㅵ', 0x1123, 0), ('ㅶ', 0x1127, 0), ('ㅷ', 0x1129, 0),
+    ('ㅺ', 0x112D, 0), ('ㅻ', 0x112E, 0), ('ㅼ', 0x112F, 0), ('ㅽ', 0x1132, 0), ('ㅾ', 0x1136, 0),
+];
+
+/// A letter as the part of a syllable that `list` holds, which starts at `first` in Unicode.
+fn syllable_part(list: &str, first: u32, jamo: char) -> Option<char> {
+    let modern = list.chars().position(|listed| listed == jamo).map(|place| first + place as u32);
+    let old = || OLD_PARTS.iter().find(|(old, ..)| *old == jamo)
+        .map(|(_, part, last)| if first == 0x11A8 { *last } else { *part }).filter(|part| *part != 0);
+    char::from_u32(modern.or_else(old)?)
+}
 const DOUBLE_FINALS: [(char, char, char); 11] = [
     ('ㄱ', 'ㅅ', 'ㄳ'), ('ㄴ', 'ㅈ', 'ㄵ'), ('ㄴ', 'ㅎ', 'ㄶ'), ('ㄹ', 'ㄱ', 'ㄺ'), ('ㄹ', 'ㅁ', 'ㄻ'), ('ㄹ', 'ㅂ', 'ㄼ'), ('ㄹ', 'ㅅ', 'ㄽ'),
     ('ㄹ', 'ㅌ', 'ㄾ'), ('ㄹ', 'ㅍ', 'ㄿ'), ('ㄹ', 'ㅎ', 'ㅀ'), ('ㅂ', 'ㅅ', 'ㅄ'),
@@ -186,6 +284,11 @@ fn joined(table: &[(char, char, char)], first: char, second: char) -> Option<cha
 
 fn parted(table: &[(char, char, char)], both: char) -> Option<(char, char)> {
     table.iter().find(|(_, _, joined)| *joined == both).map(|(first, second, _)| (*first, *second))
+}
+
+/// Whether the Hangul layout typed with is 두벌식 옛글.
+fn old_letters() -> bool {
+    HANGUL_LAYOUTS[choice().hangul].0 == HangulLayout::OldTwoSet
 }
 
 /// The syllable being typed.
@@ -210,6 +313,14 @@ impl Composer {
                 return syllable.to_string();
             }
         }
+        // A syllable with an old letter has no character of its own: its parts, one after another.
+        if let (Some(initial), Some(vowel)) = (self.initial, self.vowel) {
+            let parts = [syllable_part(INITIALS, 0x1100, initial), syllable_part(VOWELS, 0x1161, vowel)];
+            let last = self.last.map(|last| syllable_part(FINALS, 0x11A8, last));
+            if let ([Some(initial), Some(vowel)], None | Some(Some(_))) = (parts, last) {
+                return [initial, vowel].into_iter().chain(last.flatten()).collect();
+            }
+        }
         [self.initial, self.vowel, self.last].into_iter().flatten().collect()
     }
 
@@ -231,11 +342,17 @@ impl Composer {
             Stroke::Consonant(jamo) => {
                 if let (Some(_), Some(_)) = (self.initial, self.vowel) {
                     let ending = match self.last {
-                        None => Some(jamo).filter(|jamo| FINALS.contains(*jamo)),
+                        None => Some(jamo).filter(|jamo| FINALS.contains(*jamo) || OLD_FINALS.contains(*jamo)),
                         Some(last) => joined(&DOUBLE_FINALS, last, jamo),
                     };
                     if let Some(ending) = ending {
                         self.last = Some(ending);
+                        return String::new();
+                    }
+                }
+                if self.vowel.is_none() && self.last.is_none() && old_letters() {
+                    if let Some(both) = self.initial.and_then(|initial| joined(&OLD_INITIALS, initial, jamo)) {
+                        self.initial = Some(both);
                         return String::new();
                     }
                 }
@@ -300,7 +417,8 @@ impl Composer {
 
     /// Whether a vowel takes the last consonant along: only in 두벌식, whose consonants are one set.
     fn moves_last(&self) -> bool {
-        HANGUL_LAYOUTS[choice().hangul].0 == HangulLayout::TwoSet && self.initial.is_some() && self.vowel.is_some()
+        matches!(HANGUL_LAYOUTS[choice().hangul].0, HangulLayout::TwoSet | HangulLayout::OldTwoSet)
+            && self.initial.is_some() && self.vowel.is_some()
     }
 
     /// Takes the last key back; false when nothing was being typed.
@@ -309,8 +427,8 @@ impl Composer {
             self.last = parted(&DOUBLE_FINALS, last).map(|(first, _)| first);
         } else if let Some(vowel) = self.vowel {
             self.vowel = parted(&DOUBLE_VOWELS, vowel).map(|(first, _)| first);
-        } else if self.initial.is_some() {
-            self.initial = None;
+        } else if let Some(initial) = self.initial {
+            self.initial = parted(&OLD_INITIALS, initial).filter(|_| old_letters()).map(|(first, _)| first);
         } else {
             return false;
         }
@@ -377,4 +495,55 @@ pub(crate) fn two_set_keys(text: &str) -> Option<String> {
         }
     }
     Some(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CHOICE, Choice, Composer, HANGUL_LAYOUTS, HangulLayout, KEYS, LATIN_LAYOUTS, LatinLayout, OLD_INITIALS, OLD_PARTS, Stroke, hangul, latin,
+    };
+
+    fn typed(layout: HangulLayout, keys: &[(u16, bool)]) -> String {
+        let place = HANGUL_LAYOUTS.iter().position(|(listed, _)| *listed == layout).unwrap();
+        CHOICE.set(Some(Choice { on: true, hangul: place, latin: 0 }));
+        let mut composer = Composer::default();
+        let mut text: String = keys.iter().map(|(vk, shift)| composer.press(hangul(layout, *vk, *shift).unwrap())).collect();
+        text.push_str(&composer.finish());
+        CHOICE.set(None);
+        text
+    }
+
+    #[test]
+    fn every_layout_types_something_with_every_key() {
+        for (layout, name) in LATIN_LAYOUTS {
+            for key in KEYS {
+                assert!(latin(layout, key, false, false).is_some() && latin(layout, key, true, false).is_some(), "{name} {key:02X}");
+            }
+        }
+        assert_eq!(latin(LatinLayout::Colemak, 0x45, false, false), Some('f'));
+        assert_eq!(latin(LatinLayout::Russian, 0x51, false, true), Some('Й'));
+        assert_eq!(latin(LatinLayout::Greek, 0x41, true, true), Some('α'));
+    }
+
+    #[test]
+    fn kept_layouts_keep_their_places() {
+        assert_eq!(HANGUL_LAYOUTS[..3].iter().map(|(_, name)| *name).collect::<Vec<_>>(), ["두벌식", "세벌식 최종", "세벌식 390"]);
+        assert_eq!(LATIN_LAYOUTS[..3].iter().map(|(_, name)| *name).collect::<Vec<_>>(), ["쿼티(QWERTY)", "드보락(Dvorak)", "기호"]);
+    }
+
+    #[test]
+    fn old_hangul_is_written_as_its_parts() {
+        // ㅎ ㆍ ㄴ, then ㅂ ㅇ ㅣ: only a syllable with an old letter is written as its parts.
+        assert_eq!(typed(HangulLayout::OldTwoSet, &[(0x47, false), (0x4B, true), (0x53, false)]), "\u{1112}\u{119E}\u{11AB}");
+        assert_eq!(typed(HangulLayout::OldTwoSet, &[(0x51, false), (0x44, false), (0x4C, false)]), "\u{112B}\u{1175}");
+        assert_eq!(typed(HangulLayout::OldTwoSet, &[(0x47, false), (0x4B, false), (0x53, false), (0x52, false), (0x4D, false), (0x46, false)]), "한글");
+        assert!(OLD_INITIALS.iter().all(|(_, _, both)| *both == 'ㅆ' || OLD_PARTS.iter().any(|(old, ..)| old == both)));
+    }
+
+    #[test]
+    fn plain_three_set_needs_no_shift() {
+        assert_eq!(hangul(HangulLayout::ThreeSetPlain, 0xBD, false), Some(Stroke::Final('ㅈ')));
+        // ㅁ ㅏ ㅈ and ㄱ ㅣ.
+        assert_eq!(typed(HangulLayout::ThreeSetPlain, &[(0x49, false), (0x46, false), (0xBD, false), (0x4B, false), (0x44, false)]), "맞기");
+    }
 }

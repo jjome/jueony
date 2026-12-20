@@ -1016,6 +1016,9 @@ impl WindowState {
         let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
         for entry in entries_iter {
             match entry {
+                // 환경 설정 › RTL 언어 글자 방향 변경 옵션 표시 brings these two out.
+                Item(_, MenuCommand::ParagraphLeftToRight | MenuCommand::ParagraphRightToLeft)
+                    if !crate::phrases::preference(crate::phrases::RTL_DIRECTION) => {}
                 Item(label, command) => {
                     let shortcut = crate::document_menu::command_shortcut(*command);
                     let text = wide(&match shortcut { Some(keys) => format!("{label}\t{keys}"), None => (*label).to_owned() });
@@ -1301,7 +1304,8 @@ impl WindowState {
                 M::BodySizeLarger, M::BodySizeSmaller, M::NarrowerSpacing, M::WiderSpacing, M::NarrowerRatio, M::WiderRatio]),
             Sub("글자 색(&J)", &[M::TextColourBlack, M::TextColourRed, M::TextColourBlue, M::TextColourPurple, M::TextColourGreen, M::TextColourYellow, M::TextColourCyan, M::TextColourWhite]),
             Sub("형광펜(&K)", &[M::HighlightText, M::HighlightColour, M::PreviousHighlight, M::NextHighlight, M::RemoveHighlight]),
-            Sub("문단 서식(&G)", &[M::SingleLineInput, M::KeepWithNextParagraph, M::ProtectParagraph, M::QuickHangingIndent, M::InsertLineTabs, M::RemoveLineTabs]), Separator,
+            Sub("문단 서식(&G)", &[M::SingleLineInput, M::KeepWithNextParagraph, M::ProtectParagraph, M::QuickHangingIndent, M::InsertLineTabs, M::RemoveLineTabs]),
+            Item("왼쪽에서 오른쪽(&4)", M::ParagraphLeftToRight), Item("오른쪽에서 왼쪽(&5)", M::ParagraphRightToLeft), Separator,
             Item("문단 번호 모양(&N)...", M::NumberBulletDialog), List("문단 번호 적용/해제(&U)\tCtrl+Shift+Insert", LIST_NUMBER_TOGGLE),
             List("글머리표 적용/해제(&B)\tCtrl+Shift+Delete", LIST_BULLET_TOGGLE), Item("그림 글머리표 적용/해제(&E)", M::TogglePictureBullet),
             Item("글머리표 모양(&F)...", M::BulletDialog), Item("그림 글머리표 모양(&I)...", M::PictureBulletDialog), Separator,

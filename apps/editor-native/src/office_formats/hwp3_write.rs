@@ -640,11 +640,35 @@ impl Writer<'_> {
         let mut control = object_start(11);
         let mut frame = self.frame(picture.place, None, (picture.width, picture.height));
         frame.resize(348, 0);
+        // Hangul 2024 sets this option on every picture it writes, and shows one without it as a negative.
+        frame[14..16].copy_from_slice(&0x0002u16.to_le_bytes());
         // 2: the picture is in the document.
         frame[74] = 2;
         frame[83..83 + 256].copy_from_slice(&string(&name, 256));
         control.extend_from_slice(&frame);
         end_of_list(&mut control);
         line.control(&control, look, if picture.place.is_some() { 0 } else { picture.width });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_not_shown_as_a_negative() {
+        let data = images::encode_png(1, 1, png::ColorType::Rgb, &[70, 130, 180]).unwrap();
+        let picture = FlowPicture {
+            image: 0, width: 3000, height: 3000, description: String::new(), link: None, place: None, crop: [0; 4],
+        };
+        let paragraph = FlowParagraph { inlines: vec![Inline::Picture(picture)], ..Default::default() };
+        let flow = Flow {
+            sections: vec![FlowSection { blocks: vec![Block::Paragraph(paragraph)], ..Default::default() }],
+            images: vec![FlowImage { data, extension: "png".into() }], ..Default::default()
+        };
+        let (bytes, _) = write(&flow);
+        // The frame's name is 83 bytes in, its options 14.
+        let name = bytes.windows(12).position(|part| part == b"E$$00000.png").unwrap();
+        assert_eq!(bytes[name - 83 + 14..name - 83 + 16], 0x0002u16.to_le_bytes());
     }
 }

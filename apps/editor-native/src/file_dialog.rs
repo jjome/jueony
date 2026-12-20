@@ -17,10 +17,11 @@ use windows::{
             Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_ALLNONSTORAGEITEMS, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
             FOS_NOCHANGEDIR, FOS_NOTESTFILECREATE, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
             FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
-            IFileSaveDialog, SIGDN_FILESYSPATH,
+            FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_DEFAULT, FDESVR_DEFAULT, IFileDialogEvents, IFileDialogEvents_Impl,
+            IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
         },
     },
-    core::{Error, HRESULT, PCWSTR, w},
+    core::{Error, HRESULT, PCWSTR, Ref, implement, w},
 };
 
 #[derive(Debug)]
@@ -564,7 +565,60 @@ fn show_new_document_dialog_with(dialog: &IFileSaveDialog, owner: HWND, more: &[
     }
     // 인터넷 문서 (*.htm) when 환경 설정 adds it to the types.
     let other: &[&str] = if crate::phrases::preference(crate::phrases::HTML_TYPE) { &["txt", "htm", "html"] } else { &["txt"] };
-    selected_path_or(dialog, owner, &[other, more].concat())?.map(new_destination).transpose()
+    let taken = [other, more].concat();
+    let typed = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let listener: IFileDialogEvents = TypedName(typed.clone()).into();
+    let subscription = unsafe { dialog.Advise(&listener)? };
+    let chosen = selected_path_or(dialog, owner, &taken);
+    unsafe { dialog.Unadvise(subscription)? };
+    let mut path = chosen?;
+    if !more.is_empty() && let Some(named) = path.as_deref().and_then(|chosen| as_typed(chosen, &typed.borrow(), &taken)) {
+        path = Some(named);
+    }
+    path.map(new_destination).transpose()
+}
+
+/// Keeps the name as it stood in the box when 저장 was pressed, before Windows adds an extension.
+#[implement(IFileDialogEvents)]
+struct TypedName(std::rc::Rc<std::cell::RefCell<String>>);
+
+#[allow(non_snake_case)]
+impl IFileDialogEvents_Impl for TypedName_Impl {
+    fn OnFileOk(&self, dialog: Ref<IFileDialog>) -> windows::core::Result<()> {
+        let name = unsafe { dialog.ok()?.GetFileName()? };
+        self.0.replace(String::from_utf16_lossy(unsafe { name.as_wide() }));
+        unsafe { CoTaskMemFree(Some(name.0.cast())) };
+        Ok(())
+    }
+
+    fn OnFolderChanging(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> windows::core::Result<()> { Ok(()) }
+    fn OnFolderChange(&self, _: Ref<IFileDialog>) -> windows::core::Result<()> { Ok(()) }
+    fn OnSelectionChange(&self, _: Ref<IFileDialog>) -> windows::core::Result<()> { Ok(()) }
+    fn OnTypeChange(&self, _: Ref<IFileDialog>) -> windows::core::Result<()> { Ok(()) }
+    fn OnShareViolation(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> windows::core::Result<FDE_SHAREVIOLATION_RESPONSE> { Ok(FDESVR_DEFAULT) }
+    fn OnOverwrite(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> windows::core::Result<FDE_OVERWRITE_RESPONSE> { Ok(FDEOR_DEFAULT) }
+}
+
+/// The path without the extension Windows put after one that was typed: `a.docx` while 파일 형식
+/// says *.hwp comes back as `a.docx.hwp`, though its name asks for a Word document.
+fn as_typed(path: &Path, typed: &str, taken: &[&str]) -> Option<PathBuf> {
+    let named = path.with_extension("");
+    let extension = named.extension()?.to_str()?;
+    let known = ["hwp", "hwpx"].iter().chain(taken).any(|known| extension.eq_ignore_ascii_case(known));
+    let wanted = Path::new(typed).extension()?.to_str()?.eq_ignore_ascii_case(extension);
+    (known && wanted).then_some(named)
+}
+
+#[cfg(test)]
+#[test]
+fn a_typed_extension_is_the_one_saved() {
+    let taken = ["txt", "docx"];
+    let named = |path: &str, typed: &str| as_typed(Path::new(path), typed, &taken);
+    assert_eq!(named("C:/a.docx.hwp", "a.docx"), Some(PathBuf::from("C:/a.docx")));
+    assert_eq!(named("C:/a.hwpx.hwp", "C:/a.HWPX"), Some(PathBuf::from("C:/a.hwpx")));
+    assert_eq!(named("C:/a.docx.hwp", "a.docx.hwp"), None);
+    assert_eq!(named("C:/v1.2.hwp", "v1.2"), None);
+    assert_eq!(named("C:/a.hwp", "a"), None);
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {

@@ -1,6 +1,16 @@
-# 시험을 시작할 때 먼저 볼 것 (2026-12-20 구현 회차)
+# 2026-12-20 구현 회차의 위험 목록과 시험 결과
 
-구현한 작업들이 남긴 위험과 추정 목록이다. 작업 이름은 통합 커밋의 이름과 같다. 시험은 아직 하지 않았다.
+## 시험 결과
+
+- 기능별 문서 157가지를 HWP와 HWPX로 저장해 한글 2024에서 열고 되돌려 비교했다. 아래 "추정으로 저장" 항목 가운데 줄 번호, 바탕쪽, 메모와 메모 모양, 세로쓰기, 글맵시, 양식 목록, 그림자, 그림 효과는 이 비교로 실제 저장 자리를 확인해 고쳤다.
+- 한글 97과 HWPML로 저장한 문서를 한글 2024에서 열어 글, 표, 그림, 각주를 확인했다. DOCX, RTF, ODT, HTML은 주어니로 다시 열어 확인했고, Word나 LibreOffice로는 열어 보지 않았다.
+- 저장소의 문서 520개에서 글자 하나를 치고 지웠을 때 482개는 화면이 그대로였다. 38개는 줄이나 표의 자리가 움직인다.
+- 시험하지 않은 것: 암호와 배포용 문서를 한글에서 여는 것, 종이 인쇄, 메일·번역처럼 바깥으로 보내는 것, 화면 찍기, PDF/A 검증, 점자 규정 대조.
+
+## 시험 전에 적은 위험
+
+구현한 작업들이 남긴 위험과 추정 목록이다. 작업 이름은 통합 커밋의 이름과 같다. 시험 전에 적은 그대로 둔다.
+
 Data safety (stored by inference, not measured in Hangul):
 - SECTION: HWP line numbers in last 9 bytes of the section record; own stream /JueonyLineNumbers. Section/page edits no longer require the raw HWP stream to re-serialize byte for byte.
 - MASTER: HWP 임의 쪽/맨 위로/겹치게 in spare bits 0x04/0x08/0x10 and bytes 20-21 of the list header.

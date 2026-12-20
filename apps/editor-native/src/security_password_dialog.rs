@@ -135,7 +135,7 @@ static ONE_CONTROLS: [Control; 5] = [
     status(62),
 ];
 
-static DISTRIBUTE: Layout = Layout { width: 470, height: 250, controls: &DISTRIBUTE_CONTROLS, decor: &[] };
+static DISTRIBUTE: Layout = Layout { width: 470, height: 272, controls: &DISTRIBUTE_CONTROLS, decor: &[] };
 static DISTRIBUTE_CONTROLS: [Control; 11] = [
     c(ACCEPT, Kind::DefaultButton, [372, 14, 86, 26], "저장(&D)"),
     c(CANCEL, Kind::Button, [372, 46, 86, 26], "취소"),
@@ -145,7 +145,7 @@ static DISTRIBUTE_CONTROLS: [Control; 11] = [
     c(NO_PRINT, Kind::Check, [32, 114, 300, 22], "인쇄 제한(&P)"),
     c(NO_COPY, Kind::Check, [32, 140, 300, 22], "복사 제한(&O)"),
     status(172),
-    c(0, Kind::Status, [16, 206, 440, 36],
+    c(0, Kind::Status, [16, 206, 440, 58],
         "읽기 전용으로 열리는 HWP 파일(*.hwp)을 따로 만듭니다. HWPX 형식의 배포용 문서는 만들 수 없습니다.\n지금 편집하는 문서는 그대로 두며, 문서 이력은 배포용 문서에 넣지 않습니다."),
 ];
 

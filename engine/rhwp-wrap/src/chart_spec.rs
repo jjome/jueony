@@ -60,11 +60,15 @@ pub enum ChartKind {
     Radar,
     /// 거품형: each point has a size besides its two numbers.
     Bubble,
-    /// 주식형: three series are 고가, 저가, 종가; four have 시가 before them.
+    /// 주식형: three series are 고가, 저가, 종가; four have 시가 before them. With
+    /// [`ChartSpec::volume`] a 거래량 series comes first.
     Stock,
     /// 혼합형: each series is drawn as its [`Mark`] says.
     Combo,
-    /// A surface or another mixture: its data and looks change, its kind only by choosing another.
+    /// 표면형: the series are the rows of a grid of heights over the categories, coloured by
+    /// value bands; [`ChartSpec::solid`] for the 3차원 mesh, else 등고선 seen from above.
+    Surface,
+    /// A mixture the list has not: its data and looks change, its kind only by choosing another.
     Other,
 }
 
@@ -81,7 +85,7 @@ impl ChartKind {
 
     /// Has a 3차원 form.
     pub fn has_solid(self) -> bool {
-        matches!(self, Self::Column | Self::Bar | Self::Line | Self::Pie | Self::Area)
+        matches!(self, Self::Column | Self::Bar | Self::Line | Self::Pie | Self::Area | Self::Surface)
     }
 
     /// Its first column holds numbers, not names.
@@ -272,6 +276,11 @@ pub struct ChartSpec {
     /// Of a 원형, and how many of its last slices it shows (0 for the usual two).
     pub second_plot: SecondPlot,
     pub split: usize,
+    /// 철사: a 표면형 of lines only.
+    pub wireframe: bool,
+    /// A 주식형 whose first series is 거래량, drawn as bars by the main axis; the prices go by
+    /// the 보조 축.
+    pub volume: bool,
     pub table: ChartTable,
     /// 보조 값 축 of a 혼합형.
     pub second_axis: ChartAxis,
@@ -324,8 +333,15 @@ impl ChartSpec {
         made.keep_own(self);
         made.kind = kind;
         made.solid = self.solid && kind.has_solid();
+        made.wireframe = self.wireframe && kind == ChartKind::Surface;
+        made.volume = self.volume && kind == ChartKind::Stock;
         if kind != ChartKind::Pie {
             made.second_plot = SecondPlot::None;
+        }
+        if kind == ChartKind::Surface {
+            // A surface is coloured by its values: it neither stacks nor has labels.
+            made.stacking = Stacking::None;
+            made.labels = ChartLabels::default();
         }
         if kind != self.kind {
             made.labels.place.clear();
@@ -355,6 +371,8 @@ impl ChartSpec {
         self.solid = other.solid;
         self.second_plot = other.second_plot;
         self.split = other.split;
+        self.wireframe = other.wireframe;
+        self.volume = other.volume;
         self.table = other.table;
         self.second_axis = other.second_axis.clone();
     }
@@ -368,6 +386,7 @@ impl ChartSpec {
             && (self.kind != ChartKind::Bubble || self.series.iter().all(sized))
             && second.min.zip(second.max).is_none_or(|(min, max)| min < max)
             && second.unit.is_none_or(|unit| unit > 0.0)
+            && (!self.volume || (self.kind == ChartKind::Stock && self.series.len() >= 2))
     }
 
     /// 행/열 전환: rows become series and series rows; the new series take the chart's own colours.
@@ -391,7 +410,7 @@ impl ChartSpec {
     }
 
     pub fn takes_errors(&self) -> bool {
-        let round = self.kind.round() || matches!(self.kind, ChartKind::Radar | ChartKind::Other);
+        let round = self.kind.round() || matches!(self.kind, ChartKind::Radar | ChartKind::Surface | ChartKind::Other);
         !self.solid && !round
     }
 
@@ -482,7 +501,7 @@ impl Mirror<engine::ChartKind> for ChartKind {
             Self::Line | Self::Stock => engine::ChartKind::Line,
             Self::Pie => engine::ChartKind::Pie,
             Self::Doughnut => engine::ChartKind::Doughnut,
-            Self::Area | Self::Bubble => engine::ChartKind::Area,
+            Self::Area | Self::Bubble | Self::Surface => engine::ChartKind::Area,
             Self::Scatter => engine::ChartKind::Scatter,
             Self::Radar => engine::ChartKind::Radar,
             Self::Other => engine::ChartKind::Other,
@@ -570,6 +589,29 @@ mod tests {
         assert!(spec.series[1].second && spec.takes_table());
         spec.set_kind(ChartKind::Pie);
         assert!(!spec.series[1].second && !spec.takes_trends());
+    }
+
+    #[test]
+    fn a_surface_and_the_volume_go_with_their_kinds() {
+        let mut spec = ChartSpec::new(ChartKind::Column);
+        spec.categories = vec!["하나".into(), "둘".into()];
+        spec.series = (0..3).map(|index| ChartSeries {
+            name: format!("계열 {index}"), values: vec![Some(1.0), Some(2.0)], ..ChartSeries::default()
+        }).collect();
+        (spec.stacking, spec.labels.value, spec.solid) = (Stacking::Stacked, true, true);
+        spec.set_kind(ChartKind::Surface);
+        assert!(spec.solid && spec.stacking == Stacking::None && !spec.labels.shown() && !spec.takes_errors() && !spec.takes_table());
+        spec.wireframe = true;
+        spec.set_kind(ChartKind::Stock);
+        assert!(!spec.wireframe && !spec.solid);
+        spec.volume = true;
+        assert!(spec.valid());
+        spec.set_kind(ChartKind::Stock);
+        assert!(spec.volume);
+        spec.series.truncate(1);
+        assert!(!spec.valid());
+        spec.set_kind(ChartKind::Line);
+        assert!(!spec.volume && spec.valid());
     }
 
     #[test]

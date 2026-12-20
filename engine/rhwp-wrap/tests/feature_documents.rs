@@ -180,6 +180,22 @@ const FEATURES: &[(&str, Build, Read)] = &[
             series.look.line.paint = Paint::None;
         }
     }), drawn),
+    ("chart-volume-stock", |document| put_changed_chart(document, |spec| {
+        let (open, close) = (spec.series[0].clone(), spec.series[1].clone());
+        spec.series.insert(1, open);
+        spec.series.push(close);
+        spec.set_kind(ChartKind::Stock);
+        spec.volume = true;
+        spec.second_axis = ChartAxis { shown: true, ..ChartAxis::default() };
+    }), drawn),
+    ("chart-surface", |document| put_changed_chart(document, |spec| {
+        spec.set_kind(ChartKind::Surface);
+        spec.solid = true;
+    }), drawn),
+    ("chart-contour-wire", |document| put_changed_chart(document, |spec| {
+        spec.set_kind(ChartKind::Surface);
+        spec.wireframe = true;
+    }), drawn),
     ("chart-mixed", |document| put_changed_chart(document, |spec| {
         spec.set_kind(ChartKind::Combo);
         spec.series[1].second = true;

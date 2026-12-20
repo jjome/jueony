@@ -13,8 +13,10 @@ enum Own {
     Second(SecondPlot),
     /// 혼합형, its lines by the 보조 축 or not.
     Mixed(bool),
-    /// 주식형 of so many series.
-    Stock(usize),
+    /// 주식형 of so many series, the first of them 거래량 or not.
+    Stock(usize, bool),
+    /// 표면형: 3차원 or 등고선, and 철사 or not.
+    Surface(bool, bool),
 }
 
 /// A row of 차트 종류: its name and what it makes of a chart.
@@ -45,7 +47,7 @@ const fn drawn(name: &'static str, kind: ChartKind, markers: bool, joined: bool,
     KindChoice { name, kind, stacking: Stacking::None, markers, joined, smooth, own: Own::Flat }
 }
 
-pub(crate) const KINDS: [KindChoice; 41] = [
+pub(crate) const KINDS: [KindChoice; 47] = [
     row("묶은 세로 막대형", ChartKind::Column, Stacking::None),
     row("누적 세로 막대형", ChartKind::Column, Stacking::Stacked),
     row("100% 기준 누적 세로 막대형", ChartKind::Column, Stacking::Percent),
@@ -82,8 +84,14 @@ pub(crate) const KINDS: [KindChoice; 41] = [
     drawn("곡선 및 표식이 있는 분산형", ChartKind::Scatter, true, true, true),
     drawn("직선이 있는 분산형", ChartKind::Scatter, false, true, false),
     own("거품형", ChartKind::Bubble, Own::Flat),
-    own("주식형(고가-저가-종가)", ChartKind::Stock, Own::Stock(3)),
-    own("주식형(시가-고가-저가-종가)", ChartKind::Stock, Own::Stock(4)),
+    own("주식형(고가-저가-종가)", ChartKind::Stock, Own::Stock(3, false)),
+    own("주식형(시가-고가-저가-종가)", ChartKind::Stock, Own::Stock(4, false)),
+    own("주식형(거래량-고가-저가-종가)", ChartKind::Stock, Own::Stock(4, true)),
+    own("주식형(거래량-시가-고가-저가-종가)", ChartKind::Stock, Own::Stock(5, true)),
+    own("3차원 표면형", ChartKind::Surface, Own::Surface(true, false)),
+    own("3차원 표면형 철사", ChartKind::Surface, Own::Surface(true, true)),
+    own("표면형 등고선", ChartKind::Surface, Own::Surface(false, false)),
+    own("등고선 철사", ChartKind::Surface, Own::Surface(false, true)),
     row("방사형", ChartKind::Radar, Stacking::None),
     drawn("표식이 있는 방사형", ChartKind::Radar, true, false, false),
     drawn("채워진 방사형", ChartKind::Radar, false, true, false),
@@ -96,7 +104,11 @@ pub(crate) fn kind_of(spec: &ChartSpec) -> Option<usize> {
         Own::Solid => spec.solid,
         Own::Second(second) => spec.second_plot == second,
         Own::Mixed(second) => spec.series.iter().any(|series| series.second) == second,
-        Own::Stock(count) => (spec.series.len() >= 4) == (count >= 4),
+        Own::Stock(count, volume) => {
+            let prices = |count: usize, volume: bool| count.saturating_sub(usize::from(volume));
+            spec.volume == volume && (prices(spec.series.len(), spec.volume) >= 4) == (prices(count, volume) >= 4)
+        }
+        Own::Surface(solid, wireframe) => (spec.solid, spec.wireframe) == (solid, wireframe),
     };
     KINDS.iter().position(|choice| {
         choice.kind == spec.kind && same(choice) && (!spec.kind.stacks() || choice.stacking == spec.stacking) && match spec.kind {
@@ -108,31 +120,52 @@ pub(crate) fn kind_of(spec: &ChartSpec) -> Option<usize> {
     }).or_else(|| KINDS.iter().position(|choice| choice.kind == spec.kind))
 }
 
-/// Gives a 주식형 its 시가, 고가, 저가 and 종가: what is missing is made from what is there.
-fn fit_stock(spec: &mut ChartSpec, count: usize) -> Result<(), &'static str> {
-    if count == 3 && spec.series.len() == 4 && spec.kind == ChartKind::Stock {
-        spec.series.remove(0);
+/// Gives a 주식형 its 거래량 (when `volume`), 시가, 고가, 저가 and 종가, `count` series in all: what
+/// is missing is made from what is there.
+fn fit_stock(spec: &mut ChartSpec, count: usize, volume: bool) -> Result<(), &'static str> {
+    let mut list = spec.series.clone();
+    let was = (spec.kind == ChartKind::Stock).then_some(spec.volume);
+    let prices = count - usize::from(volume);
+    // 거래량 is the first series: the one the chart has, or the first of more than the prices.
+    let mut traded = if was == Some(true) && !list.is_empty() { Some(list.remove(0)) } else { None };
+    if volume && traded.is_none() && list.len() > prices {
+        traded = Some(list.remove(0));
     }
-    if spec.series.len() > count {
-        return Err(if count == 4 {
-            "이 주식형에는 시가, 고가, 저가, 종가의 계열 4개가 필요합니다. 데이터에서 나머지 계열을 지우세요."
-        } else {
-            "이 주식형에는 고가, 저가, 종가의 계열 3개가 필요합니다. 데이터에서 나머지 계열을 지우세요."
+    if was.is_some() && prices == 3 && list.len() == 4 {
+        list.remove(0);
+    }
+    if list.len() > prices {
+        return Err(match (prices, volume) {
+            (4, true) => "이 주식형에는 거래량, 시가, 고가, 저가, 종가의 계열 5개가 필요합니다. 데이터에서 나머지 계열을 지우세요.",
+            (_, true) => "이 주식형에는 거래량, 고가, 저가, 종가의 계열 4개가 필요합니다. 데이터에서 나머지 계열을 지우세요.",
+            (4, false) => "이 주식형에는 시가, 고가, 저가, 종가의 계열 4개가 필요합니다. 데이터에서 나머지 계열을 지우세요.",
+            _ => "이 주식형에는 고가, 저가, 종가의 계열 3개가 필요합니다. 데이터에서 나머지 계열을 지우세요.",
         });
     }
-    while spec.series.len() < count {
-        let missing = count - spec.series.len();
-        let have = spec.series.clone();
+    while list.len() < prices {
+        let missing = prices - list.len();
+        let have = list.clone();
         let row = |row: usize| have.iter().filter_map(move |series| series.values.get(row).copied().flatten());
         let rows = 0..spec.categories.len();
-        let (at, name, values): (usize, &str, Vec<Option<f64>>) = match (count, missing) {
+        let (at, name, values): (usize, &str, Vec<Option<f64>>) = match (prices, missing) {
             // 시가 is where the day before closed.
             (4, 1) => (0, "시가", rows.map(|at| have.last()?.values.get(at.saturating_sub(1)).copied().flatten()).collect()),
             (_, 1) | (4, 2) => (have.len().saturating_sub(1), "저가", rows.map(|at| row(at).reduce(f64::min)).collect()),
             _ => (0, "고가", rows.map(|at| row(at).reduce(f64::max)).collect()),
         };
-        spec.series.insert(at, series(name, values));
+        list.insert(at, series(name, values));
     }
+    if volume {
+        // Without one, the 거래량 stands for how far 종가 is from nothing.
+        let made = || {
+            let close: Vec<Option<f64>> =
+                list.last().map(|close| close.values.iter().map(|value| value.map(f64::abs)).collect()).unwrap_or_default();
+            series("거래량", close)
+        };
+        let traded = traded.unwrap_or_else(made);
+        list.insert(0, traded);
+    }
+    spec.series = list;
     Ok(())
 }
 
@@ -140,20 +173,22 @@ fn fit_stock(spec: &mut ChartSpec, count: usize) -> Result<(), &'static str> {
 pub(crate) fn apply_kind(spec: &mut ChartSpec, index: usize) -> Result<(), &'static str> {
     let Some(choice) = KINDS.get(index) else { return Ok(()) };
     match choice.own {
-        Own::Stock(count) => fit_stock(spec, count)?,
+        Own::Stock(count, volume) => fit_stock(spec, count, volume)?,
         Own::Mixed(_) if spec.series.len() < 2 => return Err("혼합형에는 계열이 2개 이상 필요합니다."),
         _ => {}
     }
     let was = spec.kind;
     spec.set_kind(choice.kind);
-    spec.solid = choice.own == Own::Solid;
+    spec.solid = matches!(choice.own, Own::Solid | Own::Surface(true, _));
+    spec.wireframe = matches!(choice.own, Own::Surface(_, true));
+    spec.volume = matches!(choice.own, Own::Stock(_, true));
     spec.second_plot = if let Own::Second(second) = choice.own { second } else { SecondPlot::None };
     if let Own::Mixed(second) = choice.own {
         for series in &mut spec.series {
             series.second = second && series.drawn == Mark::Line;
         }
-        set_second_axis(spec);
     }
+    set_second_axis(spec);
     if (was == ChartKind::Stock) != (choice.kind == ChartKind::Stock) {
         // A 주식형 shows its lines from 고가 to 저가, not those of its series.
         let paint = if choice.kind == ChartKind::Stock { Paint::None } else { Paint::Auto };
@@ -174,10 +209,15 @@ pub(crate) fn apply_kind(spec: &mut ChartSpec, index: usize) -> Result<(), &'sta
 }
 
 pub(crate) fn has_second_axis(spec: &ChartSpec) -> bool {
-    spec.kind == ChartKind::Combo && spec.series.iter().any(|series| series.second)
+    match spec.kind {
+        ChartKind::Combo => spec.series.iter().any(|series| series.second),
+        ChartKind::Stock => spec.volume,
+        _ => false,
+    }
 }
 
-/// The 보조 값 축 comes with the first series drawn by it, and goes with the last.
+/// The 보조 값 축 comes with the first series drawn by it, and goes with the last; the prices of a
+/// 주식형 with 거래량 go by it.
 pub(crate) fn set_second_axis(spec: &mut ChartSpec) {
     if !has_second_axis(spec) {
         spec.second_axis = ChartAxis::default();
@@ -268,6 +308,8 @@ pub(crate) fn apply_layout(spec: &mut ChartSpec, index: usize) {
     spec.title.shown = title;
     spec.legend = legend;
     let round = spec.kind.round();
+    // A 표면형 shows its values by colour.
+    let labels = labels && spec.kind != ChartKind::Surface;
     (spec.labels.value, spec.labels.percent) = (labels && !round, labels && round);
     (spec.labels.category, spec.labels.series) = (false, false);
     if !round {
@@ -561,6 +603,44 @@ mod tests {
         }
         assert!(apply_kind(&mut spec, index("시가-고가")).is_err());
         assert_eq!((spec.kind, spec.series.len()), (ChartKind::Column, 5));
+    }
+
+    #[test]
+    fn the_volume_comes_first_and_goes_with_its_kind() {
+        let index = |name: &str| KINDS.iter().position(|choice| choice.name == name).unwrap();
+        let mut spec = new_chart();
+        apply_kind(&mut spec, index("주식형(거래량-시가-고가-저가-종가)")).unwrap();
+        let names: Vec<&str> = spec.series.iter().map(|series| series.name.as_str()).collect();
+        assert_eq!(names, ["거래량", "시가", "계열 1", "계열 2", "계열 3"]);
+        assert_eq!(spec.series[0].values[0], spec.series[4].values[0].map(f64::abs));
+        assert!(spec.volume && spec.second_axis.shown && elements(&spec).iter().any(|(element, _)| *element == Element::SecondAxis));
+        apply_kind(&mut spec, index("주식형(거래량-고가-저가-종가)")).unwrap();
+        let names: Vec<&str> = spec.series.iter().map(|series| series.name.as_str()).collect();
+        assert_eq!(names, ["거래량", "계열 1", "계열 2", "계열 3"]);
+        apply_kind(&mut spec, index("주식형(고가-저가-종가)")).unwrap();
+        assert!(!spec.volume && spec.series.len() == 3 && !spec.second_axis.shown);
+        // Five series of their own: the first is the volume.
+        let mut spec = new_chart();
+        spec.series.extend(spec.series[..2].to_vec());
+        apply_kind(&mut spec, index("주식형(거래량-시가-고가-저가-종가)")).unwrap();
+        assert_eq!((spec.series.len(), spec.series[0].name.as_str()), (5, "계열 1"));
+        spec.series.push(spec.series[1].clone());
+        assert!(apply_kind(&mut spec, index("주식형(거래량-시가-고가-저가-종가)")).is_err());
+        assert_eq!(spec.series.len(), 6);
+    }
+
+    #[test]
+    fn a_surface_has_no_labels_and_its_own_forms() {
+        let mut spec = new_chart();
+        apply_layout(&mut spec, 2);
+        for name in ["3차원 표면형", "3차원 표면형 철사", "표면형 등고선", "등고선 철사"] {
+            let index = KINDS.iter().position(|choice| choice.name == name).unwrap();
+            apply_kind(&mut spec, index).unwrap();
+            assert_eq!(kind_of(&spec), Some(index), "{name}");
+            assert!(!spec.labels.shown() && spec.valid(), "{name}");
+        }
+        apply_layout(&mut spec, 2);
+        assert!(!spec.labels.shown());
     }
 
     #[test]

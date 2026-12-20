@@ -26,6 +26,9 @@ impl PngPlacementProposal {
         editor: &Jueony, version: DocumentVersion, owner: BodyObjectAddress, format: DocumentFormat,
     ) -> Result<Self, ReplayError> {
         let changed = || ReplayError::ChangedInlinePng;
+        if owner.is_inner() {
+            return Err(changed());
+        }
         let layout = editor.page_layout(version, 0..1).map_err(|_| changed())?;
         let [page] = layout.pages.as_slice() else { return Err(changed()) };
         let [selected] = page.pictures.as_slice() else { return Err(changed()) };

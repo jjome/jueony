@@ -95,7 +95,7 @@ pub enum PictureQuery {
     Svg(BodyObjectAddress),
 }
 
-pub use rhwp_wrap_outlines::{OutlineSegment, OutlineStep, svg_outlines, svg_to_png};
+pub use outlines::{OutlineSegment, OutlineStep, svg_outlines, svg_to_png};
 
 #[path = "adapters/svg_outlines.rs"]
-mod rhwp_wrap_outlines;
+mod outlines;

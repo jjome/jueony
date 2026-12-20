@@ -96,11 +96,13 @@ fn a026_section_merge_reopens_keeps_the_neighbor_png_and_undoes_in_both_formats(
         assert!(editor.merge_section_boundary(source, 0).is_err(), "{format:?}");
         assert!(editor.merge_section_boundary(source, 9).is_err(), "{format:?}");
         unchanged(&mut editor, source, format, &baseline);
-        // 거절: 다단인 왼쪽 구역(한 단 본문만 합친다).
+        // 다단인 왼쪽 구역도 합치고 단을 지킨다.
         let multi = editor.open_document(&baseline).unwrap();
         let multi = editor.set_section_columns(multi, 0, 2, PageLength(1200)).unwrap();
         let multi_bytes = editor.encode_document(multi, format).unwrap();
-        assert_eq!(editor.merge_section_boundary(multi, 1), Err(DocumentError::Unsupported), "{format:?}");
+        let joined = editor.merge_section_boundary(multi, 1).unwrap();
+        assert_eq!(editor.section_columns(joined.version, 0), Ok((2, PageLength(1200))), "{format:?}");
+        let multi = editor.undo(joined.version).unwrap();
         assert_eq!(editor.encode_document(multi, format).unwrap(), multi_bytes);
 
         let merged = editor.merge_section_boundary(source, 1).unwrap();
@@ -117,7 +119,7 @@ fn a026_section_merge_reopens_keeps_the_neighbor_png_and_undoes_in_both_formats(
         let undone = undo_redo_round_trip(&mut editor, merged.version, format, &baseline, &saved);
         assert_eq!(editor.page_layout(undone, 0..3).unwrap().total_pages, 3);
         assert!(keeps_png(&editor, undone, &png));
-        println!("{format:?}: A026 merge refused the first, missing and multi-column sections and kept the PNG");
+        println!("{format:?}: A026 merge refused the first and missing sections, kept the columns and the PNG");
     }
 }
 
@@ -211,11 +213,19 @@ fn a028_section_break_reopens_inherits_paper_keeps_the_png_section_and_undoes_in
         assert_eq!(before.total_pages, 2, "{format:?}");
         let paper = editor.section_page_setup(source, 1).unwrap();
 
-        // 거절: 그림이 있는 구역, 문단 머리(앞쪽이 빈 나누기), 글자 경계가 아닌 자리, 없는 문단.
-        for position in [at(0, 0, "그림".len()), at(1, 0, 0), at(1, 0, 1), at(1, 4, 0)] {
+        // 거절: 글자 경계가 아닌 자리, 없는 문단.
+        for position in [at(1, 0, 1), at(1, 4, 0)] {
             assert!(editor.insert_section_break(source, position).is_err(), "{format:?}: {position:?}");
         }
         unchanged(&mut editor, source, format, &baseline);
+        // 그림이 있는 구역과 문단 머리에서도 나누고, 그림을 지킨다.
+        for position in [at(0, 0, "그림".len()), at(1, 0, 0)] {
+            let held = editor.open_document(&baseline).unwrap();
+            let split = editor.insert_section_break(held, position).unwrap();
+            let wire = editor.encode_document(split.version, format).unwrap();
+            let again = editor.open_document(&wire).unwrap();
+            assert!(keeps_png(&editor, again, &png), "{format:?}: {position:?}");
+        }
 
         let broken = editor.insert_section_break(source, split).unwrap();
         assert_eq!(broken.version.revision, source.revision + 1, "{format:?}: one edit");
@@ -233,7 +243,7 @@ fn a028_section_break_reopens_inherits_paper_keeps_the_png_section_and_undoes_in
 
         let undone = undo_redo_round_trip(&mut editor, broken.version, format, &baseline, &saved);
         assert_eq!(editor.page_layout(undone, 0..2).unwrap().total_pages, 2);
-        println!("{format:?}: A028 split only the plain section, inherited its paper and kept the PNG");
+        println!("{format:?}: A028 split the section, inherited its paper and kept the PNG");
     }
 }
 
@@ -258,13 +268,17 @@ fn a040_section_columns_reopen_with_a_visible_second_column_keep_the_png_section
         let pages = editor.page_layout(source, 0..1).unwrap().total_pages;
         let before = editor.page_layout(source, 0..pages).unwrap();
 
-        // 거절: 0단, 1단의 간격, 본문 폭을 넘는 간격, 그림이 있는 구역, 없는 구역.
+        // 거절: 0단, 1단의 간격, 본문 폭을 넘는 간격, 없는 구역.
         assert_eq!(editor.set_section_columns(source, 0, 0, PageLength(0)), Err(DocumentError::InvalidPageGeometry));
         assert_eq!(editor.set_section_columns(source, 0, 1, PageLength(1200)), Err(DocumentError::InvalidPageGeometry));
         assert_eq!(editor.set_section_columns(source, 0, 3, PageLength(32_767)), Err(DocumentError::InvalidPageGeometry));
-        assert_eq!(editor.set_section_columns(source, 1, 2, PageLength(1200)), Err(DocumentError::Unsupported), "{format:?}");
         assert!(editor.set_section_columns(source, 9, 2, PageLength(1200)).is_err());
         unchanged(&mut editor, source, format, &baseline);
+
+        // 그림이 있는 구역도 두 단으로 바뀌고 그림을 지킨다.
+        let pictured = editor.open_document(&baseline).unwrap();
+        let pictured = editor.set_section_columns(pictured, 1, 2, PageLength(1200)).unwrap();
+        assert!(keeps_png(&editor, pictured, &png), "{format:?}");
 
         let columns = editor.set_section_columns(source, 0, 2, PageLength(1200)).unwrap();
         assert_eq!(columns.revision, source.revision + 1, "{format:?}: one edit");
@@ -399,6 +413,11 @@ fn shows_line(editor: &Jueony, version: DocumentVersion, page: u32, line: &str) 
     editor.page_layout(version, page..page + 1).unwrap().pages[0].text.iter().any(|run| run.text == line)
 }
 
+/// 둘째 쪽에서 바탕쪽 줄을 뺀 글자들.
+fn without(layout: &jueony_editor_native::PageLayout, line: &str) -> Vec<jueony_editor_native::PageTextRun> {
+    layout.pages[1].text.iter().filter(|run| run.text != line).cloned().collect()
+}
+
 #[test]
 fn a045_master_line_reopens_on_its_section_pages_keeps_the_png_and_undoes_in_both_formats() {
     let png = png();
@@ -422,10 +441,11 @@ fn a045_master_line_reopens_on_its_section_pages_keeps_the_png_and_undoes_in_bot
         assert_eq!(editor.section_master_line(reopened, 0), Ok(Some(line.to_owned())), "{format:?}");
         assert_eq!(editor.section_master_line(reopened, 1), Ok(None), "{format:?}: only the chosen section gets the master");
         assert!(shows_line(&editor, reopened, 0, line), "{format:?}: the master line is drawn on the section's page");
-        assert!(!shows_line(&editor, reopened, 1, line), "{format:?}");
+        // 한글 2024처럼 바탕쪽이 없는 다음 구역은 앞 구역의 바탕쪽을 이어 그린다.
+        assert!(shows_line(&editor, reopened, 1, line), "{format:?}");
         let after = editor.page_layout(reopened, 0..2).unwrap();
         assert_eq!(after.total_pages, 2, "{format:?}");
-        assert_eq!(after.pages[1].text, before.pages[1].text, "{format:?}: the other section's page is unchanged");
+        assert_eq!(without(&after, line), without(&before, line), "{format:?}: the other section's own text is unchanged");
         assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the master page and reopen");
 
         let undone = undo_redo_round_trip(&mut editor, set, format, &baseline, &saved);
@@ -471,7 +491,8 @@ fn a046_master_line_deletion_reopens_without_the_line_keeps_the_png_and_undoes_i
         assert!(!shows_line(&editor, reopened, 0, line), "{format:?}: the master line is gone from the page");
         let after = editor.page_layout(reopened, 0..2).unwrap();
         assert_eq!(after.total_pages, 2, "{format:?}");
-        assert_eq!(after.pages[1].text, before.pages[1].text, "{format:?}: the other section's page is unchanged");
+        assert!(!shows_line(&editor, reopened, 1, line), "{format:?}: nor on the section that continued it");
+        assert_eq!(without(&after, line), without(&before, line), "{format:?}: the other section's own text is unchanged");
         assert!(keeps_png(&editor, reopened, &png), "{format:?}: the PNG asset survives the deletion and reopen");
 
         let undone = undo_redo_round_trip(&mut editor, deleted, format, &baseline, &saved);

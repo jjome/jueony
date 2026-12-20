@@ -282,6 +282,7 @@ impl TableObjectChange {
                 before: read_table_margins(editor, version, cell.table, inner)?,
                 after: margins,
             }),
+            TableObjectRequest::ObjectText { owner, .. } if owner.is_inner() => return Err(ReplayError::ChangedObjectText),
             TableObjectRequest::ObjectText { owner, story, paragraph, text } => Self::ObjectText(ObjectTextChange {
                 anchor: owner.anchor,
                 control: owner.control,

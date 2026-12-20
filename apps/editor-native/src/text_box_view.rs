@@ -229,7 +229,7 @@ impl TextBoxView {
     pub fn capture(
         fingerprint: CellDocumentFingerprint, owner: BodyObjectAddress, text: &str, range: (usize, usize),
     ) -> Option<Self> {
-        if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
+        if owner.is_inner() || !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1)
             || (text.contains("\r\n") && !Self::story_range_is_valid(text, range))
         {
             return None;

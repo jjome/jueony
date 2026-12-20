@@ -2,7 +2,7 @@ use jueony_editor_native::{DocumentError, DocumentFormat, PageLength, PageOrient
 use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
 
 #[test]
-fn whole_document_setup_is_one_edit_and_rejects_changes_to_multicolumn_sections() {
+fn whole_document_setup_is_one_edit_and_keeps_columns() {
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
     fixture.apply(DocumentEdit::ReplaceText {
@@ -51,11 +51,17 @@ fn whole_document_setup_is_one_edit_and_rejects_changes_to_multicolumn_sections(
 
         let columns = editor.set_section_columns(reopened, 1, 2, PageLength(1200)).unwrap();
         let columns_bytes = editor.encode_document(columns, format).unwrap();
-        assert_eq!(editor.set_all_section_page_setup(columns, original), Err(DocumentError::Unsupported));
-        assert_eq!(editor.encode_document(columns, format).unwrap(), columns_bytes);
-        assert_eq!(editor.section_page_setup(columns, 0), Ok(setup));
-        assert_eq!(editor.section_columns(columns, 1), Ok((2, PageLength(1200))));
         assert_eq!(editor.set_all_section_page_setup(columns, setup), Ok(columns));
+        // A section with columns takes new paper too, and keeps its columns.
+        let narrowed = editor.set_all_section_page_setup(columns, original).unwrap();
+        let wire = editor.encode_document(narrowed, format).unwrap();
+        let again = editor.open_document(&wire).unwrap();
+        for section in 0..2 {
+            assert_eq!(editor.section_page_setup(again, section), Ok(original));
+        }
+        assert_eq!(editor.section_columns(again, 1), Ok((2, PageLength(1200))));
+        let columns = editor.undo(narrowed).unwrap();
+        assert_eq!(editor.encode_document(columns, format).unwrap(), columns_bytes);
     }
 }
 
@@ -117,15 +123,19 @@ fn explicit_section_range_reopens_and_rolls_back_as_one_edit() {
         let saved = editor.encode_document(multi, format).unwrap();
         let multi = editor.open_document(&saved).unwrap();
         let preflight = editor.encode_document(multi, format).unwrap();
-        assert_eq!(editor.set_section_range_page_setup(multi, 1..3, initial), Err(DocumentError::Unsupported));
+        let changed = editor.set_section_range_page_setup(multi, 1..3, initial).unwrap();
+        assert_eq!(editor.section_page_setup(changed, 1), Ok(initial));
+        assert_eq!(editor.section_columns(changed, 2), Ok((2, PageLength(1200))));
+        let multi = editor.undo(changed).unwrap();
         assert_eq!(editor.encode_document(multi, format).unwrap(), preflight);
-        assert_eq!(editor.section_page_setup(multi, 1), Ok(setup));
-        assert_eq!(editor.section_columns(multi, 2), Ok((2, PageLength(1200))));
 
         let complex = editor.open_document(&encoded).unwrap();
         let complex = editor.set_section_master_line(complex, 2, Some("보존할 바탕쪽")).unwrap();
         let complex_bytes = editor.encode_document(complex, format).unwrap();
-        assert_eq!(editor.set_section_range_page_setup(complex, 1..3, initial), Err(DocumentError::Unsupported));
+        let changed = editor.set_section_range_page_setup(complex, 1..3, initial).unwrap();
+        assert_eq!(editor.section_page_setup(changed, 2), Ok(initial));
+        assert_eq!(editor.section_master_line(changed, 2), Ok(Some("보존할 바탕쪽".to_owned())));
+        let complex = editor.undo(changed).unwrap();
         assert_eq!(editor.encode_document(complex, format).unwrap(), complex_bytes);
     }
 }
@@ -164,9 +174,6 @@ fn vertical_margins_keep_equal_columns_and_neighbor_after_round_trip() {
             assert!(before_layout.pages[0].text.iter().any(|run| run.bounds.x > before_layout.pages[0].size.width / 2.0));
             let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "본문".len() };
             let caret = editor.caret_rect(version, at).unwrap();
-            let mut horizontal = original;
-            horizontal.margins.left = PageLength(original.margins.left.0 + 100);
-            assert_eq!(editor.set_section_range_page_setup(version, 0..2, horizontal), Err(DocumentError::Unsupported));
             let mut invalid = original;
             invalid.margins.top = original.paper_height;
             assert_eq!(editor.set_all_section_page_setup(version, invalid), Err(DocumentError::InvalidPageGeometry));

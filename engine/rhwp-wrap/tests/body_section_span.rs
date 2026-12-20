@@ -40,9 +40,9 @@ fn read_body_section_span_preserves_text_and_owns_only_matching_body_runs() {
         assert!(matches!(reopened.body_span_fragments(0, start, end), Err(EditDocumentError::InvalidRange)));
         assert!(matches!(reopened.paste_body(start, end, &["변경"]), Err(EditDocumentError::InvalidRange)));
         reopened.insert_table_with_width(at(1, 1, 0), 2, 2, PageLength(18_000)).unwrap();
-        assert!(matches!(
-            reopened.read_body_section_span(start, end),
-            Err(EditDocumentError::UnsupportedContent)
-        ), "{format:?}: crossing an intervening table must fail");
+        // A table on the way is crossed; the text around it stays in order.
+        let crossing = reopened.read_body_section_span(start, end).unwrap();
+        let text = crossing.plain_text();
+        assert!(text.starts_with("한A🙂\r\n") && text.ends_with("\r\n끝"), "{format:?}: {text:?}");
     }
 }

@@ -96,7 +96,12 @@ fn collapsed_body_and_unsupported_structure_preserve_document_bytes() {
         at: TextPosition { paragraph: BODY, byte: "용지 한글🙂".len() },
         rows: 1, columns: 1,
     }).unwrap();
-    let before = FORMATS.map(|format| document.encode(format).unwrap());
-    assert_eq!(document.set_section_page_setup(0, custom_landscape()), Err(PageSetupError::UnsupportedContent));
-    assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
+    // A section that holds a table takes new paper, and keeps the table and the text.
+    assert_eq!(document.set_section_page_setup(0, custom_landscape()), Ok(true));
+    for format in FORMATS {
+        let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+        assert_eq!(reopened.section_page_setup(0), Ok(custom_landscape()), "{format:?}");
+        assert_eq!(reopened.paragraph_text(BODY).unwrap(), "용지 한글🙂", "{format:?}");
+        assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages[0].table_cells.len(), 1, "{format:?}");
+    }
 }

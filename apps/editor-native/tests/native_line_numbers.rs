@@ -15,7 +15,7 @@ fn line_numbers_render_and_reopen_with_page_and_section_restarts() {
     let mut editor = open();
     let hwp = editor.open_document(&fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap()).unwrap();
     let defaults = SectionLineNumbers::default();
-    assert_eq!(editor.set_section_line_numbers(hwp, 0, defaults), Err(DocumentError::Unsupported));
+    assert_eq!(editor.set_section_line_numbers(hwp, 0, defaults), Ok(hwp));
     let bytes = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
     let base = editor.open_document(&bytes).unwrap();
     let stable = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
@@ -44,7 +44,12 @@ fn line_numbers_render_and_reopen_with_page_and_section_restarts() {
     let edited = editor.set_section_line_numbers(edit, 0, page).unwrap();
     assert_eq!(rendered(&editor, edited), [vec!["첫째", "7"], vec!["둘째", "7"], vec!["셋째"]]);
     let saved = editor.encode_document(edited, DocumentFormat::Hwpx).unwrap();
-    assert_eq!(editor.encode_document(edited, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
+    // HWP keeps the numbers where Hangul 2024 does.
+    let as_hwp = editor.encode_document(edited, DocumentFormat::Hwp).unwrap();
+    let as_hwp = editor.open_document(&as_hwp).unwrap();
+    assert_eq!(editor.section_line_numbers(as_hwp, 0), Ok(page));
+    assert_eq!(editor.section_line_numbers(as_hwp, 1), Ok(defaults));
+    assert_eq!(rendered(&editor, as_hwp), rendered(&editor, edited));
     let reopened = editor.open_document(&saved).unwrap();
     assert_eq!(editor.section_line_numbers(reopened, 0), Ok(page));
     assert_eq!(editor.section_line_numbers(reopened, 1), Ok(defaults));
@@ -67,13 +72,19 @@ fn line_numbers_render_and_reopen_with_page_and_section_restarts() {
     let changed = editor.set_section_line_numbers(reopened, 0, sparse).unwrap();
     assert_eq!(rendered(&editor, changed), [vec!["첫째"], vec!["둘째"], vec!["셋째"]]);
     let disabled = editor.set_section_line_numbers(changed, 0, SectionLineNumbers { enabled: false, ..sparse }).unwrap();
-    assert_eq!(editor.encode_document(disabled, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
+    let as_hwp = editor.encode_document(disabled, DocumentFormat::Hwp).unwrap();
+    let as_hwp = editor.open_document(&as_hwp).unwrap();
+    assert_eq!(rendered(&editor, as_hwp), [vec!["첫째"], vec!["둘째"], vec!["셋째"]]);
     let special = editor.open_document(include_bytes!("fixtures/narrow-table.hwpx")).unwrap();
     let special_bytes = editor.encode_document(special, DocumentFormat::Hwpx).unwrap();
-    assert_eq!(editor.set_section_line_numbers(special, 0, section), Err(DocumentError::Unsupported));
+    // A section that holds a table, or columns, takes line numbers too; one undo gives the bytes back.
+    let numbered = editor.set_section_line_numbers(special, 0, SectionLineNumbers { distance: 0, ..section }).unwrap();
+    let special = editor.undo(numbered).unwrap();
     assert_eq!(editor.encode_document(special, DocumentFormat::Hwpx).unwrap(), special_bytes);
     let two = editor.set_section_columns(disabled, 1, 2, PageLength(1200)).unwrap();
     let before = editor.encode_document(two, DocumentFormat::Hwpx).unwrap();
-    assert_eq!(editor.set_section_line_numbers(two, 1, section), Err(DocumentError::Unsupported));
+    let numbered = editor.set_section_line_numbers(two, 1, section).unwrap();
+    assert_eq!(editor.section_columns(numbered, 1), Ok((2, PageLength(1200))));
+    let two = editor.undo(numbered).unwrap();
     assert_eq!(editor.encode_document(two, DocumentFormat::Hwpx).unwrap(), before);
 }

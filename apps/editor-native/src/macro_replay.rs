@@ -514,6 +514,9 @@ impl InlinePngResize {
         after: (crate::PageLength, crate::PageLength),
     ) -> Result<Self, ReplayError> {
         let error = |e| ReplayError::Recipe(document_error(e));
+        if target.is_inner() {
+            return Err(ReplayError::ChangedInlinePng);
+        }
         let layout = editor.page_layout(version, 0..1).map_err(error)?;
         let [page] = layout.pages.as_slice() else { return Err(ReplayError::ChangedInlinePng) };
         let [picture] = page.pictures.as_slice() else { return Err(ReplayError::ChangedInlinePng) };

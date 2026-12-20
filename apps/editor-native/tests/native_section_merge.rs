@@ -63,22 +63,27 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
 
         let table = editor.open_document(&original).unwrap();
         let table = editor.insert_table(table, start, 1, 1).unwrap();
-        assert!(matches!(editor.preview_section_merge(table, 1), Err(DocumentError::Unsupported)));
         let note = editor.open_document(&original).unwrap();
         let note = editor.add_body_note(note, start, jueony_editor_native::note_editing::BodyNoteKind::Footnote).unwrap().version;
-        assert!(matches!(editor.preview_section_merge(note, 1), Err(DocumentError::Unsupported)));
         let bookmark = editor.open_document(&original).unwrap();
         let right_start = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
         let bookmark = editor.add_body_bookmark(bookmark, right_start, "보호").unwrap().version;
-        assert!(matches!(editor.preview_section_merge(bookmark, 1), Err(DocumentError::Unsupported)));
         let columns = editor.open_document(&original).unwrap();
         let columns = editor.set_section_columns(columns, 0, 2, PageLength(1200)).unwrap();
-        assert!(matches!(editor.preview_section_merge(columns, 1), Err(DocumentError::Unsupported)));
 
-        for protected in [table, note, bookmark, columns] {
-            let bytes = editor.encode_document(protected, format).unwrap();
-            assert_eq!(editor.merge_section_boundary(protected, 1), Err(DocumentError::Unsupported));
-            assert_eq!(editor.encode_document(protected, format).unwrap(), bytes);
+        // Sections that hold a table, a note, a bookmark or columns join as well.
+        for (label, held) in [("table", table), ("note", note), ("bookmark", bookmark), ("columns", columns)] {
+            let bytes = editor.encode_document(held, format).unwrap();
+            let joined = editor.merge_section_boundary(held, 1).unwrap();
+            let wire = editor.encode_document(joined.version, format).unwrap();
+            let again = editor.open_document(&wire).unwrap();
+            let text = editor.paragraph(again, Paragraph { section: 1, index: 0 });
+            assert_eq!(text, Ok("보존구역"), "{format:?} {label}");
+            if label == "columns" {
+                assert_eq!(editor.section_columns(again, 0), Ok((2, PageLength(1200))), "{format:?}");
+            }
+            let undone = editor.undo(joined.version).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), bytes, "{format:?} {label}");
         }
 
         let review = editor.preview_section_merge(version, 1).unwrap();
@@ -114,7 +119,7 @@ fn approved_merge_preserves_original_boundary_in_both_formats() {
 
 
 #[test]
-fn approved_merge_moves_only_one_direct_complete_table_below_right_boundary() {
+fn approved_merge_moves_the_table_below_right_boundary() {
     use jueony_editor_native::{CellParagraph, CellTextRange, ReplaceCellText, TableAddress};
 
     let scratch = tempfile::tempdir().unwrap();
@@ -159,11 +164,16 @@ fn approved_merge_moves_only_one_direct_complete_table_below_right_boundary() {
         }).unwrap();
         let row_break = editor.open_document(&input).unwrap();
         let row_break = editor.set_table_page_break(row_break, table, jueony_editor_native::TablePageBreak::Cell).unwrap();
-        for excluded in [merged_cells, row_break] {
-            let bytes = editor.encode_document(excluded, format).unwrap();
-            assert!(matches!(editor.preview_section_merge(excluded, 1), Err(DocumentError::Unsupported)));
-            assert_eq!(editor.merge_section_boundary(excluded, 1), Err(DocumentError::Unsupported));
-            assert_eq!(editor.encode_document(excluded, format).unwrap(), bytes);
+        for held in [merged_cells, row_break] {
+            let count = editor.page_layout(held, 1..2).unwrap().pages[0].table_cells.len();
+            assert!(count >= 2, "{format:?}");
+            let bytes = editor.encode_document(held, format).unwrap();
+            let joined = editor.merge_section_boundary(held, 1).unwrap();
+            let wire = editor.encode_document(joined.version, format).unwrap();
+            let again = editor.open_document(&wire).unwrap();
+            assert_eq!(editor.page_layout(again, 0..1).unwrap().pages[0].table_cells.len(), count, "{format:?}");
+            let undone = editor.undo(joined.version).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), bytes);
         }
 
         let approval = editor.preview_section_merge(source, 1).unwrap_or_else(|e| panic!("{format:?} preflight: {e:?}"));

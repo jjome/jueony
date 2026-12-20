@@ -23,6 +23,8 @@ pub use rhwp::presentation::{
 };
 
 mod annotation_types;
+mod ink;
+mod mirror;
 pub use annotation_types::*;
 
 mod rhwp;
@@ -1790,9 +1792,9 @@ pub struct Page {
     pub drawings: PageDrawings,
 }
 
-pub use ::rhwp::renderer::object_ink::{InkCommand, InkPaint, InkSegment, InkStroke};
+pub use ink::{InkCommand, InkPaint, InkSegment, InkStroke};
 /// What a chart shows, its colours and lines.
-pub use ::rhwp::ooxml_chart::spec as chart_spec;
+pub mod chart_spec;
 
 /// What a 글맵시 says and how it looks.
 #[derive(Debug, Clone, PartialEq)]

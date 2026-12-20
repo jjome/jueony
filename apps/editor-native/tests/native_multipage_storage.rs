@@ -12,7 +12,7 @@ use jueony_editor_native::view_preferences::{
 use std::{fs, io::{Cursor, Read}, os::windows::fs::OpenOptionsExt, path::Path};
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
-const STRUCTURE_SHA256: &str = "09462f3323aa3c6651916240577f927fefcbc33b38697399dc30a7bf49893b7c";
+const STRUCTURE_SHA256: &str = "964b2d65ab2d75f7336e7c091ccce8462acd8df7273acc09a3ffdc8d490ab55b";
 
 #[derive(Debug, PartialEq, serde::Serialize)]
 struct PageStructure {
@@ -111,7 +111,7 @@ fn page_structure_survives_recovery_and_disk_save_for_both_formats() {
     let expected = document_structure(&authoring, authored);
     let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
     assert_eq!(expected.len(), 2);
-    assert_eq!(format!("{fingerprint:x}"), STRUCTURE_SHA256);
+    assert_eq!(format!("{fingerprint:x}"), STRUCTURE_SHA256, "{}", serde_json::to_string(&expected).unwrap());
     eprintln!("Two pages, structure SHA-256 {fingerprint:x}");
     let object_pages: Vec<_> = expected.iter().filter(|page| !page.pictures.is_empty()).collect();
     assert_eq!(object_pages.len(), 2);

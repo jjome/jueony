@@ -23,7 +23,8 @@ fn master_position_preserves_custom_style_neighbor_and_original_bytes() {
         let source = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
         let before = editor.encode_document(source, format).unwrap();
         let initial = editor.section_master_position(source, 0).unwrap();
-        let neighbor = editor.page_layout(source, 1..2).unwrap();
+        // The second section has no master page of its own, so it shows the first one's.
+        let neighbor = body_texts(&editor, source, &style.text);
         assert_eq!(editor.set_section_master_position(source, 0, initial), Ok(source));
         assert_eq!(editor.set_section_master_position(source, 1, moved), Err(DocumentError::Unsupported));
         assert_eq!(editor.set_section_master_position(source, 0, PageLength(u32::MAX)), Err(DocumentError::InvalidPageGeometry));
@@ -39,15 +40,27 @@ fn master_position_preserves_custom_style_neighbor_and_original_bytes() {
         };
         assert_eq!(wrap.section_master_text(0), Ok(Some(expected)));
         assert_eq!(wrap.section_master_text(1), Ok(None));
-        assert_eq!(editor.page_layout(reopened, 1..2).unwrap(), neighbor);
-        let layout = editor.page_layout(reopened, 0..1).unwrap();
-        let run = layout.pages[0].text.iter().find(|run| run.text == style.text).unwrap();
-        assert_eq!(run.font_weight, FontWeight::Bold);
+        assert_eq!(body_texts(&editor, reopened, &style.text), neighbor);
+        for page in &editor.page_layout(reopened, 0..2).unwrap().pages {
+            let run = page.text.iter().find(|run| run.text == style.text).unwrap();
+            assert_eq!(run.font_weight, FontWeight::Bold);
+            assert!((run.bounds.x - f64::from(moved.0) / 75.0).abs() < 0.1);
+        }
         let restored = editor.undo(changed).unwrap();
         assert_eq!(editor.encode_document(restored, format).unwrap(), before);
         let redone = editor.redo(restored).unwrap();
         assert_eq!(editor.encode_document(redone, format).unwrap(), saved);
     }
+}
+
+/// What the second page draws besides the master page line `master`.
+fn body_texts(
+    editor: &jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion, master: &str,
+) -> Vec<jueony_editor_native::PageTextRun> {
+    let mut runs = editor.page_layout(version, 1..2).unwrap().pages.remove(0).text;
+    runs.retain(|run| run.text != master);
+    assert!(!runs.is_empty());
+    runs
 }
 
 /// G057: a manual edit of a basic master-page line's text and position, saved to disk, reads
@@ -85,7 +98,7 @@ fn g057_master_text_and_position_survive_file_reopen_and_a_later_paste_in_both_f
         let input_bytes = fixture.encode(wire).unwrap();
         std::fs::write(&input, &input_bytes).unwrap();
         let source = editor.open_file(input.clone()).unwrap();
-        let neighbor = editor.page_layout(source, 1..2).unwrap();
+        let neighbor = body_texts(&editor, source, &style.text);
         assert_eq!(editor.section_master_line(source, 0), Ok(Some(style.text.clone())), "{format:?}");
         let retexted = editor.set_section_master_line(source, 0, Some(expected.text.as_str())).unwrap();
         let edited = editor.set_section_master_position(retexted, 0, moved).unwrap();
@@ -102,7 +115,7 @@ fn g057_master_text_and_position_survive_file_reopen_and_a_later_paste_in_both_f
             assert_eq!(editor.section_master_position(version, 0), Ok(moved), "{format:?} {label}");
             if neighbor_untouched {
                 assert_eq!(wrap.section_master_text(1), Ok(None), "{format:?} {label}");
-                assert_eq!(editor.page_layout(version, 1..2).unwrap(), neighbor, "{format:?} {label}");
+                assert_eq!(body_texts(editor, version, &expected.text), neighbor, "{format:?} {label}");
             }
             let layout = editor.page_layout(version, 0..1).unwrap();
             let run = layout.pages[0].text.iter().find(|run| run.text == expected.text)

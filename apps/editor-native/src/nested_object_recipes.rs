@@ -499,6 +499,13 @@ impl NestedObjectChange {
     fn capture(
         editor: &Jueony, version: DocumentVersion, format: DocumentFormat, request: &NestedObjectRequest<'_>,
     ) -> Result<Self, ReplayError> {
+        // The number of an object inside a cell or a box lasts only while the document is open.
+        match *request {
+            NestedObjectRequest::Equation { owner, .. } if owner.is_inner() => return Err(ReplayError::ChangedEquation),
+            NestedObjectRequest::RectangleFill { owner, .. } if owner.is_inner() => return Err(ReplayError::ChangedRectangle),
+            NestedObjectRequest::InlinePicture { owner, .. } if owner.is_inner() => return Err(ReplayError::ChangedInlinePng),
+            _ => {}
+        }
         let change = match *request {
             NestedObjectRequest::TableSpan { table, edit } => {
                 let (merge, start, end) = match edit {

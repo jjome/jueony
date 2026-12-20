@@ -235,8 +235,9 @@ impl EngineDocument {
                 let document = core.document();
                 let current = document.sections.get(index).ok_or(failed)?;
                 // A page too narrow for a paragraph's own margins leaves it without lines.
-                let lined = current.paragraphs.iter().all(|paragraph| {
-                    paragraph.text.is_empty() || !paragraph.line_segs.is_empty()
+                // One the file stored without lines is laid out when it is drawn.
+                let lined = current.paragraphs.iter().zip(&expected.paragraphs).all(|(paragraph, before)| {
+                    paragraph.text.is_empty() || !paragraph.line_segs.is_empty() || before.line_segs.is_empty()
                 });
                 if !lined || !laid_out_again(&expected, current)
                     || other_section_state(document, index) != neighbors

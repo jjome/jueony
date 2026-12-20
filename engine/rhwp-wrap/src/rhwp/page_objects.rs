@@ -323,7 +323,7 @@ impl Walk<'_> {
             Arc::new(Vec::new())
         } else {
             match object_ink::object_ink(node, self.size, paints_text(node)) {
-                Some(ink) => ink,
+                Some(ink) => crate::ink::shared(&ink),
                 None => return,
             }
         };

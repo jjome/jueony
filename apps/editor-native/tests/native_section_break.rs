@@ -43,9 +43,7 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         let neighbor_setup = editor.section_page_setup(version, 1).unwrap();
         assert_ne!(section_setup, neighbor_setup);
         let invalid = TextPosition { byte: "앞".len() + 1, ..at };
-        let unsupported = TextPosition { byte: 0, ..at };
         assert_eq!(editor.insert_section_break(version, invalid), Err(DocumentError::InvalidRange));
-        assert_eq!(editor.insert_section_break(version, unsupported), Err(DocumentError::Unsupported));
         assert_eq!(editor.encode_document(version, format).unwrap(), before);
         assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
 
@@ -70,11 +68,9 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
 
         let bookmarked = editor.open_document(&before).unwrap();
         let bookmarked = editor.add_body_bookmark(bookmarked, start, "보호").unwrap().version;
-        assert!(matches!(editor.preview_section_break(bookmarked, at), Err(DocumentError::Unsupported)));
 
         let table = editor.open_document(&before).unwrap();
         let table = editor.insert_table(table, start, 1, 1).unwrap();
-        assert!(matches!(editor.preview_section_break(table, at), Err(DocumentError::Unsupported)));
         let note = editor.open_document(&before).unwrap();
         let note = editor.add_body_note(note, start, jueony_editor_native::note_editing::BodyNoteKind::Footnote).unwrap().version;
         // Like Hangul 2024, a section break may split a paragraph that holds a note.
@@ -82,13 +78,35 @@ fn section_break_has_one_history_entry_and_preserves_an_existing_page_break_in_b
         assert_eq!(editor.apply_section_break(note_review, note, at).unwrap().caret, next);
         let columns = editor.open_document(&before).unwrap();
         let columns = editor.set_section_columns(columns, 0, 2, jueony_editor_native::PageLength(1200)).unwrap();
-        assert!(matches!(editor.preview_section_break(columns, at), Err(DocumentError::Unsupported)));
+        let head = editor.open_document(&before).unwrap();
 
-
-        for protected in [bookmarked, table, columns] {
-            let bytes = editor.encode_document(protected, format).unwrap();
-            assert_eq!(editor.insert_section_break(protected, at), Err(DocumentError::Unsupported));
-            assert_eq!(editor.encode_document(protected, format).unwrap(), bytes);
+        // A bookmark, a table, columns or a break at the paragraph's start: each splits, keeps its
+        // content through a reopen, and one undo gives the bytes back.
+        for (label, held, at) in [
+            ("bookmark", bookmarked, at), ("table", table, at), ("columns", columns, at), ("start", head, start),
+        ] {
+            let bytes = editor.encode_document(held, format).unwrap();
+            let split = editor.insert_section_break(held, at).unwrap();
+            assert_eq!(split.caret, next, "{format:?} {label}");
+            let wire = editor.encode_document(split.version, format).unwrap();
+            let again = editor.open_document(&wire).unwrap();
+            let text = editor.paragraph(again, next.paragraph).unwrap().to_owned();
+            assert_eq!(text, if label == "start" { "앞🙂뒤" } else { "뒤" }, "{format:?} {label}");
+            match label {
+                "table" => {
+                    let pages = editor.page_layout(again, 0..1).unwrap().total_pages;
+                    let cells = |version, pages| -> usize {
+                        editor.page_layout(version, 0..pages).unwrap().pages.iter().map(|page| page.table_cells.len()).sum()
+                    };
+                    assert_eq!(cells(again, pages), 1, "{format:?}");
+                }
+                "columns" => assert_eq!(
+                    editor.section_columns(again, 0), Ok((2, jueony_editor_native::PageLength(1200))), "{format:?}"
+                ),
+                _ => {}
+            }
+            let undone = editor.undo(split.version).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), bytes, "{format:?} {label}");
         }
         let review = editor.preview_section_break(version, at).unwrap();
         let edit = editor.apply_section_break(review, version, at).unwrap();

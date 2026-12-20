@@ -77,5 +77,9 @@ fn invalid_positions_and_table_anchors_do_not_guess_caret_coordinates() {
     document
         .apply(DocumentEdit::InsertTable { at: at(FIRST, "한🙂".len()), rows: 2, columns: 2 })
         .unwrap();
-    assert_eq!(document.caret_rect(at(SECOND, 0)), Err(CaretRectError::UnsupportedContent));
+    // A caret can stand before a table, as in Hangul 2024, below the line above it.
+    let above = document.caret_rect(at(FIRST, 0)).unwrap();
+    let table = document.caret_rect(at(SECOND, 0)).unwrap();
+    assert_on_first_page(&document, table);
+    assert!(table.y > above.y);
 }

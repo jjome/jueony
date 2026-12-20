@@ -204,7 +204,7 @@ impl DrawnContent {
         match self {
             Self::Chart { spec, source } => {
                 let part = spec.write((!source.is_empty()).then_some(source.as_slice()))?;
-                object_ink::chart_ink(&part, width, height)
+                object_ink::chart_ink(&part, width, height).map(|ink| crate::ink::commands(&ink))
             }
             Self::TextArt(look) => {
                 let (art, drawing) = new_text_art(look);
@@ -215,7 +215,7 @@ impl DrawnContent {
                     if look.shadow > 0 && offset < 0 { whole - 4.0 - side } else { 4.0 }
                 };
                 let place = (start(look.shadow_offset.0, w, width), start(look.shadow_offset.1, h, height), w.max(1.0), h.max(1.0));
-                object_ink::text_art_ink(&art, &drawing, place, (width, height))
+                object_ink::text_art_ink(&art, &drawing, place, (width, height)).map(|ink| crate::ink::commands(&ink))
             }
         }
     }
@@ -258,7 +258,7 @@ fn component(width: PageLength, height: PageLength, id: u32) -> ShapeComponentAt
 /// The picture stream of the chart part `xml` at the object's size.
 fn chart_picture(xml: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let (w, h) = (f64::from(width) / UNITS_PER_PIXEL, f64::from(height) / UNITS_PER_PIXEL);
-    let ink = object_ink::chart_ink(xml, w, h)?;
+    let ink = crate::ink::commands(&object_ink::chart_ink(xml, w, h)?);
     Some(presentation(&metafile(&ink, w, h), w, h))
 }
 

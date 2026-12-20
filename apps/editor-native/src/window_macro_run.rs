@@ -5,8 +5,9 @@
 //! caused. Keys go only to this program's own windows: when another program comes to the front the
 //! run pauses instead of typing there.
 use super::*;
+use crate::find_dialog::FindScope;
 use crate::keyboard_macro::{self, MacroSlot};
-use crate::macro_script::{self, Step};
+use crate::macro_script::{self, Step, actions};
 use crate::security_level::Act;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, SetTimer};
 
@@ -21,6 +22,8 @@ pub(super) struct MacroRun {
     /// Times still to go, the current one included.
     times: u32,
     paused: bool,
+    /// Whether the last step was a command, whose dialog the run waits for.
+    command: bool,
 }
 
 impl WindowState {
@@ -64,7 +67,7 @@ impl WindowState {
             return self.set_notice(hwnd, "매크로가 하는 일이 없습니다.");
         }
         let times = times.clamp(1, keyboard_macro::MAX_REPEAT);
-        *self.macro_run.borrow_mut() = Some(MacroRun { name, steps, next: 0, times, paused: false });
+        *self.macro_run.borrow_mut() = Some(MacroRun { name, steps, next: 0, times, paused: false, command: false });
         if unsafe { SetTimer(Some(hwnd), MACRO_TIMER, STEP_MS, None) } == 0 {
             self.macro_run.borrow_mut().take();
             self.set_notice(hwnd, "매크로를 실행하지 못했습니다.");
@@ -83,7 +86,8 @@ impl WindowState {
                 let _ = unsafe { KillTimer(Some(hwnd), MACRO_TIMER) };
                 return;
             };
-            if run.paused {
+            // A dialog a command opened is the user's to answer; the steps after it are not for it.
+            if run.paused || (run.command && self.file_prompt.get()) {
                 return;
             }
             if !own_window_in_front() {
@@ -102,6 +106,7 @@ impl WindowState {
             }
             let step = run.steps[run.next].clone();
             run.next += 1;
+            run.command = matches!(step, Step::Command(_));
             step
         };
         let done = match step {
@@ -115,12 +120,99 @@ impl WindowState {
                 text.encode_utf16().all(|unit| unsafe { PostMessageW(Some(target), WM_CHAR, WPARAM(usize::from(unit)), LPARAM(1)) }.is_ok())
             }
             Step::Command(command) => unsafe { PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(command as usize), LPARAM(0)) }.is_ok(),
+            edit => self.macro_edit(hwnd, edit),
         };
         if !done {
             self.macro_run.borrow_mut().take();
             let _ = unsafe { KillTimer(Some(hwnd), MACRO_TIMER) };
             self.set_notice(hwnd, "매크로를 끝까지 실행하지 못했습니다.");
         }
+    }
+
+    /// A step that changes the document itself, with no key or menu command; false when it could not.
+    fn macro_edit(&self, hwnd: HWND, step: Step) -> bool {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.active_document_allows_cell_edit() {
+            return false;
+        }
+        let done = Cell::new(false);
+        match step {
+            Step::CharacterShape(items) => self.run_edit_key(hwnd, |preview| {
+                // A font the document does not have yet joins it on the block first.
+                let declared = preview.character_shape_target().map(|target| target.fonts).unwrap_or_default();
+                for (slot, name) in actions::face_names(&items).into_iter().enumerate() {
+                    if let Some(name) = name && !declared.get(slot).is_some_and(|fonts| fonts.iter().any(|(_, known)| known == name)) {
+                        let _ = preview.apply_installed_font(slot + 1, name);
+                    }
+                }
+                if let Ok(target) = preview.character_shape_target() {
+                    let after = actions::character_shape(&items, &target.shape, &target.fonts);
+                    if after != target.shape {
+                        preview.apply_character_shape(&target, &after);
+                    }
+                    done.set(true);
+                }
+            }),
+            Step::ParagraphShape(items) => self.run_edit_key(hwnd, |preview| {
+                if let Ok(target) = preview.paragraph_shape_target() {
+                    let after = actions::paragraph_shape(&items, &target.shape);
+                    if after != target.shape {
+                        preview.apply_paragraph_shape(&target, &after);
+                    }
+                    done.set(true);
+                }
+            }),
+            Step::PageSetup(items) => {
+                let captured = self.preview.borrow().current_page_setup();
+                let Ok((version, section, now)) = captured else { return false };
+                let applied = self.preview.borrow_mut().apply_page_setup(version, section, actions::page_setup(&items, now));
+                if matches!(applied, Ok(true)) {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                done.set(applied.is_ok());
+            }
+            Step::Table(table) => {
+                let base = self.preview.borrow().body_insertion();
+                let Ok(base) = base else { return false };
+                let dimensions = jueony_editor_native::TableDimensions { rows: table.rows, columns: table.columns };
+                let length = |units: Option<u32>| units.map(jueony_editor_native::PageLength);
+                let placement = jueony_editor_native::TablePlacement { treat_as_char: table.treat_as_char, position: None, text_flow: None };
+                let made = self.preview.borrow_mut().insert_table_with_layout(base, dimensions, length(table.width), length(table.height), placement);
+                if made.is_ok() {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                done.set(made.is_ok());
+            }
+            Step::Search(search) => {
+                if !self.drain_tsf(hwnd, false) {
+                    return false;
+                }
+                jueony_editor_native::search::install_hanja_reader(crate::hanja::reading);
+                let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
+                let direction = if search.backward { FindDirection::Backward } else { FindDirection::Forward };
+                let scope = if search.replace.is_some() { FindScope::Everywhere } else { FindScope::Body };
+                // 다시 찾기 goes on from what the script looked for.
+                let document = preview.document_version().document;
+                *self.find_inputs.borrow_mut() = FindInputs {
+                    query: search.find.clone(), replacement: search.replace.as_ref().map(|(text, _)| text.clone()).unwrap_or_default(), scope,
+                    last_search: Some((document, direction)),
+                };
+                let bounds = jueony_editor_native::search::with_search_options(search.options, || match &search.replace {
+                    Some((text, true)) => {
+                        preview.replace_all_in_scope(scope, &search.find, text);
+                        None
+                    }
+                    Some((text, false)) => preview.replace_in_scope(scope, &search.find, text),
+                    None => preview.find_in_scope(scope, &search.find, direction),
+                });
+                self.finish_find(hwnd, preview, bounds);
+                // Nothing found is no failure: the macro goes on, as Hangul's does.
+                done.set(true);
+            }
+            Step::Key(_) | Step::Text(_) | Step::Command(_) => {}
+        }
+        done.get()
     }
 
     /// Ends the running macro; false when none runs.

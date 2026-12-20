@@ -568,7 +568,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "이름으로 필드를 만들고, 한글 자료 파일이나 CSV 파일의 레코드마다 문서를 채워 화면이나 파일로 낸다. 주소록·DBF·프린터·메일 출력은 없다."),
     mapped(142, A::Tools, "스크립트 매크로", "Alt+Shift+H", X::Document, &[M::DefineKeyMacro, M::RunKeyMacro, M::PauseKeyMacro, M::StopKeyMacro, M::DocumentMacros, M::MacroSecurityLevel, M::MacroReplace, M::MacroLibrary],
         "Alt+Shift+H / Alt+Shift+L / Alt+Shift+X / Alt+1…0·-", C::Editable, V::Partial,
-        "22칸의 매크로를 정의(키 기록)하고 스크립트로 보고 고치며 반복 실행, 일시 중지, 중지한다. 문서에 든 스크립트는 지원하는 명령만 쓸 때 실행한다."),
+        "22칸의 매크로를 정의(키 기록)하고 스크립트로 보고 고치며 반복 실행, 일시 중지, 중지한다. 문서에 든 스크립트는 지원하는 명령만 쓸 때 실행한다. 한글 액션과 글자·문단 모양, 바꾸기, 표 만들기, 편집 용지 매개 변수는 알지만 파일을 다루는 액션은 받지 않는다."),
     mapped(143, A::Tools, "차례·색인", "", X::Document,
         &[M::MakeContents, M::RefreshContents, M::RefreshAllContents, M::MarkContentsTitle, M::HideContents, M::IndexMake, M::IndexMark],
         "도구 > 차례/색인 / Ctrl+K,T·S·U·A·I", C::BodyText, V::Partial,

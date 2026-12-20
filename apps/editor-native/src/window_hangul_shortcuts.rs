@@ -290,6 +290,32 @@ pub(super) fn chord_action(lead: u16, key: u16) -> Option<ChordAction> {
     })
 }
 
+/// What the built-in shortcut of `keys` does, for 사용자 설정 to say before it is given away.
+pub(super) fn built_in_shortcut(keys: crate::customize::Keys) -> Option<String> {
+    let first = keys.first;
+    let command_name = |command: MenuCommand| crate::customize::item_name(command as u16);
+    if let Some(second) = keys.second {
+        if !first.leads_built_in() {
+            return None;
+        }
+        return match chord_action(first.key, second)? {
+            ChordAction::Menu(command) => Some(command_name(command)),
+            ChordAction::ViewToggle(label) => Some(label.to_owned()),
+            ChordAction::List(_) => Some("메뉴의 목록".to_owned()),
+            ChordAction::Missing(_) => None,
+            ChordAction::TableCaption => Some("캡션 넣기".to_owned()),
+            ChordAction::TableInCell => Some("표 만들기".to_owned()),
+            ChordAction::QuickBookmark { go: false, .. } => Some("쉬운 책갈피 기억".to_owned()),
+            ChordAction::QuickBookmark { go: true, .. } => Some("쉬운 책갈피로 이동".to_owned()),
+        };
+    }
+    let message = if first.alt && !first.ctrl { WM_SYSKEYDOWN } else { WM_KEYDOWN };
+    match hangul_alias(message, first.key, first.ctrl, first.alt, first.shift)? {
+        HangulAlias::Menu(command) => Some(command_name(command)),
+        _ => Some("한글 기본 단축키".to_owned()),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct HangulChord {
     owner: isize,
@@ -595,6 +621,19 @@ impl WindowState {
         if self.manual_model_tab_epoch.get() == epoch && !self.file_prompt.get() {
             self.menu_command(hwnd, WPARAM(MenuCommand::CloseTab as usize), LPARAM(0));
         }
+    }
+
+    /// Ends every wait for the second key of a built-in shortcut, with nothing run: a shortcut of
+    /// 사용자 설정 took the keys.
+    pub(super) fn cancel_waiting_shortcuts(&self, hwnd: HWND) {
+        cancel_hangul_chord();
+        if PENDING_CLOSE_TAB.get().is_some_and(|(owner, _)| owner == hwnd.0 as isize) {
+            PENDING_CLOSE_TAB.set(None);
+            let _ = unsafe { KillTimer(Some(hwnd), CLOSE_TAB_CHORD_TIMER) };
+        }
+        self.find_prefix.set(None);
+        self.cancel_page_number_prefix(hwnd);
+        self.cancel_calendar_prefix();
     }
 
     fn hangul_shortcut_ready(&self, hwnd: HWND) -> bool {

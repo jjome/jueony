@@ -3,10 +3,15 @@
 
 use std::cell::{Cell, RefCell};
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, SW_HIDE, SW_SHOW, SendMessageW, ShowWindow};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GW_CHILD, GW_HWNDNEXT, GetDlgCtrlID, GetWindow, IDYES, MB_ICONQUESTION, MB_YESNO, MessageBoxW, SW_HIDE, SW_SHOW, SendMessageW, ShowWindow,
+};
+use windows::core::{PCWSTR, w};
 
-use crate::customize::{self as data, Bar, Chord, MOST_BARS, MenuChange, SEPARATOR, Setup};
+use crate::customize::{self as data, Bar, Chord, Keys, MOST_BARS, MenuChange, SEPARATOR, Setup};
 use crate::document_menu::{MENU_COUNT, MenuCommand, menu_heading, menu_items};
 use crate::hangul_dialog::{self as hd, Control, Decor, Kind, Layout, c, field};
 use crate::simple_dialog::{self as sd, Answer, CANCEL, Dialog, SET};
@@ -48,7 +53,15 @@ const KEY_RESET: u16 = 4409;
 const KEY_STATUS: u16 = 4410;
 const KEY_CHANGED: u16 = 4411;
 const KEY_UNDO: u16 = 4412;
+/// The second key, pressed after the first one is let go; its first row is none.
+const KEY_THEN: u16 = 4413;
+/// The field that takes a shortcut as it is pressed.
+const KEY_PRESS: u16 = 4414;
 const CB_RESETCONTENT: u32 = 0x014B;
+const CB_SETCURSEL: u32 = 0x014E;
+/// What [`KEY_PRESS`] sends when a key was pressed in it, beside an edit field's own codes.
+const KEY_PRESSED: u16 = 0x0900;
+const PRESS_HERE: &str = "여기서 누르기";
 
 const CONTROLS: &[Control] = &[
     c(SET, Kind::DefaultButton, [600, 11, 80, 28], "설정(&D)"),
@@ -94,11 +107,14 @@ const CONTROLS: &[Control] = &[
     c(KEY_ALT, Kind::Check, [368, 132, 46, 20], "Alt"),
     c(KEY_SHIFT, Kind::Check, [418, 132, 56, 20], "Shift"),
     c(KEY_NAME, Kind::Combo, [478, 130, 106, 23], ""),
-    c(KEY_STATUS, Kind::Status, [310, 162, 274, 36], ""),
-    c(KEY_SET, Kind::Button, [310, 202, 86, 26], "지정"),
-    c(KEY_OFF, Kind::Button, [404, 202, 86, 26], "이 키 끄기"),
-    c(0x4F23, Kind::Section, [300, 242, 284, 16], "바꾼 단축키"),
-    c(KEY_CHANGED, Kind::List, [302, 264, 282, 110], ""),
+    c(0x4F24, Kind::Label, [310, 160, 50, 23], "다음 키"),
+    c(KEY_THEN, Kind::Combo, [362, 160, 96, 23], ""),
+    field(KEY_PRESS, [478, 163, 100, 18], ""),
+    c(KEY_STATUS, Kind::Status, [310, 190, 274, 36], ""),
+    c(KEY_SET, Kind::Button, [310, 228, 86, 26], "지정"),
+    c(KEY_OFF, Kind::Button, [404, 228, 86, 26], "이 키 끄기"),
+    c(0x4F23, Kind::Section, [300, 264, 284, 16], "바꾼 단축키"),
+    c(KEY_CHANGED, Kind::List, [302, 284, 282, 92], ""),
     c(KEY_UNDO, Kind::Button, [310, 382, 86, 26], "되돌리기"),
     c(KEY_RESET, Kind::Button, [498, 382, 86, 26], "처음 값으로"),
 ];
@@ -132,6 +148,60 @@ struct CustomizeDialog {
     menu: Cell<usize>,
     /// The commands the right-hand lists show, by tab.
     offered: RefCell<[Vec<u16>; 3]>,
+    /// What a shortcut of the program itself does.
+    built_in: fn(Keys) -> Option<String>,
+    /// Whether the key pressed next in [`KEY_PRESS`] is a second one.
+    second_next: Cell<bool>,
+}
+
+thread_local! {
+    /// The key last pressed in [`KEY_PRESS`], until the dialog takes it.
+    static PRESSED: Cell<Option<Chord>> = const { Cell::new(None) };
+}
+
+/// Takes every key pressed in [`KEY_PRESS`] as a shortcut. Tab, Esc and Enter alone stay the dialog's.
+unsafe extern "system" fn press_proc(control: HWND, message: u32, word: WPARAM, parameter: LPARAM, _id: usize, dialog: usize) -> LRESULT {
+    const WM_GETDLGCODE: u32 = 0x0087;
+    const WM_NCDESTROY: u32 = 0x0082;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_CHAR: u32 = 0x0102;
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const WM_SYSCHAR: u32 = 0x0106;
+    const WM_COMMAND: u32 = 0x0111;
+    const WM_PASTE: u32 = 0x0302;
+    let held = |key: i32| unsafe { GetKeyState(key) } < 0;
+    let (shift, ctrl, alt) = (held(0x10), held(0x11), held(0x12));
+    let dialogs_own = !ctrl && !alt && matches!(word.0, 0x09 | 0x0D | 0x1B);
+    match message {
+        // DLGC_WANTALLKEYS
+        WM_GETDLGCODE if !dialogs_own => return LRESULT(4),
+        WM_KEYDOWN | WM_SYSKEYDOWN if !dialogs_own => {
+            // Shift, Ctrl, Alt and the Windows keys only go with another key.
+            if !matches!(word.0, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) && parameter.0 & (1 << 30) == 0 {
+                PRESSED.set(u16::try_from(word.0).ok().map(|key| Chord { ctrl, alt, shift, key }));
+                let code = usize::from(KEY_PRESS) | usize::from(KEY_PRESSED) << 16;
+                unsafe { SendMessageW(HWND(dialog as *mut _), WM_COMMAND, Some(WPARAM(code)), Some(LPARAM(control.0 as isize))) };
+            }
+            return LRESULT(0);
+        }
+        WM_CHAR | WM_SYSCHAR | WM_PASTE => return LRESULT(0),
+        WM_NCDESTROY => {
+            let _ = unsafe { RemoveWindowSubclass(control, Some(press_proc), 1) };
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(control, message, word, parameter) }
+}
+
+fn ask(window: HWND, question: &str) -> bool {
+    let wide: Vec<u16> = question.encode_utf16().chain([0]).collect();
+    unsafe { MessageBoxW(Some(window), PCWSTR(wide.as_ptr()), w!("사용자 설정"), MB_YESNO | MB_ICONQUESTION) == IDYES }
+}
+
+fn select(window: HWND, id: u16, at: usize) {
+    if let Some(combo) = sd::control(window, id) {
+        unsafe { SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(at)), None) };
+    }
 }
 
 /// The kinds of 기능: the classic menus, and for tool bars the lists and colour buttons.
@@ -224,57 +294,111 @@ impl CustomizeDialog {
         sd::fill_list(window, MENU_ITEMS, &rows, selected);
     }
 
-    fn typed_chord(&self, window: HWND) -> Option<Chord> {
-        let key = data::key_names().get(hd::combo_selection(window, KEY_NAME)?)?.0;
-        Some(Chord { ctrl: sd::checked(window, KEY_CTRL), alt: sd::checked(window, KEY_ALT), shift: sd::checked(window, KEY_SHIFT), key })
+    fn typed_keys(&self, window: HWND) -> Option<Keys> {
+        let names = data::key_names();
+        let key = names.get(hd::combo_selection(window, KEY_NAME)?)?.0;
+        let first = Chord { ctrl: sd::checked(window, KEY_CTRL), alt: sd::checked(window, KEY_ALT), shift: sd::checked(window, KEY_SHIFT), key };
+        let second = hd::combo_selection(window, KEY_THEN).and_then(|at| at.checked_sub(1)).and_then(|at| names.get(at)).map(|(key, _)| *key);
+        Some(Keys { first, second })
     }
 
-    /// The commands that have `chord` now, from the changes or as their own key.
-    fn holder(&self, chord: Chord) -> Option<String> {
-        if let Some((_, command)) = self.setup.borrow().keys.iter().find(|(key, _)| *key == chord) {
-            return Some(if *command == 0 { "꺼 둔 키입니다.".to_owned() } else { format!("지금: {}", data::item_name(*command)) });
-        }
-        let name = chord.name();
+    /// What the keys run before any change: a menu command's own key, or one only the program knows.
+    fn own_holder(&self, keys: Keys) -> Option<String> {
         (0..MENU_COUNT).flat_map(|menu| menu_items(menu).iter()).find_map(|(command, title)| {
             let title = unsafe { title.to_string() }.ok()?;
-            (title.split_once('\t')?.1 == name).then(|| format!("지금: {}", data::item_name(*command as u16)))
-        })
+            (Keys::parse(title.split_once('\t')?.1) == Some(keys)).then(|| data::item_name(*command as u16))
+        }).or_else(|| (self.built_in)(keys))
+    }
+
+    /// The command that has `keys` now, from the changes or as its own key.
+    fn holder(&self, keys: Keys) -> Option<String> {
+        if let Some((_, command)) = self.setup.borrow().keys.iter().find(|(kept, _)| *kept == keys) {
+            return Some(if *command == 0 { "꺼 둔 키입니다.".to_owned() } else { format!("지금: {}", data::item_name(*command)) });
+        }
+        self.own_holder(keys).map(|name| format!("지금: {name}"))
+    }
+
+    /// What can no longer be pressed once `keys` run something, because one key is the start of the other.
+    fn blocked(&self, keys: Keys) -> Option<String> {
+        let changed = self.setup.borrow().blocked_by(keys);
+        if let Some((kept, command)) = changed.first() {
+            let more = if changed.len() > 1 { format!(" 외 {}개", changed.len() - 1) } else { String::new() };
+            return Some(format!("{}({}){more}", kept.name(), data::item_name(*command)));
+        }
+        if keys.second.is_none() {
+            return keys.first.leads_built_in().then(|| format!("{}로 시작하는 기본 단축키", keys.first.name()));
+        }
+        // The program's own two-key shortcuts and a new one can start with the same key.
+        let alone = Keys::one(keys.first);
+        if keys.first.leads_built_in() || self.setup.borrow().keys.iter().any(|(kept, _)| *kept == alone || (kept.first == keys.first && kept.second.is_some())) {
+            return None;
+        }
+        self.own_holder(alone).map(|name| format!("{}({name})", keys.first.name()))
+    }
+
+    /// A key pressed in [`KEY_PRESS`]: the first one, or after it the second.
+    fn take_pressed(&self, window: HWND, pressed: Chord) {
+        let names = data::key_names();
+        let Some(at) = names.iter().position(|(key, _)| *key == pressed.key) else { return };
+        if self.second_next.get() && !pressed.ctrl && !pressed.alt {
+            select(window, KEY_THEN, at + 1);
+            self.second_next.set(false);
+        } else {
+            sd::check(window, KEY_CTRL, pressed.ctrl);
+            sd::check(window, KEY_ALT, pressed.alt);
+            sd::check(window, KEY_SHIFT, pressed.shift);
+            select(window, KEY_NAME, at);
+            select(window, KEY_THEN, 0);
+            self.second_next.set(pressed.allowed());
+        }
+        let name = self.typed_keys(window).map(Keys::name).unwrap_or_default();
+        sd::set_text(window, KEY_PRESS, &name);
+        self.show_key(window);
     }
 
     fn show_key(&self, window: HWND) {
         let command = self.offered_command(window, 2, KEY_COMMANDS);
         let now = command.and_then(|command| {
-            let changed = self.setup.borrow().keys.iter().find(|(_, taken)| *taken == command).map(|(chord, _)| chord.name());
+            let changed = self.setup.borrow().keys.iter().find(|(_, taken)| *taken == command).map(|(keys, _)| keys.name());
             changed.or_else(|| {
                 (0..MENU_COUNT).flat_map(|menu| menu_items(menu).iter()).find(|(listed, _)| *listed as u16 == command)
-                    .and_then(|(_, title)| unsafe { title.to_string() }.ok()).and_then(|title| title.split_once('\t').map(|(_, keys)| keys.to_owned()))
+                    .and_then(|(_, title)| unsafe { title.to_string() }.ok())
+                    .and_then(|title| title.split_once('\t').map(|(_, keys)| Keys::parse(keys).map_or_else(|| keys.to_owned(), Keys::name)))
             })
         });
         sd::set_text(window, KEY_NOW, now.as_deref().unwrap_or("없음"));
-        let status = self.typed_chord(window).map_or_else(String::new, |chord| {
-            if chord.allowed() { self.holder(chord).unwrap_or_else(|| "쓰는 기능이 없는 키입니다.".to_owned()) }
-            else { "Ctrl이나 Alt와 함께 누르는 키, 또는 F1~F12를 고르세요.".to_owned() }
+        let status = self.typed_keys(window).map_or_else(String::new, |keys| {
+            if !keys.allowed() {
+                return "Ctrl이나 Alt와 함께 누르는 키, 또는 F1~F12를 고르세요.".to_owned();
+            }
+            let now = self.holder(keys).unwrap_or_else(|| "쓰는 기능이 없는 키입니다.".to_owned());
+            match self.blocked(keys) {
+                Some(blocked) => format!("{now} 지정하면 {blocked}을(를) 못 씁니다."),
+                None => now,
+            }
         });
         sd::set_text(window, KEY_STATUS, &status);
     }
 
     fn show_changed_keys(&self, window: HWND) {
-        let rows: Vec<String> = self.setup.borrow().keys.iter().map(|(chord, command)| {
-            format!("{}  →  {}", chord.name(), if *command == 0 { "끔".to_owned() } else { data::item_name(*command) })
+        let rows: Vec<String> = self.setup.borrow().keys.iter().map(|(keys, command)| {
+            format!("{}  →  {}", keys.name(), if *command == 0 { "끔".to_owned() } else { data::item_name(*command) })
         }).collect();
         sd::fill_list(window, KEY_CHANGED, &rows, Some(0));
     }
 
     fn give_key(&self, window: HWND, command: u16) {
-        let Some(chord) = self.typed_chord(window) else { return sd::warn(window, "키를 고르세요.") };
-        if !chord.allowed() {
+        let Some(keys) = self.typed_keys(window) else { return sd::warn(window, "키를 고르세요.") };
+        if !keys.allowed() {
             return sd::warn(window, "글자나 이동 키는 Ctrl이나 Alt와 함께 지정하세요.");
         }
+        if command != 0 && let Some(blocked) = self.blocked(keys)
+            && !ask(window, &format!("{}을(를) 지정하면 {blocked}을(를) 쓸 수 없습니다.\n지정할까요?", keys.name()))
         {
-            let mut setup = self.setup.borrow_mut();
-            setup.keys.retain(|(key, taken)| *key != chord && (command == 0 || *taken != command));
-            setup.keys.push((chord, command));
+            return;
         }
+        self.setup.borrow_mut().give(keys, command);
+        self.second_next.set(false);
         self.show_changed_keys(window);
         self.show_key(window);
     }
@@ -305,7 +429,16 @@ impl Dialog for CustomizeDialog {
         self.show_commands(window, 2, KEY_KIND, KEY_COMMANDS);
         let keys: Vec<String> = data::key_names().into_iter().map(|(_, name)| name).collect();
         refill_combo(window, KEY_NAME, &keys, 0);
+        let keys: Vec<String> = std::iter::once("(없음)".to_owned()).chain(keys).collect();
+        refill_combo(window, KEY_THEN, &keys, 0);
         sd::check(window, KEY_CTRL, true);
+        if let Some(control) = sd::control(window, KEY_PRESS) {
+            sd::set_text(window, KEY_PRESS, PRESS_HERE);
+            let _ = unsafe { SetWindowSubclass(control, Some(press_proc), 1, window.0 as usize) };
+            // The input method would take the keys pressed here.
+            windows::core::link!("imm32.dll" "system" fn ImmAssociateContext(hwnd: HWND, context: isize) -> isize);
+            unsafe { ImmAssociateContext(control, 0) };
+        }
         self.show_changed_keys(window);
         self.show_key(window);
         self.show_tab(window, 0);
@@ -438,7 +571,14 @@ impl Dialog for CustomizeDialog {
                 self.show_commands(window, 2, KEY_KIND, KEY_COMMANDS);
                 self.show_key(window);
             }
-            (KEY_COMMANDS | KEY_NAME, 1) | (KEY_CTRL | KEY_ALT | KEY_SHIFT, 0) => self.show_key(window),
+            (KEY_COMMANDS | KEY_NAME | KEY_THEN, 1) | (KEY_CTRL | KEY_ALT | KEY_SHIFT, 0) => self.show_key(window),
+            // EN_SETFOCUS: coming back to the field starts a shortcut again.
+            (KEY_PRESS, 0x0100) => self.second_next.set(false),
+            (KEY_PRESS, KEY_PRESSED) => {
+                if let Some(pressed) = PRESSED.take() {
+                    self.take_pressed(window, pressed);
+                }
+            }
             (KEY_SET, 0) => match self.offered_command(window, 2, KEY_COMMANDS) {
                 Some(command) => self.give_key(window, command),
                 None => sd::warn(window, "단축키를 줄 기능을 고르세요."),
@@ -465,11 +605,15 @@ impl Dialog for CustomizeDialog {
     }
 }
 
-/// Shows 사용자 설정 on `setup`; what 설정 keeps. `menus` names each menu and its own rows.
-pub(crate) fn show(owner: HWND, setup: Setup, menus: Vec<(String, Vec<MenuRow>)>) -> Option<Setup> {
+/// Shows 사용자 설정 on `setup`; what 설정 keeps. `menus` names each menu and its own rows, and
+/// `built_in` says what a shortcut does that no menu shows.
+pub(crate) fn show(
+    owner: HWND, setup: Setup, menus: Vec<(String, Vec<MenuRow>)>, built_in: fn(Keys) -> Option<String>,
+) -> Option<Setup> {
     let dialog = CustomizeDialog {
         setup: RefCell::new(setup), menus, bar: Cell::new(0), menu: Cell::new(0),
         offered: RefCell::new([Vec::new(), Vec::new(), Vec::new()]),
+        built_in, second_next: Cell::new(false),
     };
     sd::run(owner, "사용자 설정", &LAYOUT, &dialog).then(|| dialog.setup.into_inner())
 }

@@ -55,12 +55,19 @@ pub(crate) struct Chord {
     pub(crate) key: u16,
 }
 
+/// A shortcut: a key with its modifiers, or one and then a second key pressed alone (Ctrl+K, T).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Keys {
+    pub(crate) first: Chord,
+    pub(crate) second: Option<u16>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Setup {
     pub(crate) bars: Vec<Bar>,
     pub(crate) menus: Vec<MenuChange>,
-    /// Keys and the commands they run; 0 for a key that does nothing.
-    pub(crate) keys: Vec<(Chord, u16)>,
+    /// Keys and the commands they run; 0 for keys that do nothing.
+    pub(crate) keys: Vec<(Keys, u16)>,
 }
 
 impl Default for Setup {
@@ -87,7 +94,7 @@ pub(crate) fn key_names() -> Vec<(u16, String)> {
 
 impl Chord {
     pub(crate) fn name(self) -> String {
-        let key = key_names().into_iter().find(|(key, _)| *key == self.key).map_or_else(|| format!("{:02X}", self.key), |(_, name)| name);
+        let key = key_name(self.key);
         format!("{}{}{}{key}", if self.ctrl { "Ctrl+" } else { "" }, if self.alt { "Alt+" } else { "" }, if self.shift { "Shift+" } else { "" })
     }
 
@@ -113,6 +120,76 @@ impl Chord {
     pub(crate) fn allowed(self) -> bool {
         self.ctrl || self.alt || (0x70..=0x7B).contains(&self.key)
     }
+
+    /// Whether no modifier is held, as the second key of a shortcut is pressed.
+    pub(crate) fn plain(self) -> bool {
+        !self.ctrl && !self.alt && !self.shift
+    }
+
+    /// Whether built-in shortcuts of two keys start with it: Ctrl+N, K, G, M, Q and W.
+    pub(crate) fn leads_built_in(self) -> bool {
+        self.ctrl && !self.alt && !self.shift && u8::try_from(self.key).is_ok_and(|key| b"NKGMQW".contains(&key))
+    }
+}
+
+fn key_name(key: u16) -> String {
+    key_names().into_iter().find(|(listed, _)| *listed == key).map_or_else(|| format!("{key:02X}"), |(_, name)| name)
+}
+
+impl Keys {
+    pub(crate) fn one(first: Chord) -> Self {
+        Self { first, second: None }
+    }
+
+    pub(crate) fn name(self) -> String {
+        self.second.map_or_else(|| self.first.name(), |second| format!("{}, {}", self.first.name(), key_name(second)))
+    }
+
+    /// Reads `Ctrl+K`, `Ctrl+K, T` and the `Ctrl+K,T` of the menus. A comma is also a key of its own.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        if let Some(first) = Chord::parse(text) {
+            return Some(Self::one(first));
+        }
+        text.match_indices(',').find_map(|(at, _)| {
+            let (first, second) = (Chord::parse(&text[..at])?, Chord::parse(&text[at + 1..])?);
+            second.plain().then_some(Self { first, second: Some(second.key) })
+        })
+    }
+
+    pub(crate) fn allowed(self) -> bool {
+        self.first.allowed()
+    }
+
+    /// Whether one of the two is the first key of the other, so both cannot be reached.
+    fn blocks(self, other: Self) -> bool {
+        self.first == other.first && self.second.is_some() != other.second.is_some()
+    }
+}
+
+impl Setup {
+    /// The changed shortcuts that could no longer be pressed beside `keys`.
+    pub(crate) fn blocked_by(&self, keys: Keys) -> Vec<(Keys, u16)> {
+        self.keys.iter().filter(|(kept, command)| *command != 0 && keys.blocks(*kept)).copied().collect()
+    }
+
+    /// Gives `keys` to `command` (0 turns them off). The command's other keys, what the keys ran and
+    /// what they block go.
+    pub(crate) fn give(&mut self, keys: Keys, command: u16) {
+        let blocked = if command == 0 { Vec::new() } else { self.blocked_by(keys) };
+        self.keys.retain(|kept| kept.0 != keys && (command == 0 || kept.1 != command) && !blocked.contains(kept));
+        self.keys.push((keys, command));
+    }
+
+    /// Whether a built-in shortcut still runs what it ran.
+    fn leaves(&self, own: Keys) -> bool {
+        !self.keys.iter().any(|(keys, _)| *keys == own || match (keys.second, own.second) {
+            // Its first key was given to something else.
+            (None, Some(_)) => keys.first == own.first,
+            // Its key now waits for a second one.
+            (Some(_), None) => keys.first == own.first && !own.first.leads_built_in(),
+            _ => false,
+        })
+    }
 }
 
 fn join(ids: &[u16]) -> String {
@@ -132,8 +209,8 @@ pub(crate) fn format(setup: &Setup) -> String {
     for menu in &setup.menus {
         text.push_str(&format!("menu\t{}\t{}\t{}\n", menu.menu, join(&menu.hidden), join(&menu.added)));
     }
-    for (chord, command) in &setup.keys {
-        text.push_str(&format!("key\t{}\t{command}\n", chord.name()));
+    for (keys, command) in &setup.keys {
+        text.push_str(&format!("key\t{}\t{command}\n", keys.name()));
     }
     text
 }
@@ -152,9 +229,9 @@ pub(crate) fn parse(text: &str) -> Setup {
                     setup.menus.push(MenuChange { menu, hidden: split(hidden), added: split(added) });
                 }
             }
-            ["key", chord, command] => {
-                if let (Some(chord), Ok(command)) = (Chord::parse(chord), command.trim().parse()) {
-                    setup.keys.push((chord, command));
+            ["key", keys, command] => {
+                if let (Some(keys), Ok(command)) = (Keys::parse(keys), command.trim().parse()) {
+                    setup.keys.push((keys, command));
                 }
             }
             _ => {}
@@ -215,19 +292,24 @@ pub(crate) fn toggle_bar(bar: usize) {
     }
 }
 
-/// What a key runs: none when it was not changed, `Some(0)` when it was turned off.
-pub(crate) fn command_of_key(chord: Chord) -> Option<u16> {
-    with_setup(|setup| setup.keys.iter().find(|(key, _)| *key == chord).map(|(_, command)| *command))
+/// What keys run: none when they were not changed, `Some(0)` when they were turned off.
+pub(crate) fn command_of_key(keys: Keys) -> Option<u16> {
+    with_setup(|setup| setup.keys.iter().find(|(kept, _)| *kept == keys).map(|(_, command)| *command))
+}
+
+/// Whether a changed shortcut of two keys starts with `chord`.
+pub(crate) fn starts_two_keys(chord: Chord) -> bool {
+    with_setup(|setup| setup.keys.iter().any(|(keys, _)| keys.first == chord && keys.second.is_some()))
 }
 
 /// The key text the menus show for `command`, whose own key is `own`.
 pub(crate) fn shortcut_text(command: u16, own: Option<String>) -> Option<String> {
     with_setup(|setup| {
-        if let Some((chord, _)) = setup.keys.iter().find(|(_, taken)| *taken == command) {
-            return Some(chord.name());
+        if let Some((keys, _)) = setup.keys.iter().find(|(_, taken)| *taken == command) {
+            return Some(keys.name());
         }
         // Its own key may have been turned off or given to another command.
-        own.filter(|own| Chord::parse(own).is_none_or(|chord| !setup.keys.iter().any(|(key, _)| *key == chord)))
+        own.filter(|own| Keys::parse(own).is_none_or(|own| setup.leaves(own)))
     })
 }
 
@@ -335,4 +417,58 @@ pub(crate) fn item_name(id: u16) -> String {
     command_label(id).map_or_else(|| format!("({id})"), |label| {
         label.split('\t').next().unwrap_or_default().split("(&").next().unwrap_or_default().replace('&', "")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Chord, Keys, Setup, format, parse};
+
+    fn keys(text: &str) -> Keys {
+        Keys::parse(text).unwrap()
+    }
+
+    #[test]
+    fn two_key_shortcuts_are_written_and_read_back() {
+        for text in ["Ctrl+K", "Ctrl+K, T", "Ctrl+,", "Ctrl+,, T", "Ctrl+K, ,", "Alt+Shift+F3, 1"] {
+            assert_eq!(keys(text).name(), text);
+        }
+        // The menus' own writing, and what is no shortcut.
+        assert_eq!(keys("Ctrl+N,T").name(), "Ctrl+N, T");
+        assert_eq!(keys("Ctrl+K").second, None);
+        assert_eq!((Keys::parse("Ctrl+K, Ctrl+T"), Keys::parse("Ctrl+K,"), Keys::parse("T, 없음")), (None, None, None));
+        // A file from before shortcuts had a second key reads as it did.
+        let setup = parse("bar\t기본\t1\t-\nbar\t서식\t1\t-\nkey\tCtrl+Alt+P\t1005\nkey\tCtrl+B\t0\n");
+        assert_eq!(setup.keys, [(keys("Ctrl+Alt+P"), 1005), (keys("Ctrl+B"), 0)]);
+        let mut setup = Setup::default();
+        setup.give(keys("Ctrl+K, T"), 1005);
+        assert_eq!(parse(&format(&setup)), setup);
+    }
+
+    #[test]
+    fn a_key_and_the_two_keys_it_starts_do_not_stay_together() {
+        let mut setup = Setup::default();
+        setup.give(keys("Ctrl+K, T"), 11);
+        setup.give(keys("Ctrl+K, S"), 12);
+        assert_eq!(setup.keys.len(), 2);
+        assert_eq!(setup.blocked_by(keys("Ctrl+K")).len(), 2);
+        setup.give(keys("Ctrl+K"), 13);
+        assert_eq!(setup.keys, [(keys("Ctrl+K"), 13)]);
+        setup.give(keys("Ctrl+K, T"), 11);
+        assert_eq!(setup.keys, [(keys("Ctrl+K, T"), 11)]);
+        // A command has one shortcut.
+        setup.give(keys("Ctrl+Alt+P"), 11);
+        assert_eq!(setup.keys, [(keys("Ctrl+Alt+P"), 11)]);
+    }
+
+    #[test]
+    fn built_in_shortcuts_stay_where_they_can_still_be_pressed() {
+        let mut setup = Setup::default();
+        setup.give(keys("Ctrl+K, T"), 11);
+        assert!(setup.leaves(keys("Ctrl+K,N")) && setup.leaves(keys("Ctrl+K")) && !setup.leaves(keys("Ctrl+K,T")));
+        setup.give(keys("Ctrl+B, T"), 12);
+        assert!(!setup.leaves(keys("Ctrl+B")));
+        setup.give(keys("Ctrl+N"), 13);
+        assert!(!setup.leaves(keys("Ctrl+N,P")));
+        assert!(Chord::parse("Ctrl+W").unwrap().leads_built_in() && !Chord::parse("Ctrl+Shift+W").unwrap().leads_built_in());
+    }
 }

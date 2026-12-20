@@ -586,7 +586,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
         "프레젠테이션 구역을 만들지 묻고 설정 창(배경 화면·그러데이션 유형·화면 전환·효과음·자동 시연)과 범위 창(문서 전체·일부분)을 연 뒤 구역별 배경과 화면 전환, 펜, 왼쪽 가장자리의 슬라이드 미리 보기로 전체 화면에 보인다."),
     mapped(148, A::Tools, "글자판 설정", "Alt+F1 / Alt+F2", X::Document, &[M::ShowKeyboardLayout, M::ChangeKeyboardLayout, M::ToggleAutoKeyboard],
         "Alt+F1 / Alt+F2 / 도구 > 글자판", C::Always, V::Partial,
-        "Windows 입력기나 Jueony의 글자판(두벌식, 세벌식 최종·390, 쿼티, 드보락, 기호)을 쓴다. 한컴 글자판의 다른 나라 말 배당은 없다."),
+        "Windows 입력기나 Jueony의 글자판(두벌식, 두벌식 옛글, 세벌식 최종·390·순아래, 쿼티, 드보락, 콜맥, 러시아어, 그리스어, 일본어 로마자·가나, 기호 다섯 가지)을 쓴다. 나머지 나라 말과 한글 로마자 글자판은 없다."),
     mapped(149, A::Tools, "COM 추가 기능", "", X::Document, &[M::OptionalModules], "도구 > 추가 기능 설정", C::Always, V::Partial,
         "다른 프로그램의 추가 기능은 불러오지 않고 Jueony의 추가 기능만 켜고 끈다."),
     mapped(150, A::Tools, "사용자 설정", "", X::Document, &[M::CustomizeToolbars, M::UserStyleShortcuts], "보기·편집 메뉴",

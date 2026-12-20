@@ -151,7 +151,9 @@ impl WindowState {
             return;
         }
         self.file_prompt.set(true);
-        let chosen = crate::customize_dialog::show(owner, customize::setup(), self.customizable_menus());
+        let chosen = crate::customize_dialog::show(
+            owner, customize::setup(), self.customizable_menus(), super::window_hangul_shortcuts::built_in_shortcut,
+        );
         self.end_file_prompt(owner);
         let _ = unsafe { SetFocus(Some(owner)) };
         let Some(setup) = chosen else { return };

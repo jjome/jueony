@@ -104,6 +104,8 @@ type SendMailW = unsafe extern "system" fn(session: usize, ui_param: usize, mess
 
 const MAPI_TO: u32 = 1;
 const MAPI_LOGON_UI: u32 = 0x1;
+/// The mail program shows the message for the user to finish and send.
+const MAPI_DIALOG: u32 = 0x8;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -199,6 +201,26 @@ pub(crate) fn send(owner: HWND, mail: &OutgoingMail) -> Result<(), MailError> {
     }
 }
 
+/// Opens a new message with `attachment` and no recipient in the default mail program. It is never
+/// sent from here. Returns when the mail program is done with it, which may be after it is sent.
+pub(crate) fn compose(subject: &str, attachment: &Path) -> Result<(), MailError> {
+    let send = send_mail_function().ok_or(MailError::Unavailable)?;
+    let mut prepared = letter(subject, attachment);
+    match unsafe { send(0, 0, &mut prepared.message, MAPI_LOGON_UI | MAPI_DIALOG, 0) } {
+        0 => Ok(()),
+        1 => Err(MailError::Cancelled),
+        code => Err(MailError::Failed(code)),
+    }
+}
+
+fn letter(subject: &str, attachment: &Path) -> MapiMail {
+    let mail = OutgoingMail { to: String::new(), subject: subject.to_owned(), body: String::new(), attachment: Some(attachment.to_path_buf()) };
+    let mut prepared = MapiMail::new(&mail);
+    prepared.message.recip_count = 0;
+    prepared.message.recips = std::ptr::null_mut();
+    prepared
+}
+
 /// A folder for attachments that is removed with its files when dropped.
 pub(crate) fn attachment_folder() -> std::io::Result<tempfile::TempDir> {
     tempfile::Builder::new().prefix("jueony-mail-merge-").tempdir()
@@ -245,6 +267,15 @@ mod tests {
         assert!(!valid_address("a@b@c.d") && !valid_address("a@localhost") && !valid_address("a b@c.d"));
         assert_eq!(attachment_name(" 12월 안내: 초대장? "), "12월 안내_ 초대장_.hwpx");
         assert_eq!(attachment_name(""), "메일 머지.hwpx");
+    }
+
+    #[test]
+    fn a_letter_to_finish_has_its_file_and_nobody_to_go_to() {
+        let prepared = letter("보고서", Path::new(r"C:\임시\보고서.hwpx"));
+        let message = &prepared.message;
+        assert_eq!((message.recip_count, message.recips, message.file_count), (0, std::ptr::null_mut(), 1));
+        assert_eq!(text(message.subject), "보고서");
+        assert_eq!(text(unsafe { &*message.files }.path_name), r"C:\임시\보고서.hwpx");
     }
 
     #[test]

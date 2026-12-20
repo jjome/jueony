@@ -903,7 +903,7 @@ impl WindowState {
             Item("문서 정보(&I)...", M::DocumentInfo), Item("문서 연결(&Q)...", M::DocumentLink), Sub("DAISY 문서(&W)", &[M::DaisySave, M::DaisyStyles]), List("CCL 넣기(&L)...", LIST_CCL),
             List("공공누리 넣기(&K)...", LIST_KOGL), Separator,
             Sub("점자로 바꾸기(&2)", &[M::BrailleDocument, M::BrailleSelection, M::BrailleSettings]),
-            Sub("보내기(&E)", &[M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
+            Sub("보내기(&E)", &[M::SendLetter, M::SendBrowser, M::SendWebFolder, M::ExportReviewBundle, M::OpenReviewBundle, M::OpenReviewBundleAttachment, M::ArchiveReviewBundle]),
             Separator,
             Item("편집 용지(&J)...", M::PageSetup), Item("미리 보기(&V)", M::PrintPreview), Item("워터마크(&3)...", M::PrintWatermark), Item("인쇄(&P)...", M::Print),
             Separator, Recent, Separator, Classic, Separator,

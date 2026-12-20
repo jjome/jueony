@@ -932,13 +932,16 @@ mod window_document_audit;
 mod window_document_open;
 #[path = "window_office_formats.rs"]
 mod window_office_formats;
+#[path = "window_send.rs"]
+mod window_send;
 
 fn independent_section_selection_menu(command: MenuCommand) -> bool {
     use MenuCommand::*;
     matches!(command,
         New | NewWindow | DocumentInfo | DocumentMadang | StartAssistant | PrintWatermark | SavePagesAsPictures | SaveSettings | HelpPages | AboutJueony | Open | NewTab | OpenInNewTab | CloseTab | Close | Save | SaveAs | SaveBlock | SaveHangul97 | SavePhoneCopy | ConvertPdf | ConvertPictures | SavePasswordCopy | ProtectOriginal | ChangeDocumentPassword | UnlockWriting | SaveDistribution
         | EditDistribution | ChangeDistributionPassword | DocumentSecurityLevel | MacroSecurityLevel | DocumentMacros
-        | ExportPdf | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
+        | ExportPdf | SendLetter | SendBrowser | SendWebFolder
+        | ExportReviewBundle | OpenReviewBundle | OpenReviewBundleAttachment | ArchiveReviewBundle
         | FillBodyFormFields | BusinessTemplates | Print | PrintFit | PrintOrdered | PrintTwoUp | PrintFourUp | PrintPreview
         | Find | PreviousPage | NextPage | FitPage | FitWidth | ActualSize | SetZoomPercent
         | SaveStartupView | ResetStartupView | ExportStartupView | ImportStartupView | DocumentFocusView | AutoRecoverySettings | NewDocumentPaperDefaults

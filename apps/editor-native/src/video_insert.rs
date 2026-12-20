@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::IDOK;
 use crate::hangul_dialog::{Control, Kind, Layout, c, field};
 use crate::picture_files::{self, Pixels};
 use crate::picture_form::{self as form, Form};
+use crate::sound_recorder::{self, Recorder};
 
 /// Files that only play: a document may name any file, and nothing else is ever opened.
 const VIDEO_EXTENSIONS: [&str; 11] = ["mpg", "mpeg", "avi", "asf", "wmv", "mp4", "m4v", "mov", "mkv", "webm", "3gp"];
@@ -117,18 +118,25 @@ pub(crate) fn choose_video(owner: HWND) -> Option<VideoChoice> {
 }
 
 /// The files and choices of 소리 넣기.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct SoundChoice {
     pub(crate) path: PathBuf,
     pub(crate) embed: bool,
     /// 설명 달기: the icon's caption.
     pub(crate) description: String,
+    /// Keeps a recording's temporary folder until the sound is in the document.
+    pub(crate) _recording: Option<tempfile::TempDir>,
 }
 
 const DESCRIPTION: u16 = 11458;
 const LISTEN: u16 = 11459;
-static SOUND_LAYOUT: Layout = Layout { width: 480, height: 150, controls: &SOUND_CONTROLS, decor: &[] };
-static SOUND_CONTROLS: [Control; 9] = [
+const RECORD: u16 = 11460;
+const STOP: u16 = 11461;
+const RECORDED: u16 = 11462;
+/// Sent by the recorder, not by a control.
+const RECORD_TICK: u16 = 11463;
+static SOUND_LAYOUT: Layout = Layout { width: 480, height: 188, controls: &SOUND_CONTROLS, decor: &[] };
+static SOUND_CONTROLS: [Control; 13] = [
     c(OK, Kind::DefaultButton, [386, 11, 82, 28], "넣기(&D)"),
     c(2, Kind::Button, [386, 45, 82, 28], "취소"),
     c(0, Kind::Label, [16, 18, 78, 20], "소리 파일"),
@@ -138,11 +146,95 @@ static SOUND_CONTROLS: [Control; 9] = [
     c(LISTEN, Kind::Button, [262, 46, 72, 24], "재생(&P)"),
     c(0, Kind::Label, [16, 82, 78, 20], "설명 달기"),
     field(DESCRIPTION, [98, 82, 236, 22], ""),
+    c(0, Kind::Label, [16, 120, 78, 20], "마이크"),
+    c(RECORD, Kind::Button, [94, 118, 76, 24], "녹음(&R)"),
+    c(STOP, Kind::Button, [176, 118, 76, 24], "중지(&T)"),
+    c(RECORDED, Kind::Status, [264, 121, 204, 20], "10분까지 녹음합니다."),
 ];
+
+/// 녹음 in 소리 넣기: what is being recorded, then the file it became.
+#[derive(Default)]
+struct Recording {
+    recorder: RefCell<Option<Recorder>>,
+    file: RefCell<Option<(tempfile::TempDir, PathBuf)>>,
+}
+
+impl Recording {
+    /// The buttons while recording and while not.
+    fn show(window: HWND, recording: bool) {
+        for id in [PATH, BROWSE, LISTEN, RECORD] {
+            form::enable(window, id, !recording);
+        }
+        form::enable(window, STOP, recording);
+    }
+
+    fn start(&self, window: HWND) {
+        if self.recorder.borrow().is_some() {
+            return;
+        }
+        match Recorder::start(window, RECORD_TICK) {
+            Ok(recorder) => {
+                *self.recorder.borrow_mut() = Some(recorder);
+                Self::show(window, true);
+                form::set_text(window, RECORDED, &format!("녹음 중 {}", sound_recorder::clock(0)));
+            }
+            Err(message) => tell(window, message),
+        }
+    }
+
+    fn tick(&self, window: HWND) {
+        let state = self.recorder.borrow().as_ref().map(|recorder| (recorder.seconds(), recorder.over()));
+        match state {
+            Some((_, true)) => {
+                self.stop(window);
+            }
+            Some((seconds, false)) => form::set_text(window, RECORDED, &format!("녹음 중 {}", sound_recorder::clock(seconds))),
+            // A late one, after 중지.
+            None => {}
+        }
+    }
+
+    /// Ends a recording under way and puts its file in 소리 파일; false when it gave no file.
+    fn stop(&self, window: HWND) -> bool {
+        let Some(recorder) = self.recorder.borrow_mut().take() else { return true };
+        let samples = recorder.finish();
+        Self::show(window, false);
+        if samples.is_empty() {
+            form::set_text(window, RECORDED, "");
+            tell(window, "녹음된 소리가 없습니다. 마이크를 확인하세요.");
+            return false;
+        }
+        let written = crate::send_documents::temporary_folder().and_then(|folder| {
+            let path = folder.path().join("녹음.wav");
+            std::fs::write(&path, sound_recorder::wav(&samples))?;
+            Ok((folder, path))
+        });
+        let Ok((folder, path)) = written else {
+            form::set_text(window, RECORDED, "");
+            tell(window, "녹음을 파일로 저장하지 못했습니다. 디스크의 빈 자리를 확인하세요.");
+            return false;
+        };
+        form::set_text(window, PATH, &path.to_string_lossy());
+        // The file is a temporary one, so a link to it would soon point nowhere.
+        form::set_checked(window, EMBED, true);
+        *self.file.borrow_mut() = Some((folder, path));
+        form::set_text(window, RECORDED, &format!("녹음함 {}", sound_recorder::clock(sound_recorder::length(&samples))));
+        if sound_recorder::is_silent(&samples) {
+            tell(window, "녹음에 소리가 들어 있지 않습니다. 마이크가 꺼져 있거나 Windows 설정의 개인 정보 및 보안 › 마이크에서 막혀 있을 수 있습니다.");
+        }
+        true
+    }
+
+    fn made(&self, path: &Path) -> bool {
+        self.file.borrow().as_ref().is_some_and(|(_, file)| file == path)
+    }
+}
 
 /// 소리 넣기.
 pub(crate) fn choose_sound(owner: HWND) -> Option<SoundChoice> {
     let outcome: RefCell<Option<SoundChoice>> = RefCell::new(None);
+    // Dropped on every way out of the dialog, which ends a recording and lets go of the microphone.
+    let recording = Recording::default();
     let sound = |window: HWND| {
         let path = PathBuf::from(form::text(window, PATH).trim());
         let extension = picture_files::extension(&path);
@@ -161,22 +253,40 @@ pub(crate) fn choose_sound(owner: HWND) -> Option<SoundChoice> {
                 }
                 None => tell(window, "소리 파일을 선택하세요."),
             },
-            (OK, 0) => match sound(window) {
-                Some(path) => {
-                    *outcome.borrow_mut() = Some(SoundChoice {
-                        path, embed: form::checked(window, EMBED), description: form::text(window, DESCRIPTION).trim().to_owned(),
-                    });
-                    form::close(window, OK);
+            (RECORD, 0) => recording.start(window),
+            (STOP, 0) => {
+                recording.stop(window);
+            }
+            (RECORD_TICK, 0) => recording.tick(window),
+            (OK, 0) => {
+                if !recording.stop(window) {
+                    return true;
                 }
-                None => tell(window, "소리 파일을 선택하세요."),
-            },
+                match sound(window) {
+                    Some(path) => {
+                        let embed = form::checked(window, EMBED) || recording.made(&path);
+                        *outcome.borrow_mut() = Some(SoundChoice {
+                            path, embed, description: form::text(window, DESCRIPTION).trim().to_owned(), _recording: None,
+                        });
+                        form::close(window, OK);
+                    }
+                    None => tell(window, "소리 파일을 선택하거나 녹음하세요."),
+                }
+            }
             _ => return false,
         }
         true
     };
-    let open = |window: HWND| form::set_checked(window, EMBED, true);
+    let open = |window: HWND| {
+        form::set_checked(window, EMBED, true);
+        Recording::show(window, false);
+    };
     form::run(owner, &Form { title: "소리 넣기", layout: &SOUND_LAYOUT, open: &open, command: &command, draw: &|_, _| false });
-    outcome.into_inner()
+    let mut choice = outcome.into_inner()?;
+    if recording.made(&choice.path) {
+        choice._recording = recording.file.take().map(|(folder, _)| folder);
+    }
+    Some(choice)
 }
 
 fn tell(owner: HWND, message: &str) {
@@ -256,6 +366,11 @@ pub(crate) fn open_player(owner: HWND, path: &Path) -> Result<(), String> {
 /// Opens a web address the person agreed to.
 pub(crate) fn open_address(owner: HWND, address: &str) -> bool {
     (address.starts_with("https://") || address.starts_with("http://")) && open_in_windows(owner, address)
+}
+
+/// Opens a web page Jueony has just written.
+pub(crate) fn open_page(owner: HWND, page: &Path) -> bool {
+    picture_files::extension(page) == "html" && page.is_file() && open_in_windows(owner, &page.to_string_lossy())
 }
 
 fn open_in_windows(owner: HWND, target: &str) -> bool {

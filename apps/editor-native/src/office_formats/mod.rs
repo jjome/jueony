@@ -74,6 +74,14 @@ pub struct Converted {
     pub losses: Vec<&'static str>,
 }
 
+/// A web page with its pictures as files of their own.
+pub struct WebPage {
+    pub html: Vec<u8>,
+    /// Each picture's file name and bytes, for the folder the page names.
+    pub pictures: Vec<(String, Vec<u8>)>,
+    pub losses: Vec<&'static str>,
+}
+
 const NOT_READ: &str = "문서를 읽을 수 없습니다. 파일이 손상되었거나 지원하지 않는 형식입니다.";
 const NOT_WRITTEN: &str = "문서를 이 형식으로 만들 수 없습니다.";
 
@@ -105,6 +113,17 @@ pub fn export(hwpx: &[u8], title: &str, format: OfficeFormat) -> Result<Converte
         }
     };
     Ok(Converted { bytes, losses: losses.into_iter().collect() })
+}
+
+/// The document in `hwpx` as a web page whose pictures lie in `folder` beside it.
+pub fn web_page(hwpx: &[u8], title: &str, folder: &str) -> Result<WebPage, &'static str> {
+    let mut flow = hwpx_read::read(hwpx).ok_or(NOT_WRITTEN)?;
+    if flow.title.is_empty() {
+        title.clone_into(&mut flow.title);
+    }
+    let losses = flow.losses.iter().copied().collect();
+    let (html, pictures) = html_write::write_beside(&flow, folder);
+    Ok(WebPage { html: html.into_bytes(), pictures, losses })
 }
 
 fn plain_text(blocks: &[Block], text: &mut String) {

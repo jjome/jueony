@@ -11,9 +11,9 @@ const MOST: u64 = 512 * 1024 * 1024;
 /// A phone's page: 90 by 160 mm with 6 mm around the text.
 const PHONE: CopyPart = CopyPart::Phone { width: 25_512, height: 45_354, margin: 1701 };
 const KEPT: &str = "편집 중인 문서는 원래 파일에 그대로 연결되어 있습니다.";
-const NOT_MADE: &str = "문서를 이 형식으로 만들 수 없습니다.";
+pub(super) const NOT_MADE: &str = "문서를 이 형식으로 만들 수 없습니다.";
 
-type Made<T> = std::result::Result<T, &'static str>;
+pub(super) type Made<T> = std::result::Result<T, &'static str>;
 
 fn read_file(path: &Path) -> Made<Vec<u8>> {
     let file = std::fs::File::open(path).map_err(|_| "파일을 열 수 없습니다.")?;
@@ -44,7 +44,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Made<()> {
 }
 
 /// Makes a file from the document on a thread of its own; Err(None) after 취소, which is told.
-fn convert_apart<T: Send + 'static>(
+pub(super) fn convert_apart<T: Send + 'static>(
     state: &WindowState, hwnd: HWND, text: &str, work: impl FnOnce() -> Made<T> + Send + 'static,
 ) -> std::result::Result<T, Option<&'static str>> {
     let held = state.file_prompt.replace(true);
@@ -96,7 +96,7 @@ fn accept_losses(hwnd: HWND, format: OfficeFormat, losses: &[&str]) -> bool {
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(message.as_ptr()), w!("다른 이름으로 저장하기"), MB_OKCANCEL | MB_ICONINFORMATION) == IDOK }
 }
 
-fn losses_notice(losses: &[&str]) -> String {
+pub(super) fn losses_notice(losses: &[&str]) -> String {
     if losses.is_empty() { String::new() } else { format!(" 그대로 옮기지 못한 것: {}.", losses.join(", ")) }
 }
 

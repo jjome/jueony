@@ -250,6 +250,8 @@ mod licence_mark;
 mod object_image;
 mod ole_link_dialog;
 mod screen_shot;
+mod send_documents;
+mod sound_recorder;
 mod video_insert;
 #[cfg(windows)]
 mod pointer;
@@ -365,7 +367,11 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    match window::run(launch) {
+    // Copies made for 보내기 and recordings that earlier runs left behind.
+    std::thread::spawn(send_documents::clean_left_behind);
+    let ended = window::run(launch);
+    send_documents::wait_for_letters();
+    match ended {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             let message: Vec<_> = format!("Jueony 창을 열 수 없습니다.\n{error}")

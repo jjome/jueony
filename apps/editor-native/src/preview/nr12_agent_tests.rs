@@ -418,7 +418,7 @@ fn n010_agent_copy_and_month_fills_beside_a_merged_title_are_reviewed_on_a_copy_
         // Selects one body row from its seed to its last cell, as F5 and the arrow keys do.
         let select_row = |preview: &mut Preview, row: u16| {
             click(preview, table, row, 0);
-            assert!(preview.toggle_cell_block(), "{format:?}: block at row {row}");
+            assert!((preview.toggle_cell_block() && preview.press_cell_block()), "{format:?}: block at row {row}");
             preview.move_cell_view(2, 0);
         };
 

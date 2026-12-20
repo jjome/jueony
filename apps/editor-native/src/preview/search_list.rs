@@ -2126,7 +2126,7 @@ mod hangul_conversion_tests {
         preview.apply_edit(Ok(EditReceipt { version: preview.version, caret: TextPosition { paragraph: table.anchor, byte: 0 } }));
         let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
         preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
-        assert!(preview.toggle_cell_block());
+        assert!((preview.toggle_cell_block() && preview.press_cell_block()));
         preview.move_cell_view(1, 0);
         assert!(preview.has_character_conversion_block());
         let mut asked = Vec::new();
@@ -2256,7 +2256,7 @@ mod cell_conversion_tests {
         let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
         preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
         assert!(preview.cell_conversion_span().is_none(), "a caret in a cell is not a block");
-        assert!(preview.toggle_cell_block());
+        assert!((preview.toggle_cell_block() && preview.press_cell_block()));
         preview.move_cell_view(1, 0);
         assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::Block { table, first: (0, 0), last: (0, 1) }));
         let version = preview.version;
@@ -2309,7 +2309,7 @@ mod cell_conversion_tests {
 
         // An F5 block on the nested A1 and B1.
         preview.set_cell_view(path, CellViewLocation::Caret { cell: CellCoordinate { row: 0, column: 0 }, paragraph: 0, byte: 0 }).unwrap();
-        assert!(preview.toggle_cell_block());
+        assert!((preview.toggle_cell_block() && preview.press_cell_block()));
         preview.move_cell_view(1, 0);
         assert_eq!(preview.cell_conversion_span(), Some(CellConversionSpan::NestedBlock { cell: a1.clone(), last: (0, 1) }));
         let version = preview.version;

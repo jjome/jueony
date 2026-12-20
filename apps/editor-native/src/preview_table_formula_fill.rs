@@ -109,7 +109,7 @@ mod tests {
         preview.apply_edit(Ok(EditReceipt { version: preview.version, caret }));
         let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 1).unwrap().bounds;
         preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
-        assert!(preview.toggle_cell_block());
+        assert!((preview.toggle_cell_block() && preview.press_cell_block()));
         preview.move_cell_view(0, 1);
 
         let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];

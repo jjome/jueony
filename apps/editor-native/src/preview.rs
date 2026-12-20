@@ -10365,7 +10365,7 @@ mod tests {
             for unit in seed.encode_utf16() { assert!(preview.committed_unit(unit)); }
         }
         preview.move_table_cell(true);
-        assert!(preview.toggle_cell_block());
+        assert!(preview.toggle_cell_block() && preview.press_cell_block());
         preview.move_cell_view(3, 0);
         (preview, table)
     }

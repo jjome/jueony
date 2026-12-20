@@ -311,7 +311,9 @@ fn source_line_range(
         }
         let start = run.char_start?;
         let end = start.checked_add(run.text.chars().count())?;
-        let bounds = page_rect(child.bbox);
+        let mut bounds = page_rect(child.bbox);
+        // 양쪽·배분 정렬 puts its spacing after every letter, the last one too; that blank is no ink.
+        bounds.width -= run.style.extra_char_spacing.max(0.0);
         if !contains(clip, bounds) || bounds.x < prev_right - 0.01
             || first.is_some() && start != through || source.get(*bytes.get(start)?..*bytes.get(end)?)? != run.text
         {

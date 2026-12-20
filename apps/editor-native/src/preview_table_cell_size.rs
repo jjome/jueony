@@ -1297,7 +1297,7 @@ mod thousands_separator_tests {
         let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap().bounds;
         preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
         assert!(preview.thousands_separator_target().is_none(), "a caret in a cell is not a block");
-        assert!(preview.toggle_cell_block());
+        assert!((preview.toggle_cell_block() && preview.press_cell_block()));
         preview.move_cell_view(0, 1);
         let target = preview.thousands_separator_target().unwrap();
         assert_eq!((target.1, target.2), ((0, 1), (0, 0)));

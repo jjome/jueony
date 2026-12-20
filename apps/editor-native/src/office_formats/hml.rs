@@ -395,12 +395,16 @@ impl Writer<'_> {
         let pixels = image_size(&image.data).unwrap_or(((width / 75).max(1) as u32, (height / 75).max(1) as u32));
         let whole = (i64::from(pixels.0.min(1_000_000)) * 75, i64::from(pixels.1.min(1_000_000)) * 75);
         let [left, right, top, bottom] = picture.crop.map(i64::from);
+        // Hangul 2024 stops reading the document at a picture without its turning and its matrices.
+        const SAME: &str = "<TRANSMATRIX E1=\"1.000000\" E2=\"0.000000\" E3=\"0.000000\" E4=\"0.000000\" E5=\"1.000000\" E6=\"0.000000\"/>\
+            <SCAMATRIX E1=\"1.000000\" E2=\"0.000000\" E3=\"0.000000\" E4=\"0.000000\" E5=\"1.000000\" E6=\"0.000000\"/>\
+            <ROTMATRIX E1=\"1.000000\" E2=\"0.000000\" E3=\"0.000000\" E4=\"0.000000\" E5=\"1.000000\" E6=\"0.000000\"/>";
         out.push_str("<PICTURE Reverse=\"false\">");
         let object = self.shape_object("Figure", (width, height), picture.place, None);
         out.push_str(&object);
         let _ = write!(out,
-            "<SHAPECOMPONENT CurHeight=\"{height}\" CurWidth=\"{width}\" GroupLevel=\"0\" HorzFlip=\"false\" OriHeight=\"{height}\" OriWidth=\"{width}\" VertFlip=\"false\" XPos=\"0\" YPos=\"0\"/><IMAGERECT X0=\"0\" X1=\"{width}\" X2=\"{width}\" X3=\"0\" Y0=\"0\" Y1=\"0\" Y2=\"{height}\" Y3=\"{height}\"/><IMAGECLIP Bottom=\"{}\" Left=\"{}\" Right=\"{}\" Top=\"{}\"/><INSIDEMARGIN Bottom=\"0\" Left=\"0\" Right=\"0\" Top=\"0\"/><IMAGE Alpha=\"0\" BinItem=\"{}\" Bright=\"0\" Contrast=\"0\" Effect=\"RealPic\"/></PICTURE>",
-            whole.1 * (1000 - bottom) / 1000, whole.0 * left / 1000, whole.0 * (1000 - right) / 1000, whole.1 * top / 1000, picture.image + 1,
+            "<SHAPECOMPONENT CurHeight=\"{height}\" CurWidth=\"{width}\" GroupLevel=\"0\" HorzFlip=\"false\" OriHeight=\"{height}\" OriWidth=\"{width}\" VertFlip=\"false\" XPos=\"0\" YPos=\"0\"><ROTATIONINFO Angle=\"0\" CenterX=\"{}\" CenterY=\"{}\" Rotate=\"1\"/><RENDERINGINFO>{SAME}</RENDERINGINFO></SHAPECOMPONENT><IMAGERECT X0=\"0\" X1=\"{width}\" X2=\"{width}\" X3=\"0\" Y0=\"0\" Y1=\"0\" Y2=\"{height}\" Y3=\"{height}\"/><IMAGECLIP Bottom=\"{}\" Left=\"{}\" Right=\"{}\" Top=\"{}\"/><INSIDEMARGIN Bottom=\"0\" Left=\"0\" Right=\"0\" Top=\"0\"/><IMAGE Alpha=\"0\" BinItem=\"{}\" Bright=\"0\" Contrast=\"0\" Effect=\"RealPic\"/></PICTURE>",
+            width / 2, height / 2, whole.1 * (1000 - bottom) / 1000, whole.0 * left / 1000, whole.0 * (1000 - right) / 1000, whole.1 * top / 1000, picture.image + 1,
         );
     }
 
@@ -910,5 +914,24 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
             table.caption = self.para_list(caption);
         }
         table
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_picture_has_what_hangul_needs_to_read_on() {
+    let data = super::images::encode_png(1, 1, png::ColorType::Rgb, &[70, 130, 180]).unwrap();
+    let picture = FlowPicture {
+        image: 0, width: 3000, height: 3000, description: String::new(), link: None, place: None, crop: [0; 4],
+    };
+    let paragraph = FlowParagraph { inlines: vec![Inline::Picture(picture)], ..Default::default() };
+    let flow = Flow {
+        sections: vec![FlowSection { blocks: vec![Block::Paragraph(paragraph)], ..Default::default() }],
+        images: vec![FlowImage { data, extension: "png".into() }], ..Default::default()
+    };
+    let text = String::from_utf8(write(&flow)).unwrap();
+    let component = text.split("<SHAPECOMPONENT").nth(1).and_then(|rest| rest.split("</SHAPECOMPONENT>").next()).unwrap();
+    for part in ["<ROTATIONINFO", "<TRANSMATRIX", "<SCAMATRIX", "<ROTMATRIX"] {
+        assert!(component.contains(part), "{part}");
     }
 }

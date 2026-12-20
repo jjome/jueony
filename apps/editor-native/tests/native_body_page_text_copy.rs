@@ -137,8 +137,14 @@ fn different_paper_page_text_keeps_the_destination_paper_and_page_boundaries() {
         let protected = editor.open_document(&target_bytes).unwrap();
         let protected = editor.add_body_bookmark(protected, at, "대상 보호 앵커").unwrap().version;
         let protected_before = editor.encode_document(protected, target_format).unwrap();
-        assert!(matches!(editor.preview_body_page_text_copy(source, 1, protected, at), Err(DocumentError::Unsupported)));
-        assert_eq!(editor.encode_document(protected, target_format).unwrap(), protected_before);
+        // Text goes in beside a bookmark, which stays (12-20).
+        let beside = editor.preview_body_page_text_copy(source, 1, protected, at).unwrap();
+        let beside = editor.paste_body_page_text(beside).unwrap().version;
+        assert_eq!(editor.paragraph(beside, target_paragraph).unwrap(), "왼쪽옮길 텍스트오른쪽");
+        let marks = editor.body_bookmarks(beside).unwrap();
+        assert_eq!(marks.iter().map(|mark| mark.name.as_str()).collect::<Vec<_>>(), ["대상 보호 앵커"]);
+        let undone = editor.undo(beside).unwrap();
+        assert_eq!(editor.encode_document(undone, target_format).unwrap(), protected_before);
 
         let approved = editor.preview_body_page_text_copy(source, 1, target, at).unwrap();
         let pasted = editor.paste_body_page_text(approved).unwrap();

@@ -50,7 +50,7 @@ const CHECKS: [(&str, &str, i32, &[u8]); 11] = [
 
 const COMBOS: [(&str, &str, &[&str], &[u8]); 4] = [
     ("상태", "value", &["해제", "선택", "중간"], &[1, 3]), ("글자 정렬", "AlignText", &["왼쪽", "가운데", "오른쪽"], &[4]),
-    ("스크롤 막대", "ScrollBars", &["없음", "세로", "가로", "모두"], &[4]), ("방향", "Type", &["세로", "가로"], &[6]),
+    ("스크롤 막대", "ScrollBars", &["없음", "세로", "가로", "모두"], &[4]), ("방향", "Type", &["가로", "세로"], &[6]),
 ];
 
 static LAYOUT: Layout = Layout { width: 640, height: 516, controls: &CONTROLS, decor: &[] };
@@ -210,12 +210,7 @@ fn fill(window: HWND, form: &FormData) {
         let id = COMBO + index as u16;
         let chosen = match *key {
             "value" => form.value,
-            "ScrollBars" => match form.property(key) {
-                Some("VERTICAL") => 1,
-                Some("HORIZONTAL") => 2,
-                Some("BOTH") => 3,
-                _ => form.number(key, 0),
-            },
+            "Type" => form.number(key, 1),
             key => form.number(key, 0),
         };
         hd::fill_combo(window, id, choices, usize::try_from(chosen).unwrap_or(0).min(choices.len() - 1));

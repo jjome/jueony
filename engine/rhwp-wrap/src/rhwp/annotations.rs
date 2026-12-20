@@ -113,6 +113,19 @@ pub(super) fn note_text(paragraphs: &[Paragraph], kind: AutoNumberType) -> (Stri
     (text, numbered)
 }
 
+/// A choice by the number HWP stores, when HWPX named it.
+fn stored_choice(key: &str, value: &str) -> String {
+    let names: &[&str] = match key {
+        "BackStyle" => &["TRANSPARENT", "OPAQUE"],
+        "ScrollBars" => &["NONE", "VERTICAL", "HORIZONTAL", "BOTH"],
+        "TabKeyBehavior" => &["NEXT_OBJECT", "INSERT_TAB"],
+        "AlignText" => &["LEFT", "CENTER", "RIGHT"],
+        "Type" => &["HORIZONTAL", "VERTICAL"],
+        _ => &[],
+    };
+    names.iter().position(|name| *name == value).map_or_else(|| value.to_owned(), |at| at.to_string())
+}
+
 fn form_data(form: &FormObject, script_items: Vec<String>) -> FormData {
     let mut items: Vec<(String, String)> = (0..).map_while(|index| {
         let value = form.properties.get(&format!("listItem{index}"))?;
@@ -122,7 +135,7 @@ fn form_data(form: &FormObject, script_items: Vec<String>) -> FormData {
         items = script_items.into_iter().map(|item| (item, String::new())).collect();
     }
     let mut properties: Vec<(String, String)> = form.properties.iter().filter(|(key, _)| !key.starts_with("listItem"))
-        .map(|(key, value)| (key.clone(), value.clone())).collect();
+        .map(|(key, value)| (key.clone(), stored_choice(key, value))).collect();
     properties.sort();
     FormData {
         kind: super::form_objects::kind_of(form.form_type), name: form.name.clone(), caption: form.caption.clone(), text: form.text.clone(),

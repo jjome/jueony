@@ -86,9 +86,8 @@ impl FormData {
     /// A whole-number or yes/no choice; `default` when the document does not hold one.
     pub fn number(&self, key: &str, default: i32) -> i32 {
         self.property(key).and_then(|value| match value {
-            "true" | "HORIZONTAL" | "CENTER" | "OPAQUE" => Some(1),
-            "false" | "VERTICAL" | "LEFT" | "TRANSPARENT" => Some(0),
-            "RIGHT" => Some(2),
+            "true" => Some(1),
+            "false" => Some(0),
             number => number.parse().ok(),
         }).unwrap_or(default)
     }

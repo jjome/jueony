@@ -1734,9 +1734,6 @@ impl EngineDocument {
     }
 
     fn check_encode_format(&self, format: DocumentFormat) -> Result<(), EncodeDocumentError> {
-        if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| section.section_def.vertical_header) {
-            return Err(EncodeDocumentError::ContentLoss);
-        }
         if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
             && self.has_unrepresentable_hwp_field_data()
         {

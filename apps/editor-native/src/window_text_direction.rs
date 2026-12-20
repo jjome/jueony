@@ -49,9 +49,6 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| match preview.apply_text_direction(target, direction, headers) {
             Ok(_) => {}
             Err(DocumentError::StaleVersion) => preview.show_notice("글자 방향을 고르는 동안 문서가 바뀌었습니다."),
-            Err(DocumentError::Unsupported) if headers => {
-                preview.show_notice("머리말/꼬리말에 세로쓰기 적용은 HWPX 문서에만 저장할 수 있습니다.");
-            }
             Err(DocumentError::Unsupported | DocumentError::InvalidRange) => {
                 preview.show_notice("이 위치에는 글자 방향을 적용할 수 없습니다.");
             }

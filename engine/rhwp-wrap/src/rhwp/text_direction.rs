@@ -5,7 +5,7 @@ use ::rhwp::model::control::Control;
 
 use super::{EngineDocument, body_paragraph, caret_cell};
 use crate::{
-    BodyParagraph, CellPathStep, DocumentFormat, EditDocumentError, NestedCellAddress, SectionDirectionScope, TextDirection,
+    BodyParagraph, CellPathStep, EditDocumentError, NestedCellAddress, SectionDirectionScope, TextDirection,
     TextPosition,
 };
 
@@ -73,11 +73,7 @@ impl EngineDocument {
         &mut self, scope: SectionDirectionScope, direction: TextDirection, vertical_headers: bool,
     ) -> Result<(bool, Option<TextPosition>), EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
-        // The HWP binary keeps no place for 머리말/꼬리말에 세로쓰기 적용 that is known.
         let vertical_headers = vertical_headers && direction != TextDirection::Horizontal;
-        if vertical_headers && self.opened_format == Some(DocumentFormat::Hwp) {
-            return Err(UnsupportedContent);
-        }
         let count = self.core.document().sections.len();
         let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
         let result = (|| -> Result<(bool, Option<TextPosition>), EditDocumentError> {

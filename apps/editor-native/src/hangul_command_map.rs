@@ -479,7 +479,7 @@ pub(crate) const HANGUL_COMMANDS: &[HangulCommand] = &[
     mapped(112, A::Page, "글자 방향", "", X::Document,
         &[M::TextDirectionHorizontal, M::TextDirectionRotatedLatin, M::TextDirectionUprightLatin, M::TextDirectionSettings],
         "쪽 > 글자 방향", C::Editable, V::Partial,
-        "구역(현재·새 구역·문서 전체·블록), 셀과 셀 블록, 글상자에 쓴다. 머리말/꼬리말에 세로쓰기 적용은 HWPX에만 저장한다."),
+        "구역(현재·새 구역·문서 전체·블록), 셀과 셀 블록, 글상자에 쓴다."),
     mapped(113, A::Page, "쪽 테두리·배경", "", X::Document,
         &[M::PageBorderDialog, M::SectionPageBorderPolicy, M::SectionSolidBackground, M::SectionOddBackground, M::SectionEvenBackground,
             M::SectionPngBackground, M::SectionPageGradient, M::SectionOddGradient, M::SectionEvenGradient], "쪽 > 쪽 테두리/배경",

@@ -556,12 +556,20 @@ fn reanchor(
             *address = moved;
             continue;
         }
-        if address.anchor == from.anchor && address.control > from.control {
-            address.control -= 1;
+        // An object inside another is found through the body's control that holds it.
+        let anchor = address.anchor;
+        let mut path = address.path();
+        let outer = match path.steps.first_mut() {
+            Some(step) => &mut step.control,
+            None => &mut path.control,
+        };
+        if anchor == from.anchor && *outer > from.control {
+            *outer -= 1;
         }
-        if address.anchor == to && address.control >= index {
-            address.control += 1;
+        if anchor == to && *outer >= index {
+            *outer += 1;
         }
+        *address = path.address();
     }
     Ok(moved)
 }

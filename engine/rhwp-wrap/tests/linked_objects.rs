@@ -155,3 +155,21 @@ fn a_connector_holds_on_to_a_shape_inside_a_group() {
     assert!(near(points[0], right(&document)), "{points:?} for {:?}", right(&document));
     assert!(near(points[0], (start.0 + 700, start.1 + 2_600)));
 }
+
+#[test]
+fn a_connector_in_a_cell_keeps_its_ends_through_another_kind_and_size() {
+    let mut document = two_in_a_cell(1, ["", ""]);
+    let [from, to] = shapes(&document);
+    let end = |object, side| Some(ConnectorEnd { object, leaf: None, side });
+    let points = vec![side(&document, from, 1), side(&document, to, 3)];
+    document.edit_object_geometry(&ObjectEdit::Draw(DrawnShape {
+        kind: DrawnKind::Connector { link: 0, start: end(from, 1), end: end(to, 3) }, page: 0, points,
+    })).unwrap();
+    // The straight line becomes a curved one and keeps both ends.
+    let connector = inner_objects(&document).into_iter().find(|owner| is_connector(&document, *owner)).unwrap();
+    document.edit_object_geometry(&ObjectEdit::ConnectorKind { object: connector, link: 7 }).unwrap();
+    let [from, to] = shapes(&document);
+    assert_joined(&document, from, to, "another kind");
+    document.edit_object_geometry(&ObjectEdit::Resize { object: to, dx: 0, dy: 0, width: 3_000, height: 2_000 }).unwrap();
+    assert_joined(&document, from, to, "another size");
+}

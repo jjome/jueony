@@ -1034,7 +1034,7 @@ impl EngineDocument {
         // Giving an ID writes the target's section again from the model; it must come back whole.
         if let Some((place, _)) = give {
             let original = self.core.document().sections.get(place.section()).ok_or(InvalidRange)?;
-            if !super::preservation::raw_section_can_rebuild(original, &super::preservation::copy_section_model(original)) {
+            if !super::preservation::raw_section_is_rewritten(original, &super::preservation::copy_section_model(original)) {
                 return Err(UnsupportedContent);
             }
         }
@@ -1161,7 +1161,7 @@ impl EngineDocument {
         // come back whole.
         for changed in [Some(section), give.map(|(place, _)| place.section())].into_iter().flatten() {
             let original = self.core.document().sections.get(changed).ok_or(InvalidRange)?;
-            if !super::preservation::raw_section_can_rebuild(original, &super::preservation::copy_section_model(original)) {
+            if !super::preservation::raw_section_is_rewritten(original, &super::preservation::copy_section_model(original)) {
                 return Err(UnsupportedContent);
             }
         }

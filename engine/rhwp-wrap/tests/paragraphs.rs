@@ -97,11 +97,11 @@ fn invalid_ranges_and_table_boundaries_preserve_both_encoded_formats() {
 
     document.apply(DocumentEdit::InsertTable { at: first_position("한🙂".len()), rows: 2, columns: 2 }).unwrap();
     let with_table = encode_both(&document);
-    assert_eq!(
-        document.apply(DocumentEdit::JoinParagraphs { first: FIRST }),
-        Err(EditDocumentError::UnsupportedContent)
-    );
-    assert_eq!(encode_both(&document), with_table);
+    // Joining takes the table into the paragraph before it, and Enter takes it out again.
+    document.apply(DocumentEdit::JoinParagraphs { first: FIRST }).unwrap();
+    assert_eq!(document.tables_in_paragraph(FIRST).unwrap().len(), 1);
+    assert_eq!(document.paragraph_text(FIRST).unwrap(), "한🙂");
+    let mut document = open_document(&with_table[0]).unwrap();
     // The caret of a paragraph that a table opens stands after the table, so Enter there leaves
     // the table where it is and opens a paragraph below it.
     let split = document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: SECOND, byte: 0 } }).unwrap();

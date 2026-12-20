@@ -362,11 +362,9 @@ mod tests {
         }
         let reopened = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
         assert_eq!(state(&reopened), ours);
-        // The fixture's 누름틀 carries HWPX-only parameters, so neither copy saves as HWP; the
-        // conversion does not change that.
-        let refused = Err(crate::EncodeDocumentError::ContentLoss);
-        assert_eq!(open_document(SOURCE).unwrap().encode(DocumentFormat::Hwp), refused);
-        assert_eq!(document.encode(DocumentFormat::Hwp), refused);
+        // The fixture's 누름틀 carries only parameters its command also says, so it saves as HWP too.
+        let reopened = open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        assert_eq!(state(&reopened), ours);
     }
 
     /// Both forms in a new document saved as HWP and as HWPX: the text and shapes come back.

@@ -29,7 +29,7 @@ use super::cross_reference::{give_id, Place};
 use super::field_input::{hangul_field, valid_field_input};
 use super::hidden_comment::{comment_objects, comment_paragraphs, comment_text, info_grew, set_comment_text};
 use super::mail_merge::{merge_name, valid_merge_command};
-use super::preservation::{copy_section_model, raw_section_can_rebuild};
+use super::preservation::{copy_section_model, raw_section_is_rewritten};
 use super::{body_paragraph, EngineDocument};
 use crate::{BodyParagraph, EditDocumentError, FieldInput, ModifyData};
 
@@ -137,7 +137,7 @@ fn rename_in_records(raw: &[u8], paragraph: usize, control: usize, old: &str, na
 /// again from the model (Hangul's own HWP): the edit then keeps them with `keep_stored`.
 pub(super) fn stored_before(core: &DocumentCore, section: usize) -> Result<Option<Section>, EditDocumentError> {
     let original = core.document().sections.get(section).ok_or(EditDocumentError::InvalidRange)?;
-    Ok((!raw_section_can_rebuild(original, &copy_section_model(original))).then(|| original.clone()))
+    Ok((!raw_section_is_rewritten(original, &copy_section_model(original))).then(|| original.clone()))
 }
 
 /// After an edit, gives section `section` its stored records back with only what the edit
@@ -611,7 +611,7 @@ impl EngineDocument {
         comment_paragraphs(&self.core, target, control)?;
         let (paragraphs, merged) = self.story_paragraphs(target.section, story)?;
         let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        let rebuilds = raw_section_can_rebuild(original, &copy_section_model(original));
+        let rebuilds = raw_section_is_rewritten(original, &copy_section_model(original));
         let mut staged = self.core.document().clone();
         // The document info changes only when the screen used a look the document lacked.
         if info_grew(&staged.doc_info, &merged.doc_info) || staged.bin_data_content.len() != merged.bin_data_content.len() {
@@ -721,7 +721,7 @@ impl EngineDocument {
             return Ok(true);
         }
         let original = self.core.document().sections.get(target.section).ok_or(InvalidRange)?;
-        let rebuilds = raw_section_can_rebuild(original, &copy_section_model(original));
+        let rebuilds = raw_section_is_rewritten(original, &copy_section_model(original));
         let mut staged = self.core.document().clone();
         let section = staged.sections.get_mut(target.section).ok_or(InvalidRange)?;
         write(section.paragraphs.get_mut(target.paragraph).ok_or(InvalidRange)?, control, data)?;
@@ -806,10 +806,9 @@ mod tests {
             for format in saved_formats(label) {
                 document.encode(format).unwrap_or_else(|error| panic!("{label} → {format:?} unchanged: {error:?}"));
             }
-            // Hangul's HWPX link and 누름틀 carry parameters HWP cannot hold; the wrapper refuses that
-            // save before any 고치기.
+            // The parameters Hangul's HWPX link and 누름틀 carry say what their commands say, so HWP holds them.
             if label == "hwpx" {
-                assert_eq!(document.encode(DocumentFormat::Hwp), Err(crate::EncodeDocumentError::ContentLoss));
+                assert!(document.encode(DocumentFormat::Hwp).is_ok());
             }
             // From after the link Hangul finds nothing. The empty 누름틀 has one text position for
             // before, inside and after it, so Jueony takes it as before or inside (Hangul opens it
@@ -1069,7 +1068,7 @@ mod tests {
             *records[line].data.last_mut().unwrap() ^= 0x40;
             section.raw_stream = Some(::rhwp::serializer::record_writer::write_records(&records));
             section.seal_raw_provenance();
-            assert!(!super::raw_section_can_rebuild(section, &super::copy_section_model(section)));
+            assert!(!super::raw_section_is_rewritten(section, &super::copy_section_model(section)));
             document
         };
         let original = odd().encode(DocumentFormat::Hwp).unwrap();

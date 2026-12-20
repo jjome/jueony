@@ -775,13 +775,7 @@ mod tests {
             ], "{format:?}");
             assert_eq!(properties(&opened), stored, "the refresh changes only the text");
             assert_eq!(opened.refresh_date_codes(SUNDAY_MORNING), 0, "a second refresh finds nothing to change");
-            // A file opened as HWPX keeps field parameters HWP cannot hold, so it saves as HWPX only.
-            if format == DocumentFormat::Hwpx {
-                let untouched = crate::open_document(&document.encode(format).unwrap()).unwrap();
-                assert!(untouched.encode(DocumentFormat::Hwp).is_err(), "so does the same file before the refresh");
-            }
-            let resaves: &[DocumentFormat] = match format { DocumentFormat::Hwp => &[DocumentFormat::Hwp, DocumentFormat::Hwpx], _ => &[DocumentFormat::Hwpx] };
-            for &again in resaves {
+            for again in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let saved = crate::open_document(&opened.encode(again).unwrap()).unwrap();
                 assert_eq!(all(&saved), all(&opened), "{format:?} then {again:?}");
             }

@@ -156,7 +156,8 @@ impl WindowState {
                         // A block across the paragraphs of a cell (12-16).
                         cell_span.as_slice()
                     },
-                    cell_block: if picture.is_some() { picture.as_slice() } else if let Some(bounds) = group_bounds.as_ref() { std::slice::from_ref(bounds) } else { cell_block },
+                    // A chosen picture keeps its look: the handles around it mark it, as in Hangul.
+                    cell_block: if let Some(bounds) = group_bounds.as_ref() { std::slice::from_ref(bounds) } else { cell_block },
                     selected_picture_pair: picture_pair,
                     selected_direct_objects: direct_objects,
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),

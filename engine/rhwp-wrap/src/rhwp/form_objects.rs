@@ -187,8 +187,9 @@ mod tests {
         assert_eq!(marks[..5].iter().map(|mark| mark.label.as_str()).collect::<Vec<_>>(), vec!["명령 단추1", "선택 상자1", "", "라디오 단추1", ""]);
         assert!(!marks[0].checked && !marks[1].checked && !marks[3].checked);
         assert!(marks.iter().all(|mark| mark.bounds.width > 15.0 && mark.bounds.height > 5.0));
-        // Side by side on the text line, each to the right of the one before.
-        assert!(marks[..5].windows(2).all(|pair| pair[1].bounds.x > pair[0].bounds.x));
+        // Side by side on the text line, each to the right of the one before, until one does not fit.
+        assert!(marks[..4].windows(2).all(|pair| pair[1].bounds.x > pair[0].bounds.x && pair[1].bounds.y == pair[0].bounds.y));
+        assert!(marks[4].bounds.y > marks[3].bounds.y && marks[4].bounds.x < marks[1].bounds.x);
         assert_eq!(document.paragraph_text(paragraph).unwrap(), "양식 ");
         // Typing goes on around the forms, and erasing the letter before them keeps them.
         let end = "양식 ".len();

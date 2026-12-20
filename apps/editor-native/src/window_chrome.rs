@@ -475,7 +475,7 @@ impl WindowState {
         Some((page, setup))
     }
 
-    fn document_tab_labels(&self) -> (Vec<String>, usize) {
+    pub(super) fn document_tab_labels(&self) -> (Vec<String>, usize) {
         if let Ok(tabs) = self.tabs.try_borrow() {
             if let Some(tabs) = tabs.as_ref() {
                 let active = tabs.session.active();

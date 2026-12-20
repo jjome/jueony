@@ -7,6 +7,20 @@ use super::{
 
 impl EngineDocument {
     pub(crate) fn add_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
+        match self.add_plain_body_note(at, kind) {
+            Err(BodyNoteError::UnsupportedContent) => {
+                let control = self.add_note_beside_objects(at, kind == BodyNoteKind::Endnote).map_err(|error| match error {
+                    EditDocumentError::UnsupportedContent => BodyNoteError::UnsupportedContent,
+                    EditDocumentError::InvalidRange => BodyNoteError::InvalidRange,
+                    error => edit_error(error),
+                })?;
+                Ok(BodyNoteAddress { anchor: at.paragraph, control, paragraph: 0, kind })
+            }
+            done => done,
+        }
+    }
+
+    fn add_plain_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
         let owner = body(&self.core, at.paragraph)?;
         let scalar = owner.text.get(..at.byte).ok_or(BodyNoteError::InvalidRange)?.chars().count();
         if !supports_structure_edit(owner) || (owner.text.is_empty() && kind != BodyNoteKind::Footnote) {

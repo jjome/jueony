@@ -197,6 +197,9 @@ fn tab_label(preview: &Preview, id: DocumentTabId) -> String {
 }
 
 fn tab_label_with_protection(preview: &Preview, id: DocumentTabId, protection: TabProtection) -> String {
+    if let Some(label) = preview.screen_label() {
+        return label.to_owned();
+    }
     let (name, prefix) = if let Some(name) = preview.linked_original_name() {
         (std::borrow::Cow::Borrowed(name), "[참고 원본 · 읽기 전용] ".to_owned())
     } else {

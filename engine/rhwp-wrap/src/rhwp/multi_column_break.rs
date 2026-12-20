@@ -43,6 +43,12 @@ impl EngineDocument {
     pub(crate) fn insert_multi_column_break(
         &mut self, at: TextPosition, count: u8, gap: PageLength,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        if self.can_break_beside_objects(at) {
+            let spacing = self.multi_column_spacing(at.paragraph.section, count, gap)?;
+            return self.break_beside_objects(at, ColumnBreakType::MultiColumn, |core, section, paragraph, offset| {
+                core.insert_multi_column_break_native(section, paragraph, offset, u16::from(count), spacing)
+            });
+        }
         let (plan, expected) = self.multi_column_break_plan(at, count, gap)?;
         let section_index = at.paragraph.section;
         let document = self.core.document();
@@ -68,17 +74,11 @@ impl EngineDocument {
 
     /// 캐럿 자리에서 다단 설정 나누기를 할 수 있는지(단 수·간격과 무관한 조건).
     pub(crate) fn can_insert_multi_column_break(&self, at: TextPosition) -> bool {
-        self.multi_column_break_plan(at, 1, PageLength(0)).is_ok()
+        self.can_break_beside_objects(at) || self.multi_column_break_plan(at, 1, PageLength(0)).is_ok()
     }
 
-    fn multi_column_break_plan(
-        &self, at: TextPosition, count: u8, gap: PageLength,
-    ) -> Result<(MultiColumnBreak, Section), EditDocumentError> {
-        let paragraph = structurally_editable_paragraph(&self.core, at.paragraph)?;
-        let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
-        let offset = prefix.chars().count();
-        let section_index = at.paragraph.section;
-        let section = &self.core.document().sections[section_index];
+    /// The space between `count` columns on the section's page, for columns that fit it.
+    fn multi_column_spacing(&self, section_index: usize, count: u8, gap: PageLength) -> Result<i16, EditDocumentError> {
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
         if !super::page_setup::valid_geometry(setup) {
             return Err(EditDocumentError::UnsupportedContent);
@@ -91,6 +91,18 @@ impl EngineDocument {
         if count == 0 || u32::from(count) + u32::from(count - 1) * gap.0 > body_width {
             return Err(EditDocumentError::InvalidRange);
         }
+        Ok(spacing)
+    }
+
+    fn multi_column_break_plan(
+        &self, at: TextPosition, count: u8, gap: PageLength,
+    ) -> Result<(MultiColumnBreak, Section), EditDocumentError> {
+        let paragraph = structurally_editable_paragraph(&self.core, at.paragraph)?;
+        let prefix = paragraph.text.get(..at.byte).ok_or(EditDocumentError::InvalidRange)?;
+        let offset = prefix.chars().count();
+        let section_index = at.paragraph.section;
+        let section = &self.core.document().sections[section_index];
+        let spacing = self.multi_column_spacing(section_index, count, gap)?;
         let mut columns = governing_columns(section, at.paragraph.paragraph).cloned().unwrap_or_default();
         columns.column_count = u16::from(count);
         columns.same_width = true;

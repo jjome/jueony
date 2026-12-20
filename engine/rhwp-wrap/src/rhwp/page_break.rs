@@ -16,6 +16,9 @@ const PAGE_BREAK: u8 = 0x04;
 
 impl EngineDocument {
     pub(crate) fn insert_page_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        if self.can_page_break_beside_objects(at) {
+            return self.break_beside_objects(at, ColumnBreakType::Page, DocumentCore::insert_page_break_native);
+        }
         let (plan, expected) = self.page_break_plan(at)?;
         let section_index = at.paragraph.section;
         let document = self.core.document();
@@ -40,7 +43,12 @@ impl EngineDocument {
     }
 
     pub(crate) fn can_insert_page_break(&self, at: TextPosition) -> bool {
-        self.page_break_plan(at).is_ok()
+        self.can_page_break_beside_objects(at) || self.page_break_plan(at).is_ok()
+    }
+
+    fn can_page_break_beside_objects(&self, at: TextPosition) -> bool {
+        self.can_break_beside_objects(at)
+            && self.core.document().sections.get(at.paragraph.section).is_some_and(page_break_columns)
     }
 
     fn page_break_plan(&self, at: TextPosition) -> Result<(PageBreak, Section), EditDocumentError> {
@@ -52,11 +60,7 @@ impl EngineDocument {
         let section = &document.sections[section_index];
         let setup = self.section_page_setup(section_index).map_err(|_| EditDocumentError::UnsupportedContent)?;
         if !super::page_setup::valid_geometry(setup)
-            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                // 평행 다단은 한글 2024 처럼 다음 쪽의 같은 단에서 잇는다(12-16).
-                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1
-                    && columns.column_type != ::rhwp::model::page::ColumnType::Parallel)
-            })
+            || !page_break_columns(section)
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -64,6 +68,15 @@ impl EngineDocument {
         let expected = plan.expected_section(section)?;
         Ok((plan, expected))
     }
+}
+
+/// Whether 쪽 나누기 is known in the section's columns.
+fn page_break_columns(section: &Section) -> bool {
+    !section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
+        // 평행 다단은 한글 2024 처럼 다음 쪽의 같은 단에서 잇는다(12-16).
+        matches!(control, Control::ColumnDef(columns) if columns.column_count > 1
+            && columns.column_type != ::rhwp::model::page::ColumnType::Parallel)
+    })
 }
 
 struct PageBreak {
@@ -363,7 +376,8 @@ mod tests {
             let before = encode_both(&document);
             let plan = PageBreak { at: position(0, "앞🙂".len()), offset: 2 };
             assert_eq!(document.insert_page_break(position(0, "앞".len() + 1)), Err(EditDocumentError::InvalidRange));
-            assert_eq!(document.insert_page_break(position(1, 0)), Err(EditDocumentError::UnsupportedContent));
+            // A paragraph that holds a table is divided too: the table goes to the next page.
+            assert!(document.can_insert_page_break(position(1, 0)));
             assert_eq!(document.insert_page_break(position(usize::MAX, 0)), Err(EditDocumentError::ParagraphNotFound));
             let projected = plan.expected_section(&document.inner.core.document().sections[0]).unwrap();
             let result = document.inner.atomic_edit(|core| {

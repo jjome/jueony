@@ -338,6 +338,10 @@ impl WindowState {
 
     fn enter_hidden_comment_screen(&self, hwnd: HWND, mut screen: TabDocument, target: HiddenCommentAddress, redo: Option<ClosingStep>) {
         screen.preview.show_notice(screen_notice(&target));
+        let (labels, active) = self.document_tab_labels();
+        if let Some(label) = labels.into_iter().nth(active) {
+            screen.preview.set_screen_label(label);
+        }
         let comment = is_comment(&target);
         self.persist_document_view_before_transition(hwnd);
         let body = self.exchange_tab(screen);

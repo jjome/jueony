@@ -1561,6 +1561,39 @@ mod tests {
         assert!(preview.cell_view_active(), "the block stays");
     }
 
+    /// A drag from a cell into another one chooses the cells between and back again, as in Hangul;
+    /// one that stays in the cell chooses its text.
+    #[test]
+    fn a_drag_across_cells_chooses_a_cell_block() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 3, columns: 3 }, None).unwrap();
+        for character in "1234".chars() {
+            assert!(preview.insert_character(character));
+        }
+        let cells = preview.page().unwrap().table_cells.clone();
+        let inside = |row: u16, column: u16, at: f64| {
+            let bounds = cells.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap().bounds;
+            (bounds.x + bounds.width * at, bounds.y + bounds.height / 2.0)
+        };
+        let block = |preview: &Preview| match preview.cell_view_location().unwrap().1 {
+            CellViewLocation::Block { anchor, focus } => Some(((anchor.row, anchor.column), (focus.row, focus.column))),
+            CellViewLocation::Caret { .. } => None,
+        };
+        for (row, column) in [(0, 0), (1, 1)] {
+            let (x, y) = inside(row, column, 0.05);
+            let drag = preview.begin_text_drag(x, y).unwrap();
+            let (x, y) = inside(row, column, 0.9);
+            preview.extend_text_drag(drag, x, y);
+            assert_eq!(block(&preview), None, "still in the cell");
+            for (to, changed) in [((2, 2), true), ((2, 2), false), ((1, 2), true), ((row, column), true)] {
+                let (x, y) = inside(to.0, to.1, 0.5);
+                assert_eq!(preview.extend_text_drag(drag, x, y), changed, "{to:?}");
+                assert_eq!(block(&preview), Some(((row, column), to)));
+            }
+        }
+    }
+
     #[test]
     fn cell_block_rows_and_leaving_the_table_follow_hangul() {
         let mut preview = Preview::new().unwrap();

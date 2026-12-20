@@ -379,6 +379,8 @@ pub struct Preview {
     /// fields last caught up with.
     user_info_seen: u64,
     linked_original_name: Option<String>,
+    /// The tab label of the document this preview is an editing screen of.
+    screen_label: Option<String>,
     linked_original_source: Option<LinkedOriginalSource>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
@@ -560,7 +562,8 @@ impl TextDrag {
 enum PointerPosition {
     Body { anchor: TextPosition, page: u32 },
     Cell(CellTextPosition),
-    MergedCell,
+    /// A cell of a body table pressed where there is no text to select.
+    CellBlock(TableAddress, CellCoordinate),
     Picture,
     CellView,
 }
@@ -688,6 +691,7 @@ impl Preview {
             formatting_owner: Arc::new(()),
             user_info_seen: crate::phrases::user_info_generation(),
             linked_original_name: None,
+            screen_label: None,
             linked_original_source: None,
             format_copy_source: None,
             editor,
@@ -846,6 +850,14 @@ impl Preview {
 
     pub(crate) fn content_read_only(&self) -> bool {
         self.editor.document_content_read_only(self.version).unwrap_or(true)
+    }
+
+    pub(crate) fn screen_label(&self) -> Option<&str> {
+        self.screen_label.as_deref()
+    }
+
+    pub(crate) fn set_screen_label(&mut self, label: String) {
+        self.screen_label = Some(label);
     }
 
     pub(crate) fn linked_original_name(&self) -> Option<&str> {
@@ -4478,7 +4490,7 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 table: region.table, row: region.row, column: region.column, paragraph: 0,
             }));
             self.show_notice("병합 셀을 선택했습니다.");
-            PointerPosition::MergedCell
+            PointerPosition::CellBlock(region.table, CellCoordinate { row: region.row, column: region.column })
         } else if let Some(region) = self.page.as_ref()?.table_cell_at(x, y).copied() {
             // A visible cell with unsupported text must not leave a body story under the caret.
             let path = CellTablePath::new(region.table, &[]).ok()?;
@@ -4493,8 +4505,9 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                             token: Arc::new(()), address: field.address, range: (byte, byte),
                         })
                 });
+            let in_field = focus.is_some();
             self.cell_view.as_mut()?.input_field = focus;
-            PointerPosition::CellView
+            if in_field { PointerPosition::CellView } else { PointerPosition::CellBlock(region.table, cell) }
         } else if self.choose_drawing_object_at(x, y) {
             // A drawing object no other choice took (a drawn rectangle, ellipse, line) off the
             // text is chosen as Hangul does, for Shift+클릭, G and Delete.
@@ -4511,6 +4524,15 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
     pub fn extend_text_drag(&mut self, drag: TextDrag, x: f64, y: f64) -> bool {
         if drag.version != self.version {
             return false;
+        }
+        // A drag into another cell chooses the cells between, as in Hangul.
+        let pressed = match drag.anchor {
+            PointerPosition::Cell(CellTextPosition { paragraph: at, .. }) => Some((at.table, CellCoordinate { row: at.row, column: at.column })),
+            PointerPosition::CellBlock(table, cell) => Some((table, cell)),
+            _ => None,
+        };
+        if let Some(changed) = pressed.and_then(|(table, cell)| self.drag_cell_block(table, cell, x, y)) {
+            return changed;
         }
         match drag.anchor {
             PointerPosition::Body { anchor, page } => self.body_hit(x, y).and_then(|caret| {
@@ -4532,8 +4554,28 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
                 self.set_cell_span(caret, anchor)?;
                 Some(before != (self.cell_focus, self.cell_span()))
             }),
-            PointerPosition::MergedCell | PointerPosition::CellView | PointerPosition::Picture => None,
+            PointerPosition::CellBlock(..) | PointerPosition::CellView | PointerPosition::Picture => None,
         }.unwrap_or(false)
+    }
+
+    /// The cell block from `anchor` to the cell at (`x`, `y`) of the same body table, once the
+    /// pointer left `anchor`; whether it is another block than before.
+    fn drag_cell_block(&mut self, table: TableAddress, anchor: CellCoordinate, x: f64, y: f64) -> Option<bool> {
+        let page = self.page()?;
+        let region = page.table_cell_at(x, y).or_else(|| page.merged_cell_at(x, y)).filter(|region| region.table == table)?;
+        let focus = CellCoordinate { row: region.row, column: region.column };
+        let path = CellTablePath::new(table, &[]).ok()?;
+        let before = self.active_cell_view().filter(|view| view.path == path).map(|view| view.location)
+            .filter(|location| matches!(location, CellViewLocation::Block { .. }));
+        if focus == anchor && before.is_none() {
+            return None;
+        }
+        let location = CellViewLocation::Block { anchor, focus };
+        if before == Some(location) {
+            return Some(false);
+        }
+        self.set_cell_view(path, location)?;
+        Some(true)
     }
 
     pub(crate) fn scroll_body_drag_edge(

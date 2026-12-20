@@ -262,10 +262,10 @@ static GRID_CONTROLS: [Control; 28] = [
     c(LOOK + 3, Kind::Radio, [272, 74, 64, 20], "세로 선"),
     c(0, Kind::Section, [24, 106, 290, 16], "격자 간격"),
     c(0, Kind::Label, [36, 132, 36, 20], "가로"),
-    field(ACROSS, [76, 133, 74, 18], "mm"),
+    field(ACROSS, [76, 133, 50, 18], "mm"),
     c(ACROSS + SPIN, Kind::Spin, [157, 129, 15, 25], ""),
     c(0, Kind::Label, [186, 132, 36, 20], "세로"),
-    field(DOWN, [224, 133, 74, 18], "mm"),
+    field(DOWN, [224, 133, 50, 18], "mm"),
     c(DOWN + SPIN, Kind::Spin, [305, 129, 15, 25], ""),
     c(0, Kind::Section, [24, 166, 290, 16], "격자 기준 위치"),
     c(ORIGIN, Kind::Radio, [36, 190, 100, 20], "쪽(&G)"),
@@ -278,7 +278,7 @@ static GRID_CONTROLS: [Control; 28] = [
     c(MOVEMENT + 1, Kind::Radio, [140, 302, 90, 20], "격자 자석(&N)"),
     c(MOVEMENT + 2, Kind::Radio, [244, 302, 90, 20], "격자에만(&O)"),
     c(0, Kind::Label, [36, 332, 92, 20], "자석 효과 범위"),
-    field(REACH, [134, 333, 74, 18], "mm"),
+    field(REACH, [134, 333, 50, 18], "mm"),
     c(REACH + SPIN, Kind::Spin, [215, 329, 15, 25], ""),
 ];
 
@@ -303,7 +303,7 @@ static GUIDE_CONTROLS: [Control; 13] = [
     c(0, Kind::Section, [24, 178, 260, 16], "이동 방식"),
     c(G_PULL, Kind::Check, [36, 202, 240, 20], "안내선에 맞추어 붙이기(&S)"),
     c(0, Kind::Label, [36, 230, 92, 20], "자석 효과 범위"),
-    field(G_REACH, [134, 231, 74, 18], "mm"),
+    field(G_REACH, [134, 231, 50, 18], "mm"),
     c(G_REACH + SPIN, Kind::Spin, [215, 227, 15, 25], ""),
 ];
 

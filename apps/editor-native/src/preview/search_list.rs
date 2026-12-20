@@ -1830,7 +1830,10 @@ mod shape_tests {
         assert_eq!(both.insert_shape(1, ""), Ok(()));
         assert_eq!(both.insert_shape(0, "상자"), Ok(()), "a text box beside a rectangle");
         let page = both.page().unwrap();
-        assert!(!page.text_boxes.is_empty() && page.basic_rectangle.is_some(), "both shapes are drawn");
+        // In one paragraph with the text box the rectangle comes as an ordinary outline.
+        let rectangle = page.basic_rectangle.is_some() || matches!(page.simple_shapes.as_slice(), [PageSimpleShape::Path { closed: true, .. }]);
+        assert!(!page.text_boxes.is_empty() && rectangle, "both shapes are drawn");
+        assert_eq!(both.page_object_places().len(), 2, "both can be chosen");
     }
 }
 

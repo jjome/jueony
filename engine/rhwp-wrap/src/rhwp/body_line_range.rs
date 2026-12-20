@@ -16,7 +16,7 @@ impl EngineDocument {
     pub(crate) fn visible_body_line_end(
         &self, page: u32, at: TextPosition,
     ) -> Option<(Range<usize>, Option<CaretRect>)> {
-        let line = self.visible_body_line(page, at)?;
+        let Some(line) = self.visible_body_line(page, at) else { return self.stored_body_line_end(page, at) };
         // In a vertical section the line was read on the page lying on its side.
         let end = line.wrapped_end.map(|(x, y, height)| match self.core.vertical_page_width(page) {
             Some(width) => CaretRect { page_index: page, x: width - y - height, y: x, height, turned: true },
@@ -25,7 +25,82 @@ impl EngineDocument {
         Some((line.bytes, end))
     }
 
+    /// The line of `at` by the paragraph's line records, for the paragraphs [`Self::visible_body_line`]
+    /// does not read: those that hold objects, and those in columns.
+    fn stored_body_line_end(&self, page: u32, at: TextPosition) -> Option<(Range<usize>, Option<CaretRect>)> {
+        let paragraph = super::body_objects::with_objects(&self.core, at.paragraph).ok()?;
+        let text = paragraph.text.as_str();
+        if !text.is_char_boundary(at.byte) || self.caret_rect(at).ok()?.page_index != page {
+            return None;
+        }
+        let mut starts: Vec<usize> = paragraph.line_segs.iter().map(|line| {
+            let scalar = paragraph.char_offsets.partition_point(|&offset| offset < line.text_start);
+            text.char_indices().nth(scalar).map_or(text.len(), |(byte, _)| byte)
+        }).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let start = starts.iter().copied().filter(|start| *start <= at.byte).next_back().unwrap_or(0);
+        let Some(end) = starts.iter().copied().find(|next| *next > at.byte) else { return Some((start..text.len(), None)) };
+        if text[..end].ends_with('\n') {
+            return Some((start..end - 1, None));
+        }
+        // The place of a wrapped line's end is also the next line's start: it is shown after the
+        // line's last letter.
+        let last = text[..end].char_indices().next_back().map(|(byte, _)| byte).filter(|last| *last >= start)?;
+        let before = self.caret_rect(TextPosition { byte: last, ..at }).ok()?;
+        let middle = before.y + before.height / 2.0;
+        let shown = self.layout(crate::PageRange(page..page + 1)).ok()?;
+        let right = shown.pages.first()?.text.iter()
+            .filter(|run| run.bounds.y <= middle && middle <= run.bounds.y + run.bounds.height
+                && run.bounds.x <= before.x + 0.5 && before.x <= run.bounds.x + run.bounds.width)
+            .map(|run| run.bounds.x + run.bounds.width).reduce(f64::max);
+        Some((start..end, right.filter(|_| !before.turned).map(|x| CaretRect { x, ..before })))
+    }
+
     pub(crate) fn viewport_body_line(
+        &self, page: u32, viewport: Rect, end: bool,
+    ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
+        self.plain_viewport_line(page, viewport, end).or_else(|| self.stored_viewport_line(page, viewport, end))
+    }
+
+    /// The first or last whole body line in view beside tables, objects and columns, by the
+    /// paragraphs' line records.
+    fn stored_viewport_line(&self, page: u32, viewport: Rect, end: bool) -> Option<(TextPosition, usize, Option<CaretRect>)> {
+        if self.core.vertical_page_width(page).is_some() {
+            return None;
+        }
+        let tree = self.core.reuse_cached_page_render_tree(page).ok()?;
+        let mut lines = Vec::new();
+        for body in tree.root.children.iter().filter(|node| visible(node) && matches!(node.node_type, RenderNodeType::Body { .. })) {
+            for column in body.children.iter().filter(|node| visible(node) && matches!(node.node_type, RenderNodeType::Column(_))) {
+                lines.extend(column.children.iter().filter(|node| visible(node)).filter_map(|node| match &node.node_type {
+                    RenderNodeType::TextLine(line) if line.caption_owner.is_none() => Some((page_rect(node.bbox), line)),
+                    _ => None,
+                }));
+            }
+        }
+        lines.retain(|(bounds, _)| bounds.y >= viewport.y - TOLERANCE && bounds.y + bounds.height <= viewport.y + viewport.height + TOLERANCE);
+        lines.sort_by(|(a, _), (b, _)| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        if end {
+            lines.reverse();
+        }
+        // The text of 미주 stands among the body's lines too: it is not where the caret goes.
+        lines.into_iter().find_map(|(bounds, line)| {
+            let paragraph = crate::BodyParagraph { section: line.section_index?, paragraph: line.para_index? };
+            let owner = super::body_objects::with_objects(&self.core, paragraph).ok()?;
+            let record = owner.line_segs.get(line.line_index? as usize)?;
+            let scalar = owner.char_offsets.partition_point(|&offset| offset < record.text_start);
+            let start = owner.text.char_indices().nth(scalar).map_or(owner.text.len(), |(byte, _)| byte);
+            let (range, wrapped) = self.stored_body_line_end(page, TextPosition { paragraph, byte: start })?;
+            let target = TextPosition { paragraph, byte: if end { range.end } else { range.start } };
+            let affinity = wrapped.filter(|_| end);
+            let caret = match affinity { Some(caret) => caret, None => self.caret_rect(target).ok()? };
+            let on_line = caret.page_index == page && caret.y + caret.height > bounds.y && caret.y < bounds.y + bounds.height;
+            on_line.then_some((target, range.start, affinity))
+        })
+    }
+
+    fn plain_viewport_line(
         &self, page: u32, viewport: Rect, end: bool,
     ) -> Option<(TextPosition, usize, Option<CaretRect>)> {
         let sections = &self.core.document().sections;

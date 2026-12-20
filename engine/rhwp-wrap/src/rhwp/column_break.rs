@@ -26,6 +26,9 @@ impl EngineDocument {
         if self.column_break_marks_paragraph(at) {
             return self.mark_column_break(at);
         }
+        if self.can_break_beside_objects(at) {
+            return self.break_beside_objects(at, ColumnBreakType::Column, DocumentCore::insert_column_break_native);
+        }
         let (plan, expected) = self.column_break_plan(at)?;
         let section_index = at.paragraph.section;
         let document = self.core.document();
@@ -50,7 +53,7 @@ impl EngineDocument {
     }
 
     pub(crate) fn can_insert_column_break(&self, at: TextPosition) -> bool {
-        self.column_break_marks_paragraph(at) || self.column_break_plan(at).is_ok()
+        self.column_break_marks_paragraph(at) || self.can_break_beside_objects(at) || self.column_break_plan(at).is_ok()
     }
 
     /// 한글 2024(12-17 측정, 개인 COM 인스턴스): 문단 맨 앞의 Ctrl+Shift+Enter 는 문단을 나누지
@@ -61,7 +64,7 @@ impl EngineDocument {
         if at.byte != 0 || at.paragraph.paragraph == 0 {
             return false;
         }
-        let Ok(paragraph) = structurally_editable_paragraph(&self.core, at.paragraph) else { return false };
+        let Ok(paragraph) = super::body_objects::with_objects(&self.core, at.paragraph) else { return false };
         let section = &self.core.document().sections[at.paragraph.section];
         paragraph.column_type == ColumnBreakType::None && paragraph.raw_break_type & 0x0F == 0
             && self.section_page_setup(at.paragraph.section).is_ok_and(super::page_setup::valid_geometry)

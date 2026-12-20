@@ -18,9 +18,76 @@ pub(super) fn copy_section_model(section: &Section) -> Section {
     }
 }
 
-/// A native structural setter invalidates the original BodyText stream.
+/// A native structural setter invalidates the original BodyText stream, so what is written from
+/// the model must say what that stream says.
 pub(super) fn raw_section_can_rebuild(original: &Section, model: &Section) -> bool {
+    original.raw_stream.as_deref().is_none_or(|raw| {
+        let made = serialize_section(model);
+        raw == made || says_the_same(raw, &made)
+    })
+}
+
+/// Whether the model writes the original stream again byte for byte, for edits that otherwise put
+/// the stored records of the untouched paragraphs back.
+pub(super) fn raw_section_is_rewritten(original: &Section, model: &Section) -> bool {
     original.raw_stream.as_deref().is_none_or(|raw| raw == serialize_section(model))
+}
+
+/// Whether two section streams read as the same content: every record but the line layout is
+/// there, nothing but zeros is cut off one, and the model read from them is the same.
+fn says_the_same(raw: &[u8], made: &[u8]) -> bool {
+    use ::rhwp::parser::{body_text::parse_body_text_section, record::Record, tags::HWPTAG_PARA_LINE_SEG};
+    let records = |bytes: &[u8]| {
+        Record::read_all(bytes).ok().map(|records| {
+            records.into_iter().filter(|record| record.tag_id != HWPTAG_PARA_LINE_SEG).collect::<Vec<_>>()
+        })
+    };
+    // Bytes after the last whole record would be lost.
+    let whole = Record::read_all(raw).is_ok_and(|all| ::rhwp::serializer::record_writer::write_records(&all) == raw);
+    let (Some(before), Some(after)) = (records(raw), records(made)) else { return false };
+    let order = |records: &[Record]| {
+        let mut order: Vec<_> = records.iter().map(|record| (record.tag_id, record.level)).collect();
+        order.sort_unstable();
+        order
+    };
+    let cut = |(before, after): (&Record, &Record)| {
+        (before.tag_id, before.level) == (after.tag_id, after.level)
+            && before.data.get(after.data.len()..).is_some_and(|rest| rest.iter().any(|byte| *byte != 0))
+    };
+    if !whole || order(&before) != order(&after) || before.iter().zip(&after).any(cut) {
+        return false;
+    }
+    let read = |bytes: &[u8]| {
+        let mut section = parse_body_text_section(bytes).ok()?;
+        section.raw_stream = None;
+        section.raw_provenance = None;
+        forget_layout(&mut section.paragraphs);
+        Some(section_model_digest(&section))
+    };
+    read(raw).is_some_and(|before| read(made) == Some(before))
+}
+
+/// Takes out the stored lines, which the engine lays out again, in paragraphs at any depth.
+fn forget_layout(paragraphs: &mut [Paragraph]) {
+    use ::rhwp::model::control::Control;
+    for paragraph in paragraphs {
+        paragraph.line_segs.clear();
+        // How many lines were stored.
+        if let Some(count) = paragraph.raw_header_extra.get_mut(4..6) {
+            count.fill(0);
+        }
+        for control in &mut paragraph.controls {
+            match control {
+                Control::Table(table) => table.cells.iter_mut().for_each(|cell| forget_layout(&mut cell.paragraphs)),
+                Control::Field(field) => forget_layout(&mut field.memo_paragraphs),
+                Control::Footnote(note) => forget_layout(&mut note.paragraphs),
+                Control::Endnote(note) => forget_layout(&mut note.paragraphs),
+                Control::Header(story) => forget_layout(&mut story.paragraphs),
+                Control::Footer(story) => forget_layout(&mut story.paragraphs),
+                _ => {}
+            }
+        }
+    }
 }
 
 pub(super) fn doc_info_can_rebuild(document: &EngineModel) -> bool {
@@ -169,4 +236,44 @@ pub(super) fn character_shapes(paragraph: &Paragraph) -> Option<Vec<u32>> {
         let index = paragraph.char_shapes.partition_point(|shape| shape.start_pos <= offset);
         paragraph.char_shapes.get(index.saturating_sub(1)).map_or(initial, |shape| shape.char_shape_id)
     }).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stream Hangul 2024 wrote with a memo and a form object, which this engine writes with
+    /// other line layout and key order.
+    #[test]
+    fn streams_that_differ_only_in_layout_say_the_same() {
+        use crate::{AnnotationEdit, BodyParagraph, CommentParagraph, DocumentEdit, DocumentFormat, NewDocument, TextPosition, TextRange};
+        let at = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = crate::new_document(NewDocument::default()).unwrap();
+        document.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: at, bytes: 0..0 }, replacement: "메모 낱말" }).unwrap();
+        document.edit_annotation(&AnnotationEdit::InsertMemo {
+            paragraph: CommentParagraph::Body(at), bytes: 0..6, last: None, word: false, text: "글".into(), author: "가온".into(), created: 134_000_000_000_000_000,
+        }).unwrap();
+        let raw = {
+            let bytes = document.encode(DocumentFormat::Hwp).unwrap();
+            let opened = crate::open_document(&bytes).unwrap();
+            opened.inner.core.document().sections[0].raw_stream.clone().unwrap()
+        };
+        assert!(says_the_same(&raw, &raw));
+        document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: at, byte: 3 } }).unwrap();
+        let other = {
+            let bytes = document.encode(DocumentFormat::Hwp).unwrap();
+            crate::open_document(&bytes).unwrap().inner.core.document().sections[0].raw_stream.clone().unwrap()
+        };
+        assert!(!says_the_same(&raw, &other));
+        let mut trailing = raw.clone();
+        trailing.extend_from_slice(&[0x44, 0x51, 0x5a]);
+        assert!(!says_the_same(&trailing, &raw));
+        // Bytes that say something must not be cut off.
+        let mut longer = ::rhwp::parser::record::Record::read_all(&raw).unwrap();
+        let last = longer.last_mut().unwrap();
+        last.data.push(7);
+        last.size += 1;
+        let longer = ::rhwp::serializer::record_writer::write_records(&longer);
+        assert!(!says_the_same(&longer, &raw));
+    }
 }

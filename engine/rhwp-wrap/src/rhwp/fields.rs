@@ -29,16 +29,38 @@ fn has_unrepresentable_field_data(control: &Control) -> bool {
     if field.field_type == FieldType::MailMerge && field.parameters == super::mail_merge::hangul_parameters(&field.command) {
         return false;
     }
+    let command = field.command.replace('\\', "");
     field.parameters.items.iter().any(|item| {
         let name = match item {
             Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }
             | Parameter::Float { name, .. } | Parameter::String { name, .. } => name,
             Parameter::List(list) => &list.name,
         };
-        // HWP CTRL_DATA has no slots for the other HWPX field parameters.
-        !matches!(name.as_deref(), Some("Command" | "Number"))
+        match name.as_deref() {
+            Some("Command" | "Number") => false,
+            // Hangul 2024 also writes the parts of a field's command as parameters of their own
+            // (every field of the files it made, 12-20): HWP keeps the command, and they follow
+            // from it again.
+            Some(name) if !command.is_empty() && DERIVED.contains(&name) => match item {
+                Parameter::String { value, .. } if WORDS.contains(&name) => {
+                    !command.contains(value.replace('\\', "").trim())
+                }
+                _ => false,
+            },
+            // HWP CTRL_DATA has no slots for the other HWPX field parameters.
+            _ => true,
+        }
     })
 }
+
+/// The parameters of Hangul's own fields that say again what the command says.
+const DERIVED: [&str; 27] = [
+    "Prop", "ID", "Author", "MemoShapeIDRef", "CreateDateTime", "Direction", "HelpState", "Formula", "ResultFormat", "LastResult",
+    "DateFormat", "DateNation", "Category", "TargetType", "DocOpenType", "Path", "Property", "Format", "Fiexde",
+    "RefContentType", "RefHyperLink", "RefOpenType", "RefPath", "RefType", "ToolTip", "FieldType", "FieldValue",
+];
+/// Those of them whose words must be in the command.
+const WORDS: [&str; 8] = ["Author", "Direction", "HelpState", "Formula", "ResultFormat", "LastResult", "Path", "ToolTip"];
 
 #[derive(Clone, Copy)]
 struct StoryCheck {

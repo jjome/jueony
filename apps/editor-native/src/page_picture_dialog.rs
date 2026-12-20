@@ -53,7 +53,7 @@ static CONTROLS: [Control; 25] = [
     c(4116, Kind::Label, [36, 190, 70, 22], "색"),
     c(COLOURS, Kind::Combo, [112, 190, 90, 23], ""),
     c(4118, Kind::Label, [212, 190, 62, 22], "JPEG 품질"),
-    field(QUALITY, [280, 193, 54, 18], "%"),
+    field(QUALITY, [280, 193, 40, 18], "%"),
     c(QUALITY + SPIN, Kind::Spin, [340, 190, 15, 24], ""),
     c(4120, Kind::Section, [26, 228, 340, 16], "저장 위치"),
     c(4123, Kind::Label, [36, 252, 70, 22], "폴더"),

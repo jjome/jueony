@@ -565,6 +565,37 @@ impl EngineDocument {
         extension: &'static str,
         natural_size: fn(&[u8]) -> Result<(u32, u32), PictureError>,
     ) -> Result<PictureAddress, PictureError> {
+        let plain = |document: &mut Self, at| document.insert_plain_inline_image(at, width, height, bytes, extension, natural_size);
+        match plain(self, at) {
+            Err(PictureError::UnsupportedContent) => {
+                let mut refused = None;
+                let moved = self.make_and_move_in(at, |document, blank| {
+                    plain(document, blank).map(|_| ()).map_err(|error| {
+                        refused = Some(error);
+                        EditDocumentError::UnsupportedContent
+                    })
+                });
+                moved.map(|control| PictureAddress { anchor: at.paragraph, control }).map_err(|error| match error {
+                    EditDocumentError::RecoveryFailed => PictureError::RecoveryFailed,
+                    EditDocumentError::InvalidRange => PictureError::InvalidPosition,
+                    EditDocumentError::ParagraphNotFound => PictureError::ParagraphNotFound,
+                    EditDocumentError::UnsupportedContent => refused.unwrap_or(PictureError::UnsupportedContent),
+                    _ => PictureError::UpdateFailed,
+                })
+            }
+            done => done,
+        }
+    }
+
+    fn insert_plain_inline_image(
+        &mut self,
+        at: TextPosition,
+        width: PageLength,
+        height: PageLength,
+        bytes: &[u8],
+        extension: &'static str,
+        natural_size: fn(&[u8]) -> Result<(u32, u32), PictureError>,
+    ) -> Result<PictureAddress, PictureError> {
         let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).map_err(|error| match error {
             EditDocumentError::ParagraphNotFound => PictureError::ParagraphNotFound,
             _ => PictureError::UnsupportedContent,
@@ -576,11 +607,7 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[at.paragraph.section];
         let settings = self.section_page_setup(at.paragraph.section).map_err(|_| PictureError::InvalidSize)?;
-        if !super::page_setup::valid_geometry(settings)
-            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
-                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
-            })
-        {
+        if !super::page_setup::valid_geometry(settings) {
             return Err(PictureError::UnsupportedContent);
         }
         let area = PageAreas::from_page_def(&section.section_def.page_def).body_area;

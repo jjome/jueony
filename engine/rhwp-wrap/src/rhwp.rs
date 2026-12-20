@@ -29,6 +29,7 @@ mod story_change;
 mod story_block;
 pub use story_edit::{StoryAddress, StoryCharacterFormat, StoryControl, StoryEdit, StoryEditOutcome, StoryField, StoryFormat, StoryKind, StoryLine, StoryLineTabs, StoryParagraphFormat, StoryParagraphInfo, STORY_CONTROL_LABELS};
 mod bookmarks;
+mod body_objects;
 mod cell_geometry;
 mod cell_paragraphs;
 mod cell_page_numbers;
@@ -342,8 +343,9 @@ impl EngineDocument {
         let section = sections.get(section_index)?;
         let index = if end { section.paragraphs.len().checked_sub(1)? } else { 0 };
         let paragraph = section.paragraphs.get(index)?;
-        supports_plain_body_edit(paragraph).then_some(TextPosition {
-            paragraph: BodyParagraph { section: section_index, paragraph: index },
+        let at = BodyParagraph { section: section_index, paragraph: index };
+        (supports_plain_body_edit(paragraph) || body_objects::with_objects(&self.core, at).is_ok()).then_some(TextPosition {
+            paragraph: at,
             byte: if end { paragraph.text.len() } else { 0 },
         })
     }
@@ -600,8 +602,14 @@ impl EngineDocument {
             DocumentEdit::ReplaceText { range, replacement } => {
                 self.replace_text(range, replacement)
             }
-            DocumentEdit::SplitParagraph { at } => self.split_paragraph(at),
-            DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
+            DocumentEdit::SplitParagraph { at } => match self.split_paragraph(at) {
+                Err(EditDocumentError::UnsupportedContent) => self.split_beside_objects(at),
+                done => done,
+            },
+            DocumentEdit::JoinParagraphs { first } => match self.join_paragraphs(first) {
+                Err(EditDocumentError::UnsupportedContent) => self.join_beside_objects(first),
+                done => done,
+            },
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
             DocumentEdit::InsertInputField { at, guide } => self.insert_input_field(at, guide),
             DocumentEdit::InsertMemo { at, text, author } => self.insert_memo(at, text, author),
@@ -895,6 +903,15 @@ impl EngineDocument {
     }
 
     fn replace_text_with_rollback(
+        &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        match self.replace_simple_text_with_rollback(range.clone(), replacement, snapshot) {
+            Err(EditDocumentError::UnsupportedContent) => self.replace_beside_objects(range, replacement, snapshot),
+            done => done,
+        }
+    }
+
+    fn replace_simple_text_with_rollback(
         &mut self, range: TextRange, replacement: &str, snapshot: Option<u32>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         // Text typed where a 글자 겹치기 sits goes after it, also at a paragraph's end.
@@ -1527,15 +1544,14 @@ impl EngineDocument {
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
-        if has_unmapped_beside_field_ends(paragraph)
-            || !(notes::supports_body_caret(paragraph)
-                || fields::supports_body_caret(paragraph)
-                || form_objects::supports_body_caret(paragraph)
-                || page_number_field::supports_body_caret(paragraph)
-                || table_first_paragraph(paragraph))
-        {
+        if has_unmapped_beside_field_ends(paragraph) {
             return Err(CaretRectError::UnsupportedContent);
         }
+        let simple = notes::supports_body_caret(paragraph)
+            || fields::supports_body_caret(paragraph)
+            || form_objects::supports_body_caret(paragraph)
+            || page_number_field::supports_body_caret(paragraph)
+            || table_first_paragraph(paragraph);
         let scalar_offset = paragraph
             .text
             .get(..position.byte)
@@ -1543,7 +1559,12 @@ impl EngineDocument {
             .chars()
             .count();
         // The table a paragraph holds is one position before its text.
-        let logical_offset = notes::body_caret_offset(paragraph, scalar_offset) + usize::from(table_first_paragraph(paragraph));
+        let noted = paragraph.controls.iter().any(|control| matches!(control, Control::Footnote(_) | Control::Endnote(_)));
+        let logical_offset = if simple && !noted {
+            notes::body_caret_offset(paragraph, scalar_offset) + usize::from(table_first_paragraph(paragraph))
+        } else {
+            body_objects::caret_offset(paragraph, scalar_offset)
+        };
         let response = self
             .core
             .get_cursor_rect_native(target.section, target.paragraph, logical_offset)
@@ -1600,6 +1621,11 @@ impl EngineDocument {
             // wherever the caret can be drawn without note offsets.
             _ => match body_paragraph(&self.core, hit.paragraph) {
                 Some(paragraph) if clickable_annotated_paragraph(paragraph) => paragraph,
+                Some(paragraph) if !has_unmapped_beside_field_ends(paragraph) => {
+                    let scalar = body_objects::text_scalar(paragraph, hit.scalar);
+                    let byte = paragraph.text.char_indices().nth(scalar).map_or(paragraph.text.len(), |(byte, _)| byte);
+                    return Ok(Some(TextPosition { paragraph: hit.paragraph, byte }));
+                }
                 _ => return Ok(None),
             },
         };
@@ -3133,10 +3159,9 @@ fn collect_preview(
             // The boxes of bordered paragraphs in a header, a footer or a note (the engine puts
             // them straight in the story's area, 12-19 '머리말·주석의 상자'): fills and boxes
             // anywhere on the page, as Hangul 2024 draws a box past the story's area; the sides
-            // of other boxes (dashed or partial) too, but not a note area's separator, its last
-            // child (12-19 '본문 상자의 나머지').
+            // of other boxes (dashed or partial) and a note area's separator too.
             if include_content {
-                story_paragraph_boxes(node, page, matches!(node.node_type, RenderNodeType::FootnoteArea));
+                story_paragraph_boxes(node, page);
             }
             hit_clip = None;
         }
@@ -3582,13 +3607,10 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
 }
 
 /// The fills, boxes and border sides the engine put straight in a header, footer or note area
-/// `node` for its bordered paragraphs, cut at the page. A note area (`note`) ends with its separator
-/// (a line after its text, which the engine puts last), not a border side.
-fn story_paragraph_boxes(node: &RenderNode, page: &mut crate::Page, note: bool) {
+/// `node` for its bordered paragraphs, cut at the page, and a note area's separator.
+fn story_paragraph_boxes(node: &RenderNode, page: &mut crate::Page) {
     let clip = page.size;
-    let separator = note && node.children.last().is_some_and(|child| matches!(child.node_type, RenderNodeType::Line(_)));
-    let children = &node.children[..node.children.len() - usize::from(separator)];
-    for child in children {
+    for child in &node.children {
         if !child.visible || child.editor_only || child.layer.is_some() {
             continue;
         }

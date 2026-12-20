@@ -4,7 +4,7 @@ use ::rhwp::{
 };
 
 use super::{
-    has_unmapped_annotations,
+    has_unmapped_beside_field_ends,
     preservation::{character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild},
     EngineDocument,
 };
@@ -19,7 +19,7 @@ impl EngineDocument {
                 let positions = owner.control_text_positions();
                 for (control, element) in owner.controls.iter().enumerate() {
                     let Control::Bookmark(bookmark) = element else { continue };
-                    if has_unmapped_annotations(owner) || !record_is_supported(owner, control, &bookmark.name) {
+                    if has_unmapped_beside_field_ends(owner) || !record_is_supported(owner, control, &bookmark.name) {
                         return Err(BodyBookmarkError::UnsupportedContent);
                     }
                     let scalar = *positions.get(control).ok_or(BodyBookmarkError::UnsupportedContent)?;
@@ -43,11 +43,26 @@ impl EngineDocument {
         if bookmarks.iter().any(|bookmark| bookmark.name == name) {
             return Err(BodyBookmarkError::DuplicateName);
         }
-        if bookmarks.len() >= 200 || bookmarks.iter().any(|bookmark| bookmark.position.paragraph == position.paragraph) {
-            return Err(BodyBookmarkError::UnsupportedContent);
+        let anchor = position.paragraph;
+        match self.add_bookmark_in_plain_text(position, name) {
+            Err(BodyBookmarkError::UnsupportedContent | BodyBookmarkError::UpdateFailed) => {}
+            done => return done,
         }
+        let control = self.add_bookmark_beside_objects(position, name).map_err(|error| match error {
+            EditDocumentError::InvalidRange => BodyBookmarkError::InvalidPosition,
+            EditDocumentError::UnsupportedContent => BodyBookmarkError::UnsupportedContent,
+            EditDocumentError::RecoveryFailed => BodyBookmarkError::RecoveryFailed,
+            _ => BodyBookmarkError::UpdateFailed,
+        })?;
+        Ok(BodyBookmarkAddress { anchor, control })
+    }
+
+    fn add_bookmark_in_plain_text(&mut self, position: TextPosition, name: &str) -> Result<BodyBookmarkAddress, BodyBookmarkError> {
         let anchor = position.paragraph;
         let owner = super::body_paragraph(&self.core, anchor).ok_or(BodyBookmarkError::NotFound)?;
+        if position.byte == owner.text.len() {
+            return Err(BodyBookmarkError::UnsupportedContent);
+        }
         let prefix = owner.text.get(..position.byte).filter(|_| position.byte < owner.text.len())
             .ok_or(BodyBookmarkError::InvalidPosition)?;
         let scalar = prefix.chars().count();
@@ -155,17 +170,6 @@ impl EngineDocument {
     }
 
     fn editable_bookmarks(&self) -> Result<Vec<BodyBookmark>, BodyBookmarkError> {
-        let document = self.core.document();
-        if !document.sections.iter().flat_map(|section| &section.paragraphs).all(|owner| {
-            !has_unmapped_annotations(owner)
-                && !owner.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
-                && owner.ctrl_data_records.len() <= owner.controls.len()
-                && owner.controls.iter().all(|control| {
-                    matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Bookmark(_))
-                })
-        }) {
-            return Err(BodyBookmarkError::UnsupportedContent);
-        }
         self.body_bookmarks()
     }
 

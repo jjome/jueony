@@ -1916,7 +1916,10 @@ mod tests {
                 let empty = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: 0 };
                 assert_eq!(input.paragraph_text(empty.paragraph), Ok(""));
                 let before_empty = input.encode(format).unwrap();
-                assert_eq!(input.add_body_note(empty, BodyNoteKind::Endnote), Err(BodyNoteError::UnsupportedContent));
+                let checkpoint = input.checkpoint().unwrap();
+                assert!(input.add_body_note(empty, BodyNoteKind::Endnote).is_ok());
+                input.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(input.encode(format).unwrap(), before_empty);
                 let checkpoint = input.checkpoint().unwrap();
                 let empty_note = input.add_body_note(empty, BodyNoteKind::Footnote).unwrap();
                 assert!(document_resource_state(input.inner.core.document()) == resources);

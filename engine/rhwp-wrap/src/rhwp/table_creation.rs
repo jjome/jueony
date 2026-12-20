@@ -35,6 +35,17 @@ impl EngineDocument {
         columns: u16,
         width: PageLength,
     ) -> Result<AppliedTableCreation, TableCreationError> {
+        match self.insert_table_in_plain_text(at, rows, columns, width) {
+            Err(TableCreationError::Edit(EditDocumentError::UnsupportedContent)) => {
+                self.between_halves(at, |document, own| document.insert_table_in_plain_text(own, rows, columns, width))
+            }
+            done => done,
+        }
+    }
+
+    fn insert_table_in_plain_text(
+        &mut self, at: TextPosition, rows: u16, columns: u16, width: PageLength,
+    ) -> Result<AppliedTableCreation, TableCreationError> {
         use EditDocumentError::{EditFailed, InvalidRange, InvalidTableSize, RecoveryFailed, UnsupportedContent};
         use TableCreationError::{InvalidWidth, WouldChangeLayout};
 

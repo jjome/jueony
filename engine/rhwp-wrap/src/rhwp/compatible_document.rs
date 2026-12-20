@@ -1257,8 +1257,9 @@ mod layout_tests {
         assert_eq!(top.map(|rule| rule.dash), Some(1), "no dashed top side in {:?}", page.rules);
         assert!(page.rules.iter().any(|rule| rule.from.0 == rule.to.0 && near(rule.from.1, 1815.0) && near(rule.to.1, 1970.0)), "no right side in {:?}", page.rules);
         assert!(page.rules.iter().any(|rule| rule.from.1 == rule.to.1 && near(rule.from.1, 1970.0)), "no bottom side in {:?}", page.rules);
-        // The separator (0.12 mm, drawn 0.5 wide) is not taken for a side.
-        assert!(!page.rules.iter().any(|rule| rule.width < 1.0), "{:?}", page.rules);
+        // The separator (0.12 mm, drawn 0.5 wide) is drawn too, once, above the note's box.
+        let separator: Vec<_> = page.rules.iter().filter(|rule| rule.width < 1.0).collect();
+        assert!(matches!(separator[..], [rule] if rule.from.1 == rule.to.1 && px(rule.from.1) < 1815.0), "{:?}", page.rules);
     }
 
     #[test]

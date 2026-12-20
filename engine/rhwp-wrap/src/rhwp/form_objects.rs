@@ -664,22 +664,27 @@ impl EngineDocument {
         let control = self.core.document().sections[0].paragraphs[0].controls.iter()
             .position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
         let address = crate::TableAddress { anchor, control };
-        // Every cell becomes `cell` square in one resize. A new table keeps the core's default
-        // line height (1000) per row in its total height, which the last row would take up, so
-        // that row is made shorter by it to keep the grid exact.
-        let leftover = 1000 * u32::from(rows);
+        // Every cell becomes `cell` square in one resize.
         let updates: Vec<serde_json::Value> = {
             let section = &self.core.document().sections[0];
             let Some(Control::Table(table)) = section.paragraphs[0].controls.get(control) else { return Err(EditDocumentError::EditFailed) };
             table.cells.iter().enumerate().map(|(index, item)| {
-                let height = if item.row + 1 == rows && cell > leftover + 300 { cell - leftover } else { cell };
-                serde_json::json!({ "cellIdx": index, "widthDelta": i64::from(cell) - i64::from(item.width), "heightDelta": i64::from(height) - i64::from(item.height) })
+                serde_json::json!({ "cellIdx": index, "widthDelta": i64::from(cell) - i64::from(item.width), "heightDelta": i64::from(cell) - i64::from(item.height) })
             }).collect()
         };
         let updates = serde_json::Value::Array(updates).to_string();
         self.atomic_edit(|core| {
-            core.resize_table_cells_by_cell_path_native(0, 0, &[(control, 0, 0)], &updates)
-                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+            core.resize_table_cells_by_cell_path_native(0, 0, &[(control, 0, 0)], &updates).map_err(|_| EditDocumentError::EditFailed)?;
+            // A new table keeps the core's default line height per row in its whole height; the
+            // last row would take up what is over.
+            let Some(Control::Table(table)) = core.document_mut().sections[0].paragraphs[0].controls.get_mut(control) else {
+                return Err(EditDocumentError::EditFailed);
+            };
+            (table.common.width, table.common.height) = (cell * u32::from(columns), cell * u32::from(rows));
+            table.raw_ctrl_data.clear();
+            table.raw_ctrl_seal = None;
+            core.relayout_objects_native(&[(0, 0)], false);
+            Ok(())
         })?;
         Ok(address)
     }
@@ -699,6 +704,23 @@ mod manuscript_tests {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
             assert!(reopened.paragraph_text(text_paragraph).unwrap().starts_with("가나다"), "{format:?}");
+        }
+    }
+
+    /// 200자 and 400자 sheets alike: every square is as high as it is wide.
+    #[test]
+    fn every_square_of_a_sheet_is_square() {
+        for rows in [10, 20] {
+            let mut sheet = new_document(NewDocument::default()).unwrap();
+            sheet.inner.make_manuscript(20, rows, 2100, [0, 0, 0]).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let sheet = open_document(&sheet.encode(format).unwrap()).unwrap();
+                let cells = sheet.layout(crate::PageRange(0..1)).unwrap().pages.remove(0).table_cells;
+                assert_eq!(cells.len(), 20 * usize::from(rows));
+                for cell in cells {
+                    assert!((cell.bounds.width - 28.0).abs() < 0.6 && (cell.bounds.height - 28.0).abs() < 0.6, "{rows} {format:?} {cell:?}");
+                }
+            }
         }
     }
 }

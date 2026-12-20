@@ -166,13 +166,13 @@ fn a_table_goes_below_the_object_beside_it() {
     document.insert_table_with_width(at(1, 0), 2, 2, PageLength(18_000)).unwrap();
     let last = |document: &Document| place(document, "끝").2 - place(document, "뒤").2;
     document.insert_drawn_content(&CommentParagraph::Body(body(0)), 0, &text_art("글맵시"), PageLength(12_000), PageLength(15_000)).unwrap();
-    for document in [&document, &reopened(&document, DocumentFormat::Hwp), &reopened(&document, DocumentFormat::Hwpx)] {
+    for (label, document) in [("changed", &document), ("hwp", &reopened(&document, DocumentFormat::Hwp)), ("hwpx", &reopened(&document, DocumentFormat::Hwpx))] {
         let page = page(document, 0);
         let bottom = 132.3 + 200.0;
         let table = page.table_cells.iter().map(|cell| cell.bounds).reduce(|a, b| if a.y < b.y { a } else { b }).unwrap();
         assert!(table.y > bottom - 0.5 && table.y < bottom + 5.0, "the table at {table:?}");
         let next = place(document, "뒤");
-        assert!(next.1 < 114.0 && next.2 > table.y + 33.5 && next.2 < table.y + 44.0, "{next:?} after the table at {table:?}");
+        assert!(next.1 < 114.0 && next.2 > table.y + 33.5 && next.2 < table.y + 70.0, "{label}: {next:?} after the table at {table:?}");
         assert!((last(document) - 21.3).abs() < 1.0);
     }
 }

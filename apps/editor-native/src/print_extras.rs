@@ -4,7 +4,7 @@
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW, CreatePen,
-    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_NOCLIP, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
     DeleteDC, DeleteObject, DrawTextW, Ellipse, GetStockObject, HGDIOBJ, LOGFONTW, NULL_BRUSH, PS_SOLID, Rectangle,
     SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
@@ -88,7 +88,8 @@ pub(crate) struct PrintExtras {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PrintMark {
     /// An empty 누름틀's prompt, in red where the field is.
-    FieldGuide { page: u32, at: [f32; 3], text: String },
+    /// With `down` it runs down its column, whose width is the third of `at`.
+    FieldGuide { page: u32, at: [f32; 3], down: bool, text: String },
     /// A memo's anchor, with its text for 메모 내용's box in the right margin.
     Memo { page: u32, at: [f32; 3], text: String, paint: crate::memo_boxes::MemoPaint },
     /// A 교정 부호 of `kind` round text in `bounds` (x, y, width, height), with its wording.
@@ -460,6 +461,19 @@ fn draw_screen_marks(page: &mut PrintRasterPage, marks: &[&PrintMark], memo_text
         SetBkMode(surface.dc, TRANSPARENT);
         for mark in marks {
             match mark {
+                PrintMark::FieldGuide { at: [x, y, width], down: true, text, .. } => {
+                    let size = (width * 0.75).max(1.0);
+                    let handle = font("맑은 고딕", px(size).max(1), 0);
+                    let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
+                    SetTextColor(surface.dc, COLORREF(0x0028_28DC));
+                    for (letter, down) in crate::memo_boxes::letters_down(text, size) {
+                        let mut units = [0; 2];
+                        let mut area = RECT { left: px(*x), top: px(*y + down), right: px(*x + *width), bottom: px(*y + down + size) };
+                        DrawTextW(surface.dc, letter.encode_utf16(&mut units), &mut area, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP);
+                    }
+                    SelectObject(surface.dc, old_font);
+                    let _ = DeleteObject(HGDIOBJ(handle.0));
+                }
                 PrintMark::FieldGuide { at: [x, y, height], text, .. } => {
                     let handle = font("맑은 고딕", (px(*height) * 3 / 4).max(1), 0);
                     let old_font = SelectObject(surface.dc, HGDIOBJ(handle.0));
@@ -587,7 +601,7 @@ mod tests {
     #[test]
     fn field_guides_and_memos_print_only_on_their_page() {
         let red = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[2] > 150 && pixel[1] < 120 && pixel[0] < 120).count();
-        let guide = PrintMark::FieldGuide { page: 1, at: [20.0, 40.0, 30.0], text: "여기에 입력".into() };
+        let guide = PrintMark::FieldGuide { page: 1, at: [20.0, 40.0, 30.0], down: false, text: "여기에 입력".into() };
         let extras = PrintExtras { marks: vec![guide], ..PrintExtras::default() };
         let mut other = blank(400, 400);
         extras.apply(&mut other, 1, 2);
@@ -595,6 +609,12 @@ mod tests {
         let mut shown = blank(400, 400);
         extras.apply(&mut shown, 2, 2);
         assert!(red(&shown) > 20, "the prompt prints in red");
+        let guide = PrintMark::FieldGuide { page: 1, at: [20.0, 40.0, 30.0], down: true, text: "여기에 입력".into() };
+        let mut column = blank(400, 400);
+        PrintExtras { marks: vec![guide], ..PrintExtras::default() }.apply(&mut column, 2, 2);
+        assert!(red(&column) > 20, "a prompt in vertical text prints in red");
+        let beyond = column.bgrx.chunks_exact(column.stride).any(|row| row.chunks_exact(4).skip(70).any(|pixel| pixel[..3] != [255, 255, 255]));
+        assert!(!beyond, "it stays in its column");
 
         let memo = PrintMark::Memo { page: 0, at: [50.0, 60.0, 20.0], text: "메모 내용입니다".into(), paint: crate::memo_boxes::MemoPaint::chosen() };
         let mut anchor_only = blank(800, 800);

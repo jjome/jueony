@@ -1675,7 +1675,9 @@ impl Preview {
         if guides {
             for (at, text) in self.editor.empty_field_guides(self.version).unwrap_or_default() {
                 if let Ok(rect) = self.editor.caret_rect(self.version, at) {
-                    marks.push(PrintMark::FieldGuide { page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], text });
+                    marks.push(PrintMark::FieldGuide {
+                        page: rect.page_index, at: [rect.x as f32, rect.y as f32, rect.height as f32], down: rect.turned, text,
+                    });
                 }
             }
         }
@@ -1699,12 +1701,25 @@ impl Preview {
             .filter_map(|(at, guide)| {
                 let cell = page.table_cells.iter().chain(&page.merged_cells)
                     .find(|cell| cell.table == at.paragraph.table && cell.row == at.paragraph.row && cell.column == at.paragraph.column)?;
-                Some((self.editor.cell_caret_rect(self.version, at).ok()?, Some((cell.bounds.x + cell.bounds.width) as f32), guide))
+                Some((self.editor.cell_caret_rect(self.version, at).ok()?, Some(cell.bounds), guide))
             });
-        body.chain(cells).filter_map(|(rect, right, guide)| {
+        body.chain(cells).filter_map(|(rect, cell, guide)| {
             if rect.page_index != page.index {
                 return None;
             }
+            if rect.turned {
+                // It runs down the column from the level caret, like the letters above or below it.
+                let middle = rect.x + rect.height / 2.0;
+                let beside = page.text.iter()
+                    .filter(|run| run.effects.vertical != 0 && (run.bounds.x + run.bounds.width / 2.0 - middle).abs() < rect.height / 2.0)
+                    .min_by(|a, b| (a.bounds.y - rect.y).abs().total_cmp(&(b.bounds.y - rect.y).abs()));
+                let (size, family) = beside.map_or_else(|| (rect.height * 0.8, String::new()), |run| (run.font_size, run.font_family.clone()));
+                return Some(crate::memo_boxes::FieldGuide {
+                    x: rect.x as f32, baseline: rect.y as f32, size: size as f32, column: Some(rect.height as f32),
+                    right: cell.map(|bounds| (bounds.y + bounds.height) as f32), family, text: guide,
+                });
+            }
+            let right = cell.map(|bounds| (bounds.x + bounds.width) as f32);
             // It looks like the text next to it on its line.
             let beside = page.text.iter().filter(|run| run.baseline_y > rect.y && run.baseline_y <= rect.y + rect.height * 1.1)
                 .min_by(|left, right| {
@@ -1715,7 +1730,7 @@ impl Preview {
                 || (rect.y + rect.height * 0.85, rect.height * 0.8, String::new()),
                 |run| (run.baseline_y, run.font_size, run.font_family.clone()),
             );
-            Some(crate::memo_boxes::FieldGuide { x: rect.x as f32, baseline: baseline as f32, size: size as f32, right, family, text: guide })
+            Some(crate::memo_boxes::FieldGuide { x: rect.x as f32, baseline: baseline as f32, size: size as f32, column: None, right, family, text: guide })
         }).collect()
     }
 

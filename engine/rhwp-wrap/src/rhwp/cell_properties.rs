@@ -35,7 +35,10 @@ pub struct CellsAt {
     pub columns: (u16, u16),
 }
 
-/// ＼ and ／ diagonals (0 none, 1 straight, 2 bent) or 중심선 (0 none, 1 가로, 2 세로, 3 both).
+/// ＼ and ／ diagonals or 중심선 (0 none, 1 가로, 2 세로, 3 both). A diagonal is 0 none, 1 straight,
+/// 2 bent, or a fan (부채꼴): the straight line and more lines from its upper corner to where the
+/// cells next to a merged cell are divided, 3 below it, 4 beside it, 5 both; 6, 7 and 8 are the
+/// same from the lower corner, to the cells above, on the other side and both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CellDiagonal {
     pub back_slash: u8,
@@ -272,8 +275,38 @@ fn keep_border_fill(document: &mut EngineModel, mut wanted: BorderFill) -> Resul
 
 const DIAGONAL_BITS: u16 = (0x07 << 2) | (0x07 << 5) | (0x03 << 8) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13);
 
+/// The last kind of ＼ and ／ diagonal of [`CellDiagonal`].
+const LAST_DIAGONAL: u8 = 8;
+
+/// The bits of a diagonal, as Hangul 2024 saves them (12-21): its lines from `shape` on, the bent
+/// line and the fan from the other corner.
+fn diagonal_bits(kind: u8, shape: u16, bent: u16, counter: u16) -> u16 {
+    let lines = match kind {
+        0 => return 0,
+        1 | 2 => 0b010,
+        3 | 6 => 0b011,
+        4 | 7 => 0b110,
+        _ => 0b111,
+    };
+    lines << shape | u16::from(kind == 2) << bent | u16::from(kind >= 6) << counter
+}
+
+fn diagonal_kind(lines: u16, bent: bool, counter: bool) -> u8 {
+    match lines & 7 {
+        // Without its middle line nothing is drawn.
+        lines if lines & 0b010 == 0 => 0,
+        _ if bent => 2,
+        0b010 => 1,
+        lines => (match lines {
+            0b011 => 3,
+            0b110 => 4,
+            _ => 5,
+        }) + if counter { 3 } else { 0 },
+    }
+}
+
 fn put_diagonal(fill: &mut BorderFill, wanted: CellDiagonal) -> Result<(), EditDocumentError> {
-    if wanted.back_slash > 2 || wanted.slash > 2 || wanted.centre > 3 {
+    if wanted.back_slash > LAST_DIAGONAL || wanted.slash > LAST_DIAGONAL || wanted.centre > 3 {
         return Err(EditDocumentError::InvalidRange);
     }
     line(wanted.line)?;
@@ -293,18 +326,7 @@ fn put_diagonal(fill: &mut BorderFill, wanted: CellDiagonal) -> Result<(), EditD
     if wanted.centre != 0 {
         fill.attr |= fill.center_line.hwp_attr_bits();
     } else {
-        if wanted.slash != 0 {
-            fill.attr |= 0b010 << 2;
-        }
-        if wanted.slash == 2 {
-            fill.attr |= 1 << 8;
-        }
-        if wanted.back_slash != 0 {
-            fill.attr |= 0b010 << 5;
-        }
-        if wanted.back_slash == 2 {
-            fill.attr |= 1 << 10;
-        }
+        fill.attr |= diagonal_bits(wanted.slash, 2, 8, 11) | diagonal_bits(wanted.back_slash, 5, 9, 12);
     }
     fill.diagonal = DiagonalLine { diagonal_type: wanted.line.kind, width: wanted.line.width, color: colour(wanted.line.color) };
     Ok(())
@@ -324,13 +346,10 @@ fn read_diagonal(fill: &BorderFill) -> CellDiagonal {
         };
         return CellDiagonal { centre, line, ..CellDiagonal::default() };
     }
-    let shape = |bits: u16, bent: u16| match (bits & 7, bent) {
-        (0, _) => 0,
-        (_, 0) => 1,
-        _ => 2,
-    };
+    // Jueony used to write the bent ＼ in bit 10; Hangul writes it in bit 9.
     let read = CellDiagonal {
-        slash: shape(fill.attr >> 2, (fill.attr >> 8) & 3), back_slash: shape(fill.attr >> 5, (fill.attr >> 10) & 1), centre: 0, line,
+        slash: diagonal_kind(fill.attr >> 2, fill.attr & (1 << 8) != 0, fill.attr & (1 << 11) != 0),
+        back_slash: diagonal_kind(fill.attr >> 5, fill.attr & (0b11 << 9) != 0, fill.attr & (1 << 12) != 0), centre: 0, line,
     };
     if (read.slash, read.back_slash) == (0, 0) { CellDiagonal::default() } else { read }
 }
@@ -991,5 +1010,35 @@ impl EngineDocument {
         }
         self.discard_checkpoint(&checkpoint).map_err(|_| EditDocumentError::RecoveryFailed)?;
         result
+    }
+}
+
+#[cfg(test)]
+mod diagonal_tests {
+    use super::{BorderFill, CellDiagonal, LAST_DIAGONAL, put_diagonal, read_diagonal};
+    use crate::TableBorder;
+
+    /// The `attr` words are Hangul 2024's own for the same lines (12-21).
+    #[test]
+    fn every_diagonal_is_kept_in_hanguls_bits() {
+        let line = TableBorder { kind: 1, width: 6, color: [255, 0, 0] };
+        let attr = |back_slash: u8, slash: u8| {
+            let wanted = CellDiagonal { back_slash, slash, centre: 0, line };
+            let mut fill = BorderFill::default();
+            put_diagonal(&mut fill, wanted).unwrap();
+            assert_eq!(read_diagonal(&fill), wanted);
+            fill.attr
+        };
+        assert_eq!([attr(0, 2), attr(5, 0), attr(0, 5), attr(8, 0), attr(0, 8)], [0x108, 0xe0, 0x1c, 0x10e0, 0x81c]);
+        assert_eq!([attr(4, 0), attr(6, 0), attr(7, 0), attr(0, 3), attr(2, 0)], [0xc0, 0x1060, 0x10c0, 0x0c, 0x240]);
+        for back_slash in 0..=LAST_DIAGONAL {
+            for slash in 0..=LAST_DIAGONAL {
+                if (back_slash, slash) != (0, 0) {
+                    attr(back_slash, slash);
+                }
+            }
+        }
+        let wrong = CellDiagonal { back_slash: LAST_DIAGONAL + 1, slash: 0, centre: 0, line };
+        assert!(put_diagonal(&mut BorderFill::default(), wrong).is_err());
     }
 }

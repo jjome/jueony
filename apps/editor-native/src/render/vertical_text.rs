@@ -2,7 +2,7 @@
 //! column, upright or turned a quarter to the right, and the caret is a level bar.
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
+use windows::Win32::Graphics::Direct2D::{D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1HwndRenderTarget, ID2D1SolidColorBrush};
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_METRICS, IDWriteTextLayout,
@@ -112,6 +112,35 @@ pub(super) fn selected_column(anchor: D2D_RECT_F, active: D2D_RECT_F) -> Option<
         right: anchor.right.max(active.right),
         bottom: anchor.top.max(active.top),
     })
+}
+
+/// An empty 누름틀's prompt down its column of `width` page DIPs, as far as the cell or the paper goes.
+pub(super) fn guide(
+    target: &ID2D1HwndRenderTarget, brush: &ID2D1SolidColorBrush, formats: &mut TextFormats, paper: &D2D_RECT_F,
+    guide: &crate::memo_boxes::FieldGuide, width: f32, zoom: f32,
+) -> Result<()> {
+    let size = (guide.size * zoom).max(1.0);
+    let (width, top) = (width * zoom, paper.top + guide.baseline * zoom);
+    // A letter wider than its column stands over its middle.
+    let room = width.max(size);
+    let left = paper.left + guide.x * zoom + (width - room) / 2.0;
+    let bottom = guide.right.map_or(paper.bottom, |end| paper.top + end * zoom);
+    let family = if guide.family.is_empty() { "Segoe UI" } else { &guide.family };
+    for (letter, down) in crate::memo_boxes::letters_down(&guide.text, size) {
+        if top + down + size > bottom + 0.5 {
+            break;
+        }
+        let mut units = [0; 2];
+        let layout = formats.layout(
+            letter.encode_utf16(&mut units), family, size, (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL), (room, size * 2.0),
+        )?;
+        unsafe {
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size, size * 0.85)?;
+            target.DrawTextLayout(Vector2::new(left, top + down), &layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+    }
+    Ok(())
 }
 
 /// Text being composed at a level caret: one letter under another.

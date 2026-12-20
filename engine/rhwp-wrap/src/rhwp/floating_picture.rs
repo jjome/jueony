@@ -48,8 +48,11 @@ impl EngineDocument {
         let moved = |offset: i32, delta: i32| {
             offset.checked_add(delta).filter(|value| value.unsigned_abs() <= limit.unsigned_abs())
         };
-        let horizontal = moved(placement.horizontal_offset, dx).ok_or(PictureError::InvalidPosition)?;
-        let vertical = moved(placement.vertical_offset, dy).ok_or(PictureError::InvalidPosition)?;
+        // 세로쓰기 구역에서는 세로 위치가 오른쪽에서 왼쪽으로, 가로 위치가 아래로 간다(한글 2024, 12-21).
+        let turned = self.core.document().sections[address.anchor.section].section_def.page_def.writing != 0;
+        let (across, down) = if turned { (dy, dx.checked_neg().ok_or(PictureError::InvalidPosition)?) } else { (dx, dy) };
+        let horizontal = moved(placement.horizontal_offset, across).ok_or(PictureError::InvalidPosition)?;
+        let vertical = moved(placement.vertical_offset, down).ok_or(PictureError::InvalidPosition)?;
         let props = format!(r#"{{"horzOffset":{horizontal},"vertOffset":{vertical}}}"#);
         self.edit_floating_png(address, &props, |picture| {
             picture.common.horizontal_offset = horizontal as u32;

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::codepage;
+use super::pdf_unlock::{Cipher, Key, Lock};
 
 const MAX_STREAM: usize = 256 * 1024 * 1024;
 
@@ -71,8 +72,8 @@ pub struct Page {
     pub glyphs: Vec<Glyph>,
     pub shapes: Vec<Shape>,
     pub pictures: Vec<Placed>,
-    /// Curves and slanted lines, which no table or text line is made of.
-    pub curves: usize,
+    /// The boxes of curves and slanted lines, which no table or text line is made of.
+    pub curves: Vec<Shape>,
 }
 
 pub struct Pdf {
@@ -83,6 +84,11 @@ pub struct Pdf {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfError {
     NotPdf,
+    /// It opens only with a password, and the one given is not it.
+    Password,
+    /// It opens, but only its owner may take out what is in it.
+    NoCopying,
+    /// It is locked in a way other than with a password.
     Protected,
     Damaged,
 }
@@ -90,6 +96,9 @@ pub enum PdfError {
 struct File<'a> {
     data: &'a [u8],
     objects: HashMap<u32, Object>,
+    /// Where each stream's bytes begin → its object's number and generation, which its lock needs.
+    owners: HashMap<usize, (u32, u32)>,
+    key: Option<Key>,
 }
 
 struct Lexer<'a> {
@@ -319,11 +328,13 @@ impl Object {
 
 impl<'a> File<'a> {
     /// Reads every object by going through the file, so a broken table of places does not matter.
-    fn open(data: &'a [u8]) -> Result<Self, PdfError> {
+    fn open(data: &'a [u8], password: &str) -> Result<Self, PdfError> {
         if find(&data[..data.len().min(1024)], 0, b"%PDF-").is_none() {
             return Err(PdfError::NotPdf);
         }
-        let mut file = Self { data, objects: HashMap::new() };
+        let mut file = Self { data, objects: HashMap::new(), owners: HashMap::new(), key: None };
+        // The last trailer that tells how the file is locked, if it is.
+        let mut locked: Option<Dictionary> = None;
         let mut at = 0;
         let mut packed = Vec::new();
         while let Some(found) = find(data, at, b"obj") {
@@ -344,7 +355,9 @@ impl<'a> File<'a> {
             if generation.is_empty() || gap.is_empty() || id.is_empty() {
                 continue;
             }
-            let Some(id) = std::str::from_utf8(&data[id]).ok().and_then(|id| id.parse::<u32>().ok()) else { continue };
+            let count = |range: std::ops::Range<usize>| std::str::from_utf8(&data[range]).ok().and_then(|digits| digits.parse::<u32>().ok());
+            let Some(id) = count(id) else { continue };
+            let generation = count(generation).unwrap_or(0);
             let mut lexer = Lexer { data, at };
             let Some(object) = lexer.next(true, 0) else { continue };
             at = lexer.at;
@@ -367,8 +380,9 @@ impl<'a> File<'a> {
                         packed.push(id);
                     }
                     if dictionary.contains_key("Encrypt") {
-                        return Err(PdfError::Protected);
+                        locked = Some(dictionary.clone());
                     }
+                    file.owners.insert(start, (id, generation));
                     Object::Stream(Rc::new(dictionary), start, end)
                 }
                 object => object,
@@ -380,8 +394,11 @@ impl<'a> File<'a> {
             if let Some(Object::Dictionary(trailer)) = lexer.next(true, 0)
                 && trailer.contains_key("Encrypt")
             {
-                return Err(PdfError::Protected);
+                locked = Some(trailer);
             }
+        }
+        if let Some(trailer) = locked {
+            file.key = Some(file.lock(&trailer)?.open(password)?);
         }
         for id in packed {
             let Some(stream) = file.objects.get(&id).cloned() else { continue };
@@ -402,6 +419,60 @@ impl<'a> File<'a> {
             }
         }
         Ok(file)
+    }
+
+    /// How the file is locked, from its trailer.
+    fn lock(&self, trailer: &Dictionary) -> Result<Lock, PdfError> {
+        let settings = self.inside(trailer, "Encrypt");
+        if self.get(&settings, "Filter").name() != Some("Standard") {
+            return Err(PdfError::Protected);
+        }
+        let number = |name: &str, usual: f64| self.number(&settings, name).unwrap_or(usual);
+        let bytes = |name: &str| match self.get(&settings, name) {
+            Object::Text(bytes) => bytes,
+            _ => Vec::new(),
+        };
+        let version = number("V", 0.0) as i32;
+        let named = |name: &str| {
+            let filter = self.get(&settings, name);
+            let Some(filter) = filter.name().filter(|name| *name != "Identity") else { return Some(Cipher::Plain) };
+            let how = self.inside(&self.inside(&settings, "CF"), filter);
+            match self.get(&how, "CFM").name() {
+                Some("V2") => Some(Cipher::Rc4),
+                Some("AESV2") => Some(Cipher::Aes128),
+                Some("AESV3") => Some(Cipher::Aes256),
+                Some("None") | None => Some(Cipher::Plain),
+                Some(_) => None,
+            }
+        };
+        let (cipher, length) = match version {
+            1 => (Cipher::Rc4, 5),
+            2 | 3 => (Cipher::Rc4, number("Length", 40.0) as usize / 8),
+            4 => (named("StmF").ok_or(PdfError::Protected)?, 16),
+            5 => (named("StmF").ok_or(PdfError::Protected)?, 32),
+            _ => return Err(PdfError::Protected),
+        };
+        let id = match self.get(trailer, "ID") {
+            Object::Array(parts) => match parts.first().map(|part| self.resolve(part)) {
+                Some(Object::Text(id)) => id,
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        Ok(Lock {
+            cipher, revision: number("R", 0.0) as i32, length, permissions: number("P", 0.0) as i64 as i32, owner: bytes("O"), user: bytes("U"),
+            owner_key: bytes("OE"), user_key: bytes("UE"), id, metadata: !matches!(self.get(&settings, "EncryptMetadata"), Object::Bool(false)),
+        })
+    }
+
+    /// The bytes of the stream that begins at `start`, with the file's lock taken off.
+    fn opened(&self, dictionary: &Dictionary, start: usize, end: usize) -> Option<Vec<u8>> {
+        let bytes = self.data.get(start..end)?;
+        let free = self.get(dictionary, "Type").name() == Some("XRef") || self.filters(dictionary).first().is_some_and(|(filter, _)| filter == "Crypt");
+        match (&self.key, self.owners.get(&start)) {
+            (Some(key), Some(owner)) if !free => key.stream(*owner, bytes),
+            _ => Some(bytes.to_vec()),
+        }
     }
 
     fn resolve(&self, object: &Object) -> Object {
@@ -454,8 +525,11 @@ impl<'a> File<'a> {
     fn stream(&self, object: &Object) -> Option<Rc<Vec<u8>>> {
         let object = self.resolve(object);
         let Object::Stream(dictionary, start, end) = &object else { return None };
-        let mut bytes = self.data.get(*start..*end)?.to_vec();
+        let mut bytes = self.opened(dictionary, *start, *end)?;
         for (filter, settings) in self.filters(dictionary) {
+            if filter == "Crypt" {
+                continue;
+            }
             bytes = unpack(&filter, &bytes)?;
             let predictor = self.number(&settings, "Predictor").unwrap_or(1.0) as i32;
             if predictor > 1 {
@@ -800,8 +874,8 @@ struct Interpreter<'f, 'a> {
     drawn: usize,
 }
 
-pub fn read(data: &[u8], most: usize) -> Result<Pdf, PdfError> {
-    let file = File::open(data)?;
+pub fn read(data: &[u8], most: usize, password: &str) -> Result<Pdf, PdfError> {
+    let file = File::open(data, password)?;
     let mut tree = Vec::new();
     let catalog = file.objects.values().filter_map(Object::dictionary)
         .find(|dictionary| dictionary.get("Type").and_then(Object::name) == Some("Catalog") && dictionary.contains_key("Pages"));
@@ -964,9 +1038,21 @@ impl Interpreter<'_, '_> {
                 },
                 "c" | "v" | "y" => {
                     curved = true;
-                    let last = numbers.len().saturating_sub(2);
-                    if let Some(part) = path.last_mut() {
-                        part.push(moved(state.matrix, number(last), number(last + 1)));
+                    if let Some(part) = path.last_mut() && let Some(from) = part.last().copied() {
+                        let point = |index: usize| moved(state.matrix, number(index), number(index + 1));
+                        let [first, second, to] = match word.as_str() {
+                            "c" => [point(0), point(2), point(4)],
+                            "v" => [from, point(0), point(2)],
+                            _ => [point(0), point(2), point(2)],
+                        };
+                        // Points on the way, so the box of the path holds the curve.
+                        for step in [0.25, 0.5, 0.75, 1.0f64] {
+                            let back = 1.0 - step;
+                            let on = |from: f64, first: f64, second: f64, to: f64| {
+                                back.powi(3) * from + 3.0 * back * back * step * first + 3.0 * back * step * step * second + step.powi(3) * to
+                            };
+                            part.push((on(from.0, first.0, second.0, to.0), on(from.1, first.1, second.1, to.1)));
+                        }
                     }
                 }
                 "h" => if let Some(part) = path.last_mut() && let Some(first) = part.first().copied() { part.push(first); },
@@ -982,7 +1068,12 @@ impl Interpreter<'_, '_> {
                         }
                     }
                     if curved {
-                        self.page.curves += 1;
+                        let stroked = !matches!(word.as_str(), "f" | "F" | "f*");
+                        let color = if stroked { state.stroke } else { state.fill };
+                        // White on the white page is not seen.
+                        if color != 0xFF_FFFF || (state.fill != 0xFF_FFFF && !matches!(word.as_str(), "S" | "s")) {
+                            self.bent(&path.concat(), color, stroked.then_some(state.line.max(0.1)));
+                        }
                     } else {
                         if !matches!(word.as_str(), "S" | "s") {
                             self.filled(&path, state.fill);
@@ -1090,7 +1181,24 @@ impl Interpreter<'_, '_> {
             }
             // Only boxes that lie straight: every point is at a corner.
             let straight = part.iter().all(|(x, y)| ((x - left).abs() < 0.5 || (x - right).abs() < 0.5) && ((y - top).abs() < 0.5 || (y - bottom).abs() < 0.5));
-            if straight { self.page.shapes.push(Shape { left, top, right, bottom, color, stroke: None }); } else { self.page.curves += 1; }
+            if straight {
+                self.page.shapes.push(Shape { left, top, right, bottom, color, stroke: None });
+            } else if color != 0xFF_FFFF {
+                self.bent(part, color, None);
+            }
+        }
+    }
+
+    /// Notes where a curve or a slanted line lies.
+    fn bent(&mut self, points: &[(f64, f64)], color: u32, stroke: Option<f64>) {
+        let (mut left, mut top, mut right, mut bottom) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for (x, y) in points {
+            (left, top, right, bottom) = (left.min(*x), top.min(*y), right.max(*x), bottom.max(*y));
+        }
+        let (left, top) = (left.max(0.0), top.max(0.0));
+        let (right, bottom) = (right.min(self.page.width), bottom.min(self.page.height));
+        if right >= left && bottom >= top && self.page.curves.len() < 200_000 {
+            self.page.curves.push(Shape { left, top, right, bottom, color, stroke });
         }
     }
 
@@ -1098,7 +1206,7 @@ impl Interpreter<'_, '_> {
         for pair in path.iter().flat_map(|part| part.windows(2)) {
             let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
             if (x1 - x2).abs() > 0.5 && (y1 - y2).abs() > 0.5 {
-                self.page.curves += 1;
+                self.bent(&[pair[0], pair[1]], color, Some(width));
             } else {
                 self.page.shapes.push(Shape { left: x1.min(x2), top: y1.min(y2), right: x1.max(x2), bottom: y1.max(y2), color, stroke: Some(width) });
             }
@@ -1124,7 +1232,7 @@ impl Interpreter<'_, '_> {
                 let plain = filters.len() == 1 && matches!(filters[0].0.as_str(), "DCTDecode" | "DCT") && !dictionary.contains_key("SMask") && !dictionary.contains_key("Mask")
                     && !dictionary.contains_key("Decode") && self.components(dictionary.get("ColorSpace").unwrap_or(&Object::Null), &Dictionary::new()) != 4;
                 let jpeg = match object {
-                    Object::Stream(_, start, end) if plain => self.file.data.get(*start..*end).filter(|data| data.starts_with(&[0xFF, 0xD8])).map(<[u8]>::to_vec),
+                    Object::Stream(look, start, end) if plain => self.file.opened(look, *start, *end).filter(|data| data.starts_with(&[0xFF, 0xD8])),
                     _ => None,
                 };
                 self.place(state, jpeg);

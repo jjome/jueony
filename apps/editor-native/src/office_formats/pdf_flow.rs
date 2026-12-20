@@ -7,7 +7,7 @@ use super::pdf_parse::{self, FontLook, Glyph, Page, PdfError, Placed, Shape};
 use crate::pdf_ocr_copy::raster;
 
 const MAX_PAGES: usize = 2000;
-const LOST_DRAWINGS: &str = "PDF의 곡선·사선 그림(선으로 된 그림)";
+const LOST_DRAWINGS: &str = "글이 많이 겹친 PDF의 곡선·사선 그림";
 const LOST_FORMS: &str = "PDF의 링크·양식·주석";
 const READ_PAGES: &str = "글자가 없는 쪽은 Windows 글자 인식으로 읽어 잘못 읽은 글자가 있을 수 있습니다";
 const UNREAD_PAGES: &str = "글자가 없는 쪽 일부는 글자를 인식하지 못해 그림만 넣었습니다";
@@ -17,21 +17,25 @@ fn unit(points: f64) -> i32 {
     (points * 100.0).round() as i32
 }
 
-pub fn read_pdf(data: &[u8]) -> Result<Flow, &'static str> {
-    let pdf = pdf_parse::read(data, MAX_PAGES).map_err(|error| match error {
+/// What is said when a PDF asks for a password; the window asks for one then.
+pub const NEEDS_PASSWORD: &str = "암호가 걸린 PDF입니다. 암호가 맞지 않습니다.";
+/// The same when only its owner's password will do.
+pub const NEEDS_OWNER: &str = "내용을 복사할 수 없게 한 PDF입니다. 만든 사람의 권한 암호가 있어야 변환할 수 있습니다.";
+
+pub fn read_pdf(data: &[u8], password: &str) -> Result<Flow, &'static str> {
+    let pdf = pdf_parse::read(data, MAX_PAGES, password).map_err(|error| match error {
         PdfError::NotPdf => "PDF 문서가 아닙니다.",
-        PdfError::Protected => "암호나 권한이 걸린 PDF는 변환할 수 없습니다.",
+        PdfError::Password => NEEDS_PASSWORD,
+        PdfError::NoCopying => NEEDS_OWNER,
+        PdfError::Protected => "암호가 아닌 방법(인증서 등)으로 잠근 PDF는 변환할 수 없습니다.",
         PdfError::Damaged => "PDF가 손상되어 쪽을 찾을 수 없습니다.",
     })?;
     let mut flow = Flow::default();
     flow.losses.insert(LOST_FORMS);
     for (index, page) in pdf.pages.iter().enumerate() {
-        let drawn = Drawn { data, page: index as u32, held: std::cell::OnceCell::new() };
+        let drawn = Drawn { data, password, page: index as u32, held: std::cell::OnceCell::new() };
         let mut blocks = page_blocks(&mut flow, page, &pdf.fonts, &drawn);
         let setup = page_setup(page);
-        if page.curves > 40 {
-            flow.losses.insert(LOST_DRAWINGS);
-        }
         match flow.sections.last_mut().filter(|last| (last.page.width - setup.width).abs() < 300 && (last.page.height - setup.height).abs() < 300) {
             Some(last) => {
                 match blocks.first_mut() {
@@ -49,6 +53,7 @@ pub fn read_pdf(data: &[u8]) -> Result<Flow, &'static str> {
 /// A page drawn by Windows, once, when a picture must be taken out of it.
 struct Drawn<'a> {
     data: &'a [u8],
+    password: &'a str,
     page: u32,
     held: std::cell::OnceCell<Option<Pixels>>,
 }
@@ -58,10 +63,10 @@ const DRAWN_DPI: u32 = 200;
 impl Drawn<'_> {
     fn pixels(&self) -> Option<&Pixels> {
         self.held.get_or_init(|| {
-            let (data, page) = (self.data, self.page);
+            let (data, password, page) = (self.data, self.password, self.page);
             std::thread::scope(|scope| scope.spawn(move || {
                 let mut drawn = None;
-                let done = raster::render_pages(data, page..page + 1, DRAWN_DPI, |page| {
+                let done = raster::render_locked_pages(data, password, page..page + 1, DRAWN_DPI, |page| {
                     let bgra = page.bgrx.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]).collect();
                     drawn = Some(Pixels { width: page.width, height: page.height, bgra });
                     std::ops::ControlFlow::Continue(())
@@ -603,20 +608,26 @@ fn plain_table(lines: &[Vec<Piece>], region: &Region, fonts: &[FontLook]) -> Opt
 
 fn page_blocks(flow: &mut Flow, page: &Page, fonts: &[FontLook], drawn: &Drawn<'_>) -> Vec<Block> {
     let letters = page.glyphs.iter().filter(|glyph| !glyph.text.trim().is_empty()).count();
-    if letters == 0 && (!page.pictures.is_empty() || page.curves > 0) {
+    if letters == 0 && (!page.pictures.is_empty() || !page.curves.is_empty()) {
         return scanned_page(flow, page, drawn);
     }
     let setup = page_setup(page);
     let (body_left, body_right) = (f64::from(setup.left) / 100.0, page.width - f64::from(setup.right) / 100.0);
     let mut held = vec![false; page.glyphs.len()];
-    let ruling = rules(&page.shapes);
+    let drawings = drawings(flow, page, drawn, &mut held);
+    let inside = |left: f64, right: f64, top: f64, bottom: f64| drawings.iter().any(|(area, _)| {
+        left >= area.left - 1.0 && right <= area.right + 1.0 && top >= area.top - 1.0 && bottom <= area.bottom + 1.0
+    });
+    // What a drawing shows is in its picture.
+    let shapes: Vec<Shape> = page.shapes.iter().filter(|shape| !inside(shape.left, shape.right, shape.top, shape.bottom)).copied().collect();
+    let ruling = rules(&shapes);
     // Every block with where it begins and ends down the page, and which column it is in.
     let mut placed: Vec<(usize, f64, f64, Block)> = Vec::new();
     let mut tables = Vec::new();
     for grid in grids(&ruling) {
         // A frame around the whole page is not a table, nor is one with nothing in it.
         let around = grid.right - grid.left > page.width * 0.85 && grid.bottom - grid.top > page.height * 0.8 && grid.columns.len() == 2 && grid.rows.len() == 2;
-        let holds = page.glyphs.iter().any(|glyph| glyph.x > grid.left && glyph.x < grid.right && glyph.y > grid.top && glyph.y < grid.bottom + 1.0);
+        let holds = page.glyphs.iter().zip(&held).any(|(glyph, held)| !held && glyph.x > grid.left && glyph.x < grid.right && glyph.y > grid.top && glyph.y < grid.bottom + 1.0);
         if around || !holds || grid.columns.len() > 200 || grid.rows.len() > 2000 {
             continue;
         }
@@ -634,14 +645,17 @@ fn page_blocks(flow: &mut Flow, page: &Page, fonts: &[FontLook], drawn: &Drawn<'
     let gutter = gutter(&lines, body_left, body_right);
     let under: Vec<Shape> = ruling.across.iter().map(|rule| Shape { left: rule.from, right: rule.to, top: rule.at, bottom: rule.at, color: rule.color, stroke: Some(rule.width) }).collect();
 
-    let picture_blocks: Vec<(f64, f64, f64, f64, FlowPicture)> = page.pictures.iter().filter_map(|picture| {
+    let picture_blocks: Vec<(f64, f64, f64, f64, FlowPicture)> = page.pictures.iter().filter(|picture| {
+        !inside(picture.left, picture.right, picture.top, picture.bottom)
+    }).map(|picture| (picture, None)).chain(drawings.iter().map(|(area, png)| (area, Some(png)))).filter_map(|(picture, png)| {
         // A picture the size of the page under its text is the page's background.
         if (picture.right - picture.left) * (picture.bottom - picture.top) > page.width * page.height * 0.9 && letters > 0 {
             return None;
         }
-        let (data, extension) = match &picture.jpeg {
-            Some(jpeg) => (jpeg.clone(), "jpg"),
-            None => (drawn.part(page, picture)?, "png"),
+        let (data, extension) = match (png, &picture.jpeg) {
+            (Some(png), _) => (png.clone(), "png"),
+            (None, Some(jpeg)) => (jpeg.clone(), "jpg"),
+            (None, None) => (drawn.part(page, picture)?, "png"),
         };
         let image = flow.add_image(data, extension);
         let (width, height) = (picture.right - picture.left, picture.bottom - picture.top);
@@ -707,6 +721,127 @@ fn page_blocks(flow: &mut Flow, page: &Page, fonts: &[FontLook], drawn: &Drawn<'
         key(one).cmp(&key(other)).then(one.1.total_cmp(&other.1))
     });
     placed.into_iter().map(|(_, _, _, block)| block).collect()
+}
+
+/// The drawings made of curves and slanted lines, each where it lies and as a PNG of that part of
+/// the page. The letters in them are marked as `held`.
+fn drawings(flow: &mut Flow, page: &Page, drawn: &Drawn<'_>, held: &mut [bool]) -> Vec<(Placed, Vec<u8>)> {
+    let areas = drawn_areas(page);
+    let mut found = Vec::new();
+    for area in areas {
+        let inside: Vec<usize> = page.glyphs.iter().enumerate().filter(|(_, glyph)| {
+            let (x, y) = (glyph.x + glyph.width / 2.0, glyph.y - glyph.size * 0.3);
+            x >= area.left && x <= area.right && y >= area.top && y <= area.bottom
+        }).map(|(index, _)| index).collect();
+        let letters = inside.iter().filter(|index| !page.glyphs[**index].text.trim().is_empty()).count();
+        // A curved frame or a background with running text over it: the text is worth more.
+        let whole = (area.right - area.left) * (area.bottom - area.top) > page.width * page.height * 0.9;
+        if letters > 30 + area.paths * 4 || (whole && letters > 0) {
+            flow.losses.insert(LOST_DRAWINGS);
+            continue;
+        }
+        let place = Placed { left: area.left, top: area.top, right: area.right, bottom: area.bottom, jpeg: None };
+        let Some(png) = drawn.part(page, &place) else {
+            flow.losses.insert(LOST_DRAWINGS);
+            continue;
+        };
+        for index in inside {
+            held[index] = true;
+        }
+        found.push((place, png));
+    }
+    found
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Area {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    /// How many curves and slanted lines make it.
+    paths: usize,
+}
+
+impl Area {
+    fn touches(&self, other: &Area, near: f64) -> bool {
+        self.left <= other.right + near && self.right >= other.left - near && self.top <= other.bottom + near && self.bottom >= other.top - near
+    }
+
+    fn join(&mut self, other: &Area) {
+        (self.left, self.top) = (self.left.min(other.left), self.top.min(other.top));
+        (self.right, self.bottom) = (self.right.max(other.right), self.bottom.max(other.bottom));
+        self.paths += other.paths;
+    }
+}
+
+/// Where the page's curves and slanted lines lie, those near one another as one drawing, with the
+/// straight lines, boxes and short labels that belong to it.
+fn drawn_areas(page: &Page) -> Vec<Area> {
+    // Curves this near belong together, in points.
+    const TOGETHER: f64 = 8.0;
+    let mut areas: Vec<Area> = Vec::new();
+    for curve in &page.curves {
+        let mut area = Area { left: curve.left, top: curve.top, right: curve.right, bottom: curve.bottom, paths: 1 };
+        while let Some(at) = areas.iter().position(|known| known.touches(&area, TOGETHER)) {
+            area.join(&areas.swap_remove(at));
+        }
+        areas.push(area);
+    }
+    let tables = grids(&rules(&page.shapes));
+    let count = |left: f64, right: f64, top: f64, bottom: f64| page.glyphs.iter()
+        .filter(|glyph| !glyph.text.trim().is_empty() && glyph.x > left && glyph.x < right && glyph.y > top && glyph.y < bottom + 1.0).count();
+    // A slanted line through a cell belongs to its table; and what is this small is a mark, not a drawing.
+    areas.retain(|area| {
+        let (middle, level) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
+        let crossing = area.paths <= 6 && tables.iter().any(|grid| {
+            middle > grid.left && middle < grid.right && level > grid.top && level < grid.bottom && count(grid.left, grid.right, grid.top, grid.bottom) > 10
+        });
+        !crossing && (area.right - area.left > 10.0 || area.bottom - area.top > 10.0)
+    });
+    // Axes, bars and frames touching a drawing are part of it, but not the page's own frames.
+    let straight: Vec<Area> = page.shapes.iter().filter(|shape| {
+        shape.color != 0xFF_FFFF && shape.right - shape.left < page.width * 0.8 && shape.bottom - shape.top < page.height * 0.6
+    }).map(|shape| Area { left: shape.left, top: shape.top, right: shape.right, bottom: shape.bottom, paths: 0 }).collect();
+    let mut taken = vec![false; straight.len()];
+    for _ in 0..16 {
+        let mut grew = false;
+        for (shape, taken) in straight.iter().zip(&mut taken).filter(|(_, taken)| !**taken) {
+            if let Some(area) = areas.iter_mut().find(|area| area.touches(shape, 3.0)) {
+                area.join(shape);
+                (*taken, grew) = (true, true);
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    // Short words beside it, as the numbers along an axis.
+    let glyphs: Vec<&Glyph> = page.glyphs.iter().collect();
+    let labels: Vec<Area> = if areas.is_empty() { Vec::new() } else {
+        pieces(&glyphs).iter().filter(|piece| piece.glyphs.iter().map(|glyph| glyph.text.chars().count()).sum::<usize>() <= 20)
+            .map(|piece| Area { left: piece.left, top: piece.top(), right: piece.right, bottom: piece.bottom(), paths: 0 }).collect()
+    };
+    for area in areas.iter_mut().filter(|area| area.paths > 1) {
+        let body = *area;
+        for label in labels.iter().filter(|label| body.touches(label, 6.0) && label.right - label.left < (body.right - body.left) * 0.5) {
+            area.join(label);
+        }
+    }
+    // Grown, two drawings may have met.
+    let mut whole: Vec<Area> = Vec::new();
+    for mut area in areas {
+        while let Some(at) = whole.iter().position(|known| known.touches(&area, 0.0)) {
+            area.join(&whole.swap_remove(at));
+        }
+        whole.push(area);
+    }
+    // Room for the width of the lines.
+    for area in &mut whole {
+        (area.left, area.top) = ((area.left - 2.0).max(0.0), (area.top - 2.0).max(0.0));
+        (area.right, area.bottom) = ((area.right + 2.0).min(page.width), (area.bottom + 2.0).min(page.height));
+    }
+    whole
 }
 
 /// The empty strip between two columns of text, when the page has two.
@@ -868,4 +1003,34 @@ pub fn read_pictures(pictures: &[Vec<u8>]) -> Result<Flow, &'static str> {
     }
     flow.sections.push(FlowSection { page, blocks, ..FlowSection::default() });
     Ok(flow)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape(left: f64, top: f64, right: f64, bottom: f64) -> Shape {
+        Shape { left, top, right, bottom, color: 0, stroke: Some(1.0) }
+    }
+
+    fn word(text: &str, x: f64, y: f64) -> Glyph {
+        Glyph { text: text.into(), x, y, width: 5.0 * text.len() as f64, size: 10.0, font: 0, color: 0 }
+    }
+
+    #[test]
+    fn a_chart_takes_its_axes_and_labels_and_leaves_the_text() {
+        let page = Page {
+            width: 595.0, height: 842.0,
+            // A line chart: two slanted strokes, two axes; a number beside it and a sentence far below.
+            curves: vec![shape(100.0, 200.0, 150.0, 240.0), shape(150.0, 180.0, 200.0, 200.0)],
+            shapes: vec![shape(98.0, 170.0, 98.0, 260.0), shape(98.0, 260.0, 220.0, 260.0)],
+            glyphs: vec![word("10", 84.0, 200.0), word("text of the page", 60.0, 500.0)], ..Page::default()
+        };
+        let areas = drawn_areas(&page);
+        assert_eq!(areas.len(), 1);
+        let area = areas[0];
+        assert!(area.left < 84.0 && area.top <= 170.0 && area.right > 219.0 && area.bottom > 260.0 && area.bottom < 300.0, "{area:?}");
+        let small = Page { width: 595.0, height: 842.0, curves: vec![shape(50.0, 50.0, 55.0, 55.0)], ..Page::default() };
+        assert!(drawn_areas(&small).is_empty(), "a round bullet");
+    }
 }

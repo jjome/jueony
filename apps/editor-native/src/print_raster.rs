@@ -60,6 +60,17 @@ pub(crate) fn render_page_sequence(
     pdf: &[u8],
     pages: impl Iterator<Item = u32> + Clone,
     dpi: u32,
+    consume: impl FnMut(PrintRasterPage) -> ControlFlow<()>,
+) -> Result<(), PrintRasterError> {
+    render_locked_pages(pdf, "", pages, dpi, consume)
+}
+
+/// The same from a PDF that opens with `password`; an empty one is none.
+pub(crate) fn render_locked_pages(
+    pdf: &[u8],
+    password: &str,
+    pages: impl Iterator<Item = u32> + Clone,
+    dpi: u32,
     mut consume: impl FnMut(PrintRasterPage) -> ControlFlow<()>,
 ) -> Result<(), PrintRasterError> {
     if dpi == 0 {
@@ -70,7 +81,11 @@ pub(crate) fn render_page_sequence(
     }
     let _apartment = RuntimeApartment::enter()?;
     let input = input_stream(pdf)?;
-    let document = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
+    let document = if password.is_empty() {
+        PdfDocument::LoadFromStreamAsync(&input)?.join()?
+    } else {
+        PdfDocument::LoadFromStreamWithPasswordAsync(&input, &windows::core::HSTRING::from(password))?.join()?
+    };
     let count = document.PageCount()?;
     if pages.clone().any(|index| index >= count) {
         return Err(PrintRasterError::InvalidPageRange);

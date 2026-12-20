@@ -19,10 +19,12 @@ mod odt_write;
 mod package;
 mod pdf_flow;
 mod pdf_parse;
+mod pdf_unlock;
 mod rtf_read;
 mod rtf_write;
 
 use flow::{Block, Flow};
+pub use pdf_flow::{NEEDS_OWNER, NEEDS_PASSWORD};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OfficeFormat {
@@ -173,9 +175,10 @@ pub fn import(bytes: &[u8], path: &Path) -> Result<Converted, &'static str> {
     Ok(Converted { bytes: hwpx_write::write(&flow).ok_or(NOT_READ)?, losses })
 }
 
-/// PDF를 오피스 문서로 변환하기: every page as HWPX, or as a Word document.
-pub fn convert_pdf(bytes: &[u8], title: &str, word: bool) -> Result<Converted, &'static str> {
-    finish(pdf_flow::read_pdf(bytes)?, title, word)
+/// PDF를 오피스 문서로 변환하기: every page as HWPX, or as a Word document. `password` opens a locked
+/// one; it fails with [`NEEDS_PASSWORD`] or [`NEEDS_OWNER`] when another is needed.
+pub fn convert_pdf(bytes: &[u8], title: &str, word: bool, password: &str) -> Result<Converted, &'static str> {
+    finish(pdf_flow::read_pdf(bytes, password)?, title, word)
 }
 
 /// 그림을 오피스 문서로 변환하기: the pictures' text and the pictures, as HWPX or as a Word document.

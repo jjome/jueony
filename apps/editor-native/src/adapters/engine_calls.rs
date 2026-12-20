@@ -10,6 +10,12 @@ pub fn document_copy(bytes: &[u8], part: &crate::CopyPart, format: DocumentForma
     crate::contracts::DocumentEngine::document_copy(&RhwpWrap, bytes, part, format)
 }
 
+/// The document in `bytes` as HWPX with its drawing objects, charts, 글맵시, OLE objects, groups and
+/// 양식 개체 as pictures, and how many there were; none when it has none. On any thread.
+pub(crate) fn objects_as_pictures(bytes: &[u8]) -> Option<(Vec<u8>, usize)> {
+    rhwp_wrap::objects_as_pictures(bytes)
+}
+
 /// 번역: the text of every paragraph of the document in `bytes`, in the parts it goes back in between
 /// its objects, fields and 글자 모양.
 pub fn translation_texts(bytes: &[u8]) -> Option<Vec<Vec<String>>> {

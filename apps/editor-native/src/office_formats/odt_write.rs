@@ -436,6 +436,23 @@ impl Writer<'_> {
                 Inline::Bookmark(name) => {
                     let _ = write!(out, r#"<text:bookmark text:name="{}"/>"#, escape(name));
                 }
+                Inline::MemoStart(memo) => {
+                    // An annotation holds paragraphs of text and nothing else.
+                    let plain: Vec<Block> = memo.blocks.iter().filter_map(|block| match block {
+                        Block::Paragraph(paragraph) => Some(Block::Paragraph(FlowParagraph {
+                            list: None, outline: None, page_break: false, column_break: false, style_name: String::new(), look: paragraph.look.clone(), style: paragraph.style.clone(),
+                            inlines: paragraph.inlines.iter().filter(|inline| matches!(inline, Inline::Text(..) | Inline::Tab(_) | Inline::LineBreak(_))).cloned().collect(),
+                        })),
+                        Block::Table(_) => None,
+                    }).collect();
+                    let inside = self.blocks(&plain);
+                    let date = memo.date.trim_end_matches('Z');
+                    let date = if date.is_empty() { String::new() } else { format!("<dc:date>{}</dc:date>", escape(date)) };
+                    let _ = write!(out, r#"<office:annotation office:name="memo{}"><dc:creator>{}</dc:creator>{date}{inside}</office:annotation>"#, memo.id, escape(&memo.author));
+                }
+                Inline::MemoEnd(id) => {
+                    let _ = write!(out, r#"<office:annotation-end office:name="memo{id}"/>"#);
+                }
             }
         }
         out.push_str(&"</text:a>".repeat(links));

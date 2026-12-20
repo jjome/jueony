@@ -24,7 +24,7 @@ const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const UNITS_PER_PIXEL: u32 = 75;
 
 /// A one-pixel PNG the engine places first; the real picture then takes its slot.
-const PLACEHOLDER_PNG: &[u8] = &[
+pub(super) const PLACEHOLDER_PNG: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1,
     0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84,
     120, 156, 99, 48, 41, 155, 2, 0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
@@ -254,7 +254,7 @@ pub(super) fn read_links_on_open(core: &mut DocumentCore) {
 
 /// Adds a binary item and returns its number from 1. It goes where the list and the contents
 /// still agree: before the chart parts an HWPX keeps after its pictures.
-fn add_asset(document: &mut EngineModel, source: &PictureSource) -> Result<u16, EditDocumentError> {
+pub(super) fn add_asset(document: &mut EngineModel, source: &PictureSource) -> Result<u16, EditDocumentError> {
     let number = |item: &BinDataContent| if item.extension == "ooxml_chart" { 0 } else { item.id };
     let storage_id = document.bin_data_content.iter().map(number)
         .chain(document.doc_info.bin_data_list.iter().map(|item| item.storage_id)).max().unwrap_or(0)
@@ -292,7 +292,7 @@ fn add_asset(document: &mut EngineModel, source: &PictureSource) -> Result<u16, 
 }
 
 /// `picture` shows all of a new image of `pixels`; its frame stays.
-fn show_whole(picture: &mut Picture, pixels: (u32, u32)) {
+pub(super) fn show_whole(picture: &mut Picture, pixels: (u32, u32)) {
     let whole = (pixels.0.max(1).saturating_mul(UNITS_PER_PIXEL), pixels.1.max(1).saturating_mul(UNITS_PER_PIXEL));
     picture.crop = CropInfo { left: 0, top: 0, right: whole.0 as i32, bottom: whole.1 as i32 };
     set_image_dimensions(picture, whole);
@@ -380,17 +380,18 @@ fn object_common(control: &Control) -> Option<&CommonObjAttr> {
     }
 }
 
-fn object_common_mut(control: &mut Control) -> Option<&mut CommonObjAttr> {
+pub(super) fn object_common_mut(control: &mut Control) -> Option<&mut CommonObjAttr> {
     match control {
         Control::Picture(picture) => Some(&mut picture.common),
         Control::Shape(shape) => Some(shape.common_mut()),
         Control::Equation(equation) => Some(&mut equation.common),
+        Control::Form(form) => Some(&mut form.common),
         _ => None,
     }
 }
 
 /// The last object of a document's paragraphs that a piece can be.
-fn only_object(document: &EngineModel) -> Option<(usize, usize)> {
+pub(super) fn only_object(document: &EngineModel) -> Option<(usize, usize)> {
     document.sections.first()?.paragraphs.iter().enumerate().find_map(|(index, paragraph)| {
         paragraph.controls.iter().rposition(|control| object_common(control).is_some()).map(|control| (index, control))
     })
@@ -750,38 +751,44 @@ impl EngineDocument {
 
     /// 개체를 그림으로 저장: the body object at `object` drawn alone, as an SVG of its own size.
     pub(crate) fn object_svg(&self, object: BodyObjectAddress) -> Result<String, EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange};
         let mut piece = self.piece_document(object)?;
-        // The object stands this far from the paper's corner, so its lines are not cut.
-        const MARGIN: u32 = 750;
-        let mut staged = piece.core.document().clone();
-        let (paragraph, control) = only_object(&staged).ok_or(EditFailed)?;
-        let section = &mut staged.sections[0];
-        let common = object_common_mut(&mut section.paragraphs[paragraph].controls[control]).ok_or(InvalidRange)?;
-        let (width, height) = (common.width.max(1), common.height.max(1));
-        place_on_paper(common, (MARGIN, MARGIN), TextWrap::InFrontOfText);
-        let page = &mut section.section_def.page_def;
-        page.landscape = false;
-        page.width = page.width.max(width + 2 * MARGIN);
-        page.height = page.height.max(height + 2 * MARGIN);
-        section.raw_stream = None;
-        for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
-            if let Control::SectionDef(definition) = control {
-                definition.page_def = section.section_def.page_def.clone();
-            }
-        }
-        piece.core.set_document(staged);
-        let svg = piece.core.render_page_svg_native(0).map_err(|_| EditFailed)?;
-        let root = svg.find("<svg").ok_or(EditFailed)?;
-        let end = root + svg[root..].find('>').ok_or(EditFailed)?;
-        let dips = |units: u32| f64::from(units) / f64::from(UNITS_PER_PIXEL);
-        // Two pixels around it hold half of a thick line.
-        let (x, y, w, h) = (dips(MARGIN) - 2.0, dips(MARGIN) - 2.0, dips(width) + 4.0, dips(height) + 4.0);
-        Ok(format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\">{}",
-            &svg[end + 1..],
-        ))
+        let staged = piece.core.document().clone();
+        let slot = only_object(&staged).ok_or(EditDocumentError::EditFailed)?;
+        lone_object_svg(&mut piece.core, staged, slot)
     }
+}
+
+/// Draws control `control` of paragraph `paragraph` in the first section of `staged` alone, as an
+/// SVG of its own size. `core` is only where it is laid out.
+pub(super) fn lone_object_svg(core: &mut DocumentCore, mut staged: EngineModel, (paragraph, control): (usize, usize)) -> Result<String, EditDocumentError> {
+    use EditDocumentError::{EditFailed, InvalidRange};
+    // The object stands this far from the paper's corner, so its lines are not cut.
+    const MARGIN: u32 = 750;
+    let section = &mut staged.sections[0];
+    let common = object_common_mut(&mut section.paragraphs[paragraph].controls[control]).ok_or(InvalidRange)?;
+    let (width, height) = (common.width.max(1), common.height.max(1));
+    place_on_paper(common, (MARGIN, MARGIN), TextWrap::InFrontOfText);
+    let page = &mut section.section_def.page_def;
+    page.landscape = false;
+    page.width = page.width.max(width + 2 * MARGIN);
+    page.height = page.height.max(height + 2 * MARGIN);
+    section.raw_stream = None;
+    for control in section.paragraphs.iter_mut().flat_map(|paragraph| &mut paragraph.controls) {
+        if let Control::SectionDef(definition) = control {
+            definition.page_def = section.section_def.page_def.clone();
+        }
+    }
+    core.set_document(staged);
+    let svg = core.render_page_svg_native(0).map_err(|_| EditFailed)?;
+    let root = svg.find("<svg").ok_or(EditFailed)?;
+    let end = root + svg[root..].find('>').ok_or(EditFailed)?;
+    let dips = |units: u32| f64::from(units) / f64::from(UNITS_PER_PIXEL);
+    // Two pixels around it hold half of a thick line.
+    let (x, y, w, h) = (dips(MARGIN) - 2.0, dips(MARGIN) - 2.0, dips(width) + 4.0, dips(height) + 4.0);
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\">{}",
+        &svg[end + 1..],
+    ))
 }
 
 fn shape_ids(core: &DocumentCore, target: BodyParagraph) -> Vec<u32> {

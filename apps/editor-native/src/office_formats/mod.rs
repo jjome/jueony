@@ -76,14 +76,25 @@ pub struct Converted {
 
 const NOT_READ: &str = "문서를 읽을 수 없습니다. 파일이 손상되었거나 지원하지 않는 형식입니다.";
 const NOT_WRITTEN: &str = "문서를 이 형식으로 만들 수 없습니다.";
+const PICTURED: &str = "그리기 개체·글맵시·차트·OLE·양식 개체(그림으로 들어가 고칠 수 없습니다)";
+const LOST_MEMOS: &str = "메모";
 
 /// The document in `hwpx` in another format. `title` names it when it has no title of its own.
 pub fn export(hwpx: &[u8], title: &str, format: OfficeFormat) -> Result<Converted, &'static str> {
-    let mut flow = hwpx_read::read(hwpx).ok_or(NOT_WRITTEN)?;
+    // Other programs have no objects like Hangul's, so each goes out as a picture of itself.
+    let pictured = if format == OfficeFormat::Text { None } else { crate::adapters::engine_calls::objects_as_pictures(hwpx) };
+    let mut flow = hwpx_read::read(pictured.as_ref().map_or(hwpx, |(copy, _)| copy)).ok_or(NOT_WRITTEN)?;
     if flow.title.is_empty() {
         title.clone_into(&mut flow.title);
     }
+    flow.settle_memos();
     let mut losses = flow.losses.clone();
+    if pictured.is_some() {
+        losses.insert(PICTURED);
+    }
+    if matches!(format, OfficeFormat::Hml | OfficeFormat::Hwp97) && flow.has_memos() {
+        losses.insert(LOST_MEMOS);
+    }
     let bytes = match format {
         OfficeFormat::Html => html_write::write(&flow).into_bytes(),
         OfficeFormat::Rtf | OfficeFormat::Doc => rtf_write::write(&flow),
@@ -157,6 +168,7 @@ pub fn import(bytes: &[u8], path: &Path) -> Result<Converted, &'static str> {
     if flow.title.is_empty() {
         flow.title = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
     }
+    flow.settle_memos();
     let losses = flow.losses.iter().copied().collect();
     Ok(Converted { bytes: hwpx_write::write(&flow).ok_or(NOT_READ)?, losses })
 }

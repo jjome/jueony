@@ -398,7 +398,7 @@ impl Writer<'_> {
                 Inline::LinkStart(_) | Inline::Bookmark(_) => {
                     self.losses.insert(LOST_LINKS);
                 }
-                Inline::LinkEnd => {}
+                Inline::LinkEnd | Inline::MemoStart(_) | Inline::MemoEnd(_) => {}
                 Inline::Note { end, blocks, look } => {
                     let look = self.letters(look);
                     self.notes[usize::from(*end)] += 1;

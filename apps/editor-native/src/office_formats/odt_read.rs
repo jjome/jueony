@@ -6,7 +6,7 @@ use roxmltree::Node;
 use super::docx_read::hanging;
 use super::flow::*;
 use super::html_read::length;
-use super::hwpx_read::{LOST_BOXES, LOST_COMMENTS, LOST_OLE, LOST_SHAPES, push_text, readable_bullet, solve_columns};
+use super::hwpx_read::{LOST_BOXES, LOST_OLE, LOST_SHAPES, push_text, readable_bullet, solve_columns};
 use super::odt_write::format_of_odt;
 use super::package::{Package, XmlNode, parse_xml};
 
@@ -34,6 +34,9 @@ struct Reader<'a, 'input> {
     layouts: HashMap<String, Node<'a, 'input>>,
     width: i32,
     depth: usize,
+    /// How many memos were met, and their names.
+    memos: u32,
+    memo_names: HashMap<String, u32>,
 }
 
 pub fn read(bytes: &[u8]) -> Option<Flow> {
@@ -51,6 +54,7 @@ pub fn read(bytes: &[u8]) -> Option<Flow> {
             paragraph: ParagraphLook { align: Align::Left, line: LineSpacing::Percent(120), ..ParagraphLook::default() }, ..Look::default()
         },
         pictures: HashMap::new(), masters: HashMap::new(), layouts: HashMap::new(), width: PageSetup::default().text_width(), depth: 0,
+        memos: 0, memo_names: HashMap::new(),
     };
     for document in sheet.iter().chain([&content]) {
         for node in document.descendants().filter(|node| node.is_element()) {
@@ -550,7 +554,25 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                         paragraph.inlines.push(Inline::Bookmark(name.to_owned()));
                     }
                 }
-                "annotation" => { self.flow.losses.insert(LOST_COMMENTS); }
+                "annotation" => {
+                    let said = |name: &str| child.child(name).and_then(|node| node.text()).unwrap_or_default().trim().to_owned();
+                    let mut blocks = Vec::new();
+                    for part in child.children().filter(|part| matches!(part.tag_name().name(), "p" | "list")) {
+                        self.block(part, &mut blocks, None);
+                    }
+                    self.memos += 1;
+                    let id = self.memos;
+                    if let Some(name) = child.attr("name") {
+                        self.memo_names.insert(name.to_owned(), id);
+                    }
+                    paragraph.inlines.push(Inline::MemoStart(FlowMemo { id, author: said("creator"), date: said("date"), blocks }));
+                }
+                // One without an end is at a point, and is ended there once all is read.
+                "annotation-end" => {
+                    if let Some(id) = child.attr("name").and_then(|name| self.memo_names.get(name)) {
+                        paragraph.inlines.push(Inline::MemoEnd(*id));
+                    }
+                }
                 "ruby" => {
                     for part in child.children().filter(Node::is_element) {
                         let held: String = part.descendants().filter_map(|node| node.is_text().then(|| node.text()).flatten()).collect();
@@ -562,7 +584,7 @@ impl<'a, 'input: 'a> Reader<'a, 'input> {
                     self.object(child, look, paragraph, boxes);
                     *spaced = false;
                 }
-                "bookmark-end" | "soft-page-break" | "reference-mark-end" | "change" | "change-start" | "change-end" | "annotation-end" => {}
+                "bookmark-end" | "soft-page-break" | "reference-mark-end" | "change" | "change-start" | "change-end" => {}
                 // Other fields show the text they hold.
                 _ => self.inlines(child, look, paragraph, boxes, spaced),
             }

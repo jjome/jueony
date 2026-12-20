@@ -41,6 +41,9 @@ struct Writer<'a> {
     /// Which list the outline levels follow.
     outline: Option<usize>,
     open_links: Vec<u32>,
+    /// The memos begun so far: their numbers in the flow and their fields' ids.
+    memos: Vec<(u32, u32)>,
+    in_memo: bool,
 }
 
 pub fn write(flow: &Flow) -> Option<Vec<u8>> {
@@ -363,6 +366,20 @@ impl Writer<'_> {
                     move_to(out, &mut open, &mut in_text, wanted, false);
                     let _ = write!(out, r#"<hp:ctrl><hp:bookmark name="{}"/></hp:ctrl>"#, escape(name));
                 }
+                Inline::MemoStart(memo) if !self.in_memo => {
+                    let wanted = open.unwrap_or(look);
+                    move_to(out, &mut open, &mut in_text, wanted, false);
+                    self.memo(out, memo);
+                }
+                Inline::MemoStart(_) => {}
+                Inline::MemoEnd(number) => {
+                    if let Some(at) = self.memos.iter().position(|(known, _)| known == number) {
+                        let (_, id) = self.memos.remove(at);
+                        let wanted = open.unwrap_or(look);
+                        move_to(out, &mut open, &mut in_text, wanted, false);
+                        let _ = write!(out, r#"<hp:ctrl><hp:fieldEnd beginIDRef="{id}" fieldid="{MEMO_FIELD}"/></hp:ctrl>"#);
+                    }
+                }
             }
         }
         let wanted = open.unwrap_or(look);
@@ -375,6 +392,25 @@ impl Writer<'_> {
             return;
         }
         out.push_str(if in_text { "</hp:t></hp:run>" } else { "</hp:run>" });
+    }
+
+    /// The start of a memo's field, which holds the memo.
+    fn memo(&mut self, out: &mut String, memo: &FlowMemo) {
+        let id = self.id();
+        self.memos.push((memo.id, id));
+        self.in_memo = true;
+        let inside = self.blocks(&memo.blocks, None);
+        self.in_memo = false;
+        let author: String = memo.author.chars().filter(|letter| !letter.is_control() && !matches!(letter, '/' | '\\' | ';')).take(128).collect();
+        let author = escape(&author);
+        let number = memo.id;
+        let time = file_time(&memo.date);
+        let (low, high) = time.map_or((0, 0), |time| (time & 0xFFFF_FFFF, time >> 32));
+        let created = if time.is_some() { format!(r#"<hp:stringParam name="CreateDateTime">{}</hp:stringParam>"#, escape(&memo.date)) } else { String::new() };
+        let _ = write!(out,
+            r#"<hp:ctrl><hp:fieldBegin id="{id}" type="MEMO" name="" editable="1" dirty="1" zorder="-1" fieldid="{MEMO_FIELD}"><hp:parameters cnt="{}" name=""><hp:integerParam name="Prop">0</hp:integerParam><hp:stringParam name="Command">MEMO/65535/{number}/{low}/{high}/{author}/\;;</hp:stringParam><hp:stringParam name="ID">memo{number}</hp:stringParam><hp:integerParam name="Number">{number}</hp:integerParam><hp:stringParam name="Author">{author}</hp:stringParam><hp:stringParam name="MemoShapeIDRef">65535</hp:stringParam>{created}</hp:parameters><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" {SUB_LIST}>{inside}</hp:subList></hp:fieldBegin></hp:ctrl>"#,
+            6 + usize::from(time.is_some()),
+        );
     }
 
     fn note(&mut self, out: &mut String, end: bool, blocks: &[Block]) {
@@ -690,6 +726,24 @@ fn paragraph_property(out: &mut String, index: usize, key: &ParagraphKey, tabs: 
     let _ = write!(out, r#"<hh:border borderFillIDRef="{border}" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/></hh:paraPr>"#);
 }
 
+/// What Hangul writes as every memo's `fieldid`: `%%me`.
+const MEMO_FIELD: u32 = 0x2525_6D65;
+
+/// "2026-12-21T09:30:00Z" in the units Windows counts time in, from 1601.
+fn file_time(date: &str) -> Option<u64> {
+    let mut parts = date.split(|letter: char| !letter.is_ascii_digit()).map(|part| part.parse::<i64>().ok());
+    let mut next = || parts.next().flatten();
+    let (year, month, day) = (next()?, next()?, next()?);
+    let (hour, minute, second) = (next().unwrap_or(0), next().unwrap_or(0), next().unwrap_or(0));
+    if !(1990..2200).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // Days from 1601, whose 400-year turn ends as each year's February does.
+    let (shifted, place) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = shifted * 365 + shifted / 4 - shifted / 100 + shifted / 400 + (153 * place + 2) / 5 + day - 1 - 584_694;
+    u64::try_from((days * 86_400 + hour * 3600 + minute * 60 + second) * 10_000_000).ok()
+}
+
 /// Hangul's link command for `target`, and the name of its kind.
 pub fn link_command(target: &str) -> (String, &'static str) {
     let escaped = |text: &str, letters: &[char]| text.chars().flat_map(|letter| {
@@ -738,4 +792,32 @@ pub fn blocks_height(blocks: &[Block], room: i32) -> i32 {
         }
         Block::Table(table) => (0..table.rows).map(|row| estimated_height(table, row)).sum(),
     }).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memo_is_read_back_with_its_author_time_and_range() {
+        assert_eq!(file_time("2026-12-21T09:30:00Z"), Some(134_423_190_000_000_000));
+        assert_eq!(file_time("언제"), None);
+        let look = TextLook::default();
+        let said = Block::Paragraph(FlowParagraph { inlines: vec![Inline::Text("메모 글".into(), look.clone())], ..FlowParagraph::default() });
+        let memo = FlowMemo { id: 1, author: "홍/길동".into(), date: "2026-12-21T09:30:00Z".into(), blocks: vec![said] };
+        let paragraph = FlowParagraph {
+            inlines: vec![Inline::Text("앞".into(), look.clone()), Inline::MemoStart(memo), Inline::Text("가운데".into(), look.clone()), Inline::MemoEnd(1), Inline::Text("뒤".into(), look)],
+            ..FlowParagraph::default()
+        };
+        let flow = Flow { sections: vec![FlowSection { blocks: vec![Block::Paragraph(paragraph)], ..FlowSection::default() }], ..Flow::default() };
+        let read = super::super::hwpx_read::read(&write(&flow).unwrap()).unwrap();
+        let Block::Paragraph(paragraph) = &read.sections[0].blocks[0] else { panic!("a paragraph") };
+        let [Inline::Text(before, _), Inline::MemoStart(memo), Inline::Text(inside, _), Inline::MemoEnd(1), Inline::Text(after, _)] = &paragraph.inlines[..] else {
+            panic!("{:?}", paragraph.inlines)
+        };
+        assert_eq!((before.as_str(), inside.as_str(), after.as_str()), ("앞", "가운데", "뒤"));
+        assert_eq!((memo.author.as_str(), memo.date.as_str()), ("홍길동", "2026-12-21T09:30:00Z"));
+        let Block::Paragraph(said) = &memo.blocks[0] else { panic!("the memo's paragraph") };
+        assert_eq!(said.text(), "메모 글");
+    }
 }

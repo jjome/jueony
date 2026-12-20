@@ -293,11 +293,11 @@ pub(super) fn set_block(core: &mut DocumentCore, at: &(StoryPlace, usize), comma
     for (at, paragraph) in built.iter_mut().enumerate() {
         paragraph.char_count_msb = last_in_list && at + 1 == count;
     }
-    let same = count == last - index + 1;
     let list = core.story_list_mut(place).ok_or(EditDocumentError::EditFailed)?;
     list.splice(index..=last, built);
     let touched: Vec<StoryPlace> = (index..index + count).map(|at| sibling(place, at)).collect();
-    core.relayout_story_places_native(&touched, !same);
+    // Every line is a paragraph made anew, also when there are as many as before.
+    core.relayout_story_places_native(&touched, true);
     Ok(StoryEditOutcome { changed: lines.len(), kept: 0, after: Some((sibling(place, index + count - 1), 0)) })
 }
 
@@ -332,6 +332,14 @@ mod tests {
             tabs: StoryLineTabs::default(),
         }).unwrap();
         assert_eq!(marked(&document), ["가", "다"]);
+        // The same number of lines again: what follows stays below them.
+        let slot = document.story_paragraphs()[0].controls.iter().find(|control| control.label == "차례").unwrap().slot;
+        document.apply_story_edit(&StoryEdit::SetBlock { at: (at, slot), command: None, lines: vec![line("가"), line("다")] }).unwrap();
+        let page = document.layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+        let mut rows: Vec<f64> = page.text.iter().map(|run| run.baseline_y).collect();
+        rows.dedup();
+        assert_eq!(rows.len(), 5, "{rows:?}");
+        assert!(rows.windows(2).all(|pair| pair[1] > pair[0] + 10.0), "{rows:?}");
         let mut reopened = crate::open_document(&document.encode(DocumentFormat::Hwp).unwrap()).unwrap();
         for document in [&mut document, &mut reopened] {
             let infos = document.story_paragraphs();

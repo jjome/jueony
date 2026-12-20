@@ -185,7 +185,7 @@ index 6c30299..6b14e07 100644
          columns.column_count = column_count;
          columns.same_width = true;
 diff --git a/src/document_core/commands/object_ops/char_overlap_story.rs b/src/document_core/commands/object_ops/char_overlap_story.rs
-index dd229fe..6b31f54 100644
+index dd229fe..69315c5 100644
 --- a/src/document_core/commands/object_ops/char_overlap_story.rs
 +++ b/src/document_core/commands/object_ops/char_overlap_story.rs
 @@ -424,6 +424,17 @@ impl DocumentCore {
@@ -206,6 +206,17 @@ index dd229fe..6b31f54 100644
      /// 새 수식을 그 문단의 `char_offset` 자리에 글자처럼 넣고 컨트롤 번호를 돌려준다.
      #[allow(clippy::too_many_arguments)]
      pub fn insert_equation_by_path_native(
+@@ -1493,7 +1504,9 @@ pub(crate) fn merge_at_gap(head: &mut Paragraph, tail: &Paragraph) -> Option<usi
+         Some(&last) => last + head.text.chars().last().map(Paragraph::char_stream_len).unwrap_or(1),
+         None => 0,
+     } + head.control_text_positions().iter().filter(|&&position| position >= head_len).count() as u32 * SLOT
+-        + head.title_marks.iter().filter(|mark| mark.char_idx >= head_len).count() as u32 * SLOT;
++        + head.title_marks.iter().filter(|mark| mark.char_idx >= head_len).count() as u32 * SLOT
++        + head.field_ranges.iter().filter(|range| range.end_char_idx >= head_len).count() as u32 * SLOT
++        + head.orphan_field_ends.iter().filter(|field_end| field_end.char_idx >= head_len).count() as u32 * SLOT;
+     let (shapes, tags, pens) = (head.char_shapes.len(), head.range_tags.len(), head.markpen_marks.len());
+     let at = if tail.text.is_empty() && tail.controls.is_empty() {
+         // 코어는 글도 컨트롤도 없는 문단을 잇지 않는다(표시·다단락 필드 끝만 든 문단).
 diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
 index 3b89d34..f0ff053 100644
 --- a/src/document_core/commands/object_ops/equation.rs

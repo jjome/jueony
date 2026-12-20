@@ -6462,7 +6462,7 @@ fn n022_contiguous_paragraph_geometries_roll_back_invalid_final_target() {
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let blank = editor.create_document().unwrap();
         let two = editor.paste_body(blank, start, start, "앞🙂\n둘째").unwrap().version;
-        for (source, error) in [(two, DocumentError::InvalidRange), (protected, DocumentError::Unsupported)] {
+        for (source, error) in [(two, DocumentError::InvalidRange)] {
             let stored = editor.encode_document(source, format).unwrap();
             let base = editor.open_document(&stored).unwrap();
             let before_bytes = editor.encode_document(base, format).unwrap();
@@ -6493,6 +6493,21 @@ fn n022_contiguous_paragraph_geometries_roll_back_invalid_final_target() {
             assert_eq!(editor.undo(base), Err(DocumentError::HistoryUnavailable));
             assert_eq!(editor.redo(base), Err(DocumentError::HistoryUnavailable));
         }
+        // A table's paragraph takes its shape with the others, and keeps the table (12-20).
+        let stored = editor.encode_document(protected, format).unwrap();
+        let base = editor.open_document(&stored).unwrap();
+        let before_bytes = editor.encode_document(base, format).unwrap();
+        let desired = [first, second, third].map(|at| {
+            let mut geometry = editor.paragraph_geometry(base, at).unwrap();
+            geometry.margin_left += 200;
+            geometry
+        });
+        let tables = editor.page_layout(base, 0..1).unwrap().pages[0].tables.len();
+        let shaped = editor.set_contiguous_paragraph_geometries(base, first, &desired).unwrap();
+        assert_eq!([first, second, third].map(|at| editor.paragraph_geometry(shaped, at).unwrap()), desired);
+        assert_eq!(editor.page_layout(shaped, 0..1).unwrap().pages[0].tables.len(), tables);
+        let undone = editor.undo(shaped).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before_bytes);
     }
 }
 #[cfg(test)]

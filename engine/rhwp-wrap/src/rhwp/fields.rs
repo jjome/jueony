@@ -557,9 +557,12 @@ mod tests {
         let end = crate::TextRange { paragraph: anchor, bytes: text.len()..text.len() };
         document.apply(crate::DocumentEdit::ReplaceText { range: end, replacement: "입니다" }).unwrap();
         assert_eq!(document.paragraph_text(anchor).unwrap(), "이름: 끝입니다");
-        // Touching the field's place is still refused.
+        // Typing at the field's place fills it, and taking that out leaves it empty again.
         let at_field = crate::TextRange { paragraph: anchor, bytes: field_at.byte..field_at.byte };
-        assert!(document.apply(crate::DocumentEdit::ReplaceText { range: at_field, replacement: "x" }).is_err());
+        document.apply(crate::DocumentEdit::ReplaceText { range: at_field, replacement: "x" }).unwrap();
+        assert_eq!(document.body_fields().unwrap()[0].value, "x");
+        let typed = crate::TextRange { paragraph: anchor, bytes: field_at.byte..field_at.byte + 1 };
+        document.apply(crate::DocumentEdit::ReplaceText { range: typed, replacement: "" }).unwrap();
         let field = document.body_fields().unwrap().pop().unwrap();
         assert_eq!(field.range.bytes, field_at.byte..field_at.byte);
         assert_eq!(document.body_memos().unwrap().pop().unwrap().position, memo_at);

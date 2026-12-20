@@ -103,9 +103,12 @@ fn exercise(kind: ParagraphDecoration) {
         let container = unsupported.insert_table(reopened, caret, 2, 2).unwrap();
         let host = (0..4).map(|index| Paragraph { index, ..first }).find(|&paragraph|
             unsupported.tables(container, paragraph).is_ok_and(|tables| !tables.is_empty())).unwrap();
-        let protected = TextPosition { paragraph: host, byte: 0 };
-        assert!(matches!(ParagraphDecorationReview::prepare(&unsupported, container, protected, scope, format, kind, wanted),
-            Err(AgentEditError::ProtectedRange)));
+        // A table's paragraph is decorated as any other, and keeps its table (12-20).
+        let beside = TextPosition { paragraph: host, byte: 0 };
+        let review = ParagraphDecorationReview::prepare(&unsupported, container, beside, scope, format, kind, wanted).unwrap();
+        let decorated = review.approve().apply(&mut unsupported, container, beside, scope).unwrap();
+        assert_eq!(kind.read(&unsupported, decorated, host), Ok(Some(wanted)));
+        assert_eq!(unsupported.tables(decorated, host).unwrap().len(), 1);
 
         let late = prepare(&editor, initial);
         fs::write(&source, b"external replacement").unwrap();

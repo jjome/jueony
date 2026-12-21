@@ -61,3 +61,36 @@ fn resave_corpus() {
     std::fs::write(out.join("_refused.txt"), refused.join("\n")).unwrap();
     println!("written {written}, refused {}", refused.len());
 }
+
+/// The page count the engine lays each Hangul-made fixture out in, to set beside the count
+/// Hangul gives the same file (`hresave.ps1`'s pages_orig). Writes `<name>\t<pages>` lines.
+#[test]
+#[ignore = "writes engine page counts; set JUEONY_PAGE_COUNTS"]
+fn page_counts() {
+    let out = PathBuf::from(std::env::var("JUEONY_PAGE_COUNTS").expect("JUEONY_PAGE_COUNTS"));
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut paths = Vec::new();
+    for folder in ["apps/editor-native/tests/fixtures", "engine/rhwp-wrap/tests/fixtures"] {
+        documents(&repository.join(folder), &mut paths);
+    }
+    paths.sort();
+    let mut lines = Vec::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        if !hangul_made(path, &bytes) {
+            continue;
+        }
+        let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+        let stem = path.strip_prefix(&repository).unwrap_or(path).to_string_lossy().replace(['\\', '/'], "__");
+        let pages = std::panic::catch_unwind(|| {
+            open_document(&bytes).ok().and_then(|document| document.layout(rhwp_wrap::PageRange(0..1)).ok().map(|layout| layout.total_pages))
+        });
+        lines.push(match pages {
+            Ok(Some(pages)) => format!("{stem}.orig.{ext}\t{pages}"),
+            Ok(None) => format!("{stem}.orig.{ext}\t-"),
+            Err(_) => format!("{stem}.orig.{ext}\tPANIC"),
+        });
+    }
+    std::fs::write(&out, lines.join("\n")).unwrap();
+    println!("documents {}", lines.len());
+}

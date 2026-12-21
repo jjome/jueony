@@ -177,6 +177,8 @@ mod table_in_cell;
 mod new_table_cell_shapes_tests;
 #[cfg(test)]
 mod text_to_table_tests;
+#[cfg(test)]
+mod layout_parity_tests;
 mod ole_object;
 mod page_objects;
 mod inner_address;

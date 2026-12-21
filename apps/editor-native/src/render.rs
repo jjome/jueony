@@ -46,6 +46,7 @@ mod vertical_text;
 
 mod text_formats;
 use self::text_formats::TextFormats;
+pub(crate) use self::text_formats::measure_glyph_em;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod target_loss_test;

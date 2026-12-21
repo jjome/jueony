@@ -369,6 +369,9 @@ fn main() -> std::process::ExitCode {
     };
     // Copies made for 보내기 and recordings that earlier runs left behind.
     std::thread::spawn(send_documents::clean_left_behind);
+    // The engine lays out letters its width tables lack (Greek, Cyrillic, …) as wide as the page
+    // draws them, before any document is opened.
+    rhwp_wrap::set_glyph_measurer(render::measure_glyph_em);
     let ended = window::run(launch);
     send_documents::wait_for_letters();
     match ended {

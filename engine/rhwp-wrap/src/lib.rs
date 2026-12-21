@@ -22,6 +22,17 @@ pub use rhwp::presentation::{
     EFFECT_NAMES as PRESENTATION_EFFECT_NAMES, IMAGE_MODE_NAMES as PRESENTATION_IMAGE_MODES, PRESENTATION_SHOW_TIME,
 };
 
+/// How a host measures a letter the engine's width tables lack: the advance in its font, as a
+/// share of the font size.
+pub use ::rhwp::renderer::layout::GlyphMeasurer;
+
+/// Lets the host measure the letters the engine's width tables lack (Greek, Cyrillic, extended
+/// Latin…) with the font it draws them in, so the layout and the painting agree. Set once, before
+/// any document is laid out; later calls are ignored.
+pub fn set_glyph_measurer(measure: GlyphMeasurer) {
+    let _ = ::rhwp::renderer::layout::GLYPH_MEASURER.set(measure);
+}
+
 mod annotation_types;
 mod chart_draw;
 mod chart_part;

@@ -1,11 +1,41 @@
 use std::collections::VecDeque;
 
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_METRICS,
+    DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
 };
 use windows::core::{Interface, PCWSTR, Result, w};
+
+/// The engine's measurer for letters its width tables lack (`rhwp_wrap::set_glyph_measurer`):
+/// `c`'s advance in `family` as the page draws it — the system font collection, ko-KR, natural
+/// metrics — as a share of the font size. The engine then lays the letter out as wide as it is
+/// drawn, so the next letters do not run into it.
+pub(crate) fn measure_glyph_em(family: &str, bold: bool, italic: bool, c: char) -> Option<f64> {
+    thread_local! {
+        static FACTORY: Option<IDWriteFactory> = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok();
+    }
+    const SIZE: f32 = 100.0;
+    FACTORY.with(|factory| {
+        let factory = factory.as_ref()?;
+        let wide_family: Vec<u16> = family.encode_utf16().chain([0]).collect();
+        let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
+        let slant = if italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL };
+        let format = unsafe {
+            factory.CreateTextFormat(
+                PCWSTR(wide_family.as_ptr()), None::<&IDWriteFontCollection>, weight, slant,
+                DWRITE_FONT_STRETCH_NORMAL, SIZE, w!("ko-KR"),
+            )
+        }.ok()?;
+        let mut units = [0_u16; 2];
+        let text = c.encode_utf16(&mut units);
+        let layout = unsafe { factory.CreateTextLayout(text, &format, 100_000.0, 1_000.0) }.ok()?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics) }.ok()?;
+        Some(f64::from(metrics.widthIncludingTrailingWhitespace) / f64::from(SIZE))
+    })
+}
 
 /// An emoji's advance as a share of the font size: what Hangul 2024 gives it (12-22: 76 a line
 /// where "가" fits 58) and what the engine lays it out with (`HANGUL_EMOJI_EM` in the engine's
@@ -438,5 +468,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = unsafe { DestroyWindow(self.0) };
         }
+    }
+}
+
+#[cfg(test)]
+mod glyph_measure_tests {
+    use super::measure_glyph_em;
+
+    /// The engine lays out what this measures: a Cyrillic capital is wider than the half-width
+    /// guess the engine falls back to, and its bold no narrower.
+    #[test]
+    fn letters_outside_the_engine_tables_are_measured_as_drawn() {
+        // Malgun Gothic comes with Windows.
+        let zhe = measure_glyph_em("Malgun Gothic", false, false, 'Ж').expect("measured");
+        assert!(zhe > 0.6 && zhe < 1.2, "{zhe}");
+        let bold = measure_glyph_em("Malgun Gothic", true, false, 'Ж').expect("measured");
+        assert!(bold >= zhe, "{bold} {zhe}");
     }
 }

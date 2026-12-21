@@ -139,6 +139,19 @@ index 6c7003f..675114b 100644
      let places = column_places(paragraphs, &|_| false, page, styles, dpi);
      let before = |para: &Paragraph| styles.para_styles.get(para.para_shape_id as usize).map_or(0, |style| px_to_hwpunit(style.spacing_before, dpi));
      let first_of = |para: &Paragraph| para.line_segs.first().map(|line| line.vertical_pos);
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 5550b8f..a94b595 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4650,6 +4650,8 @@ pub(crate) use text_measurement::{
+ // 직접 검증한다 — pub 노출.
+ pub use text_measurement::forces_halfwidth_cjk_quote;
+ pub use text_measurement::{EmbeddedTextMeasurer, TextMeasurer};
++// [Jueony] 호스트가 메트릭 DB 에 없는 글자를 화면 글꼴로 재어 넣는 고리.
++pub use text_measurement::{GlyphMeasurer, GLYPH_MEASURER};
+ // [Task #826] map_pua_bullet_char 는 통합 테스트 (tests/issue_826.rs) 에서 직접 검증
+ // (PUA substitution 매핑 정합) — pub 노출.
+ pub(crate) use border_rendering::{
 diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
 index c87e796..377843c 100644
 --- a/src/renderer/layout/border_rendering.rs
@@ -445,7 +458,7 @@ index 463eecd..e6e2d19 100644
  
              // 셀 배경
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index b9b44b2..010cd12 100644
+index b9b44b2..cd1c0c0 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -1198,6 +1198,9 @@ fn kopub_char_width(primary_name: &str, c: char, font_size: f64) -> Option<f64>
@@ -458,7 +471,7 @@ index b9b44b2..010cd12 100644
      if is_cjk_char(c) || is_fullwidth_symbol(c) {
          // [#6389] KoPub돋움체 한글 전각은 872/1000em — 편람 kopub 오라클 PDF 의
          // 임베드 서브셋 CIDFont /W 직독(Light 601·Medium 319·Bold 283 글리프
-@@ -1799,6 +1802,13 @@ pub(crate) fn char_width_decision<'a>(
+@@ -1799,6 +1802,23 @@ pub(crate) fn char_width_decision<'a>(
                  embedded.metric,
                  embedded.character_match,
              )
@@ -469,13 +482,52 @@ index b9b44b2..010cd12 100644
 +                embedded.metric,
 +                embedded.character_match,
 +            )
++        } else if let Some(em) = (cluster_len[i] <= 1 && !c.is_whitespace() && !c.is_control())
++            .then(|| host_measured_em(&style.font_family, style.bold, style.italic, c))
++            .flatten()
++        {
++            (
++                font_size * em,
++                "hostMeasured",
++                embedded.metric,
++                embedded.character_match,
++            )
          } else {
              (
                  font_size * 0.5,
-@@ -2209,6 +2219,18 @@ fn is_dash_leader_run(chars: &[char], i: usize) -> bool {
+@@ -2209,6 +2229,47 @@ fn is_dash_leader_run(chars: &[char], i: usize) -> bool {
      false
  }
  
++/// [Jueony] 메트릭 DB 에 없는 글자(그리스·키릴·라틴 확장·조지아 문자 등)를 화면이 그리는 글꼴로
++/// 잰 전진폭(글자 크기에 대한 비율, em). 호스트가 한 번 설치하면 반각 추정(0.5em) 대신 이 값을
++/// 써서 배치와 화면이 맞는다 — 반각으로 재면 실제로 더 넓게 그려진 글자가 뒤 글자를 덮었다
++/// (12-22: "αβγδεζηθFirst" 의 θ 가 F 를 덮음). 한글 2024 도 같은 글꼴의 실제 폭을 쓴다(α 0.74·
++/// ж 0.84·Ж 0.97em). None 이면 반각 추정을 그대로 쓴다.
++pub type GlyphMeasurer = fn(family: &str, bold: bool, italic: bool, c: char) -> Option<f64>;
++pub static GLYPH_MEASURER: std::sync::OnceLock<GlyphMeasurer> = std::sync::OnceLock::new();
++
++/// [`GLYPH_MEASURER`] 의 값을 글꼴·굵기·기울임·글자마다 한 번만 묻는다.
++fn host_measured_em(family: &str, bold: bool, italic: bool, c: char) -> Option<f64> {
++    use std::collections::HashMap;
++    use std::sync::{Mutex, OnceLock};
++    type Key = (String, bool, bool, char);
++    static CACHE: OnceLock<Mutex<HashMap<Key, Option<f64>>>> = OnceLock::new();
++    let measure = GLYPH_MEASURER.get()?;
++    let cache = CACHE.get_or_init(Default::default);
++    let key = (family.to_owned(), bold, italic, c);
++    if let Some(found) = cache.lock().ok()?.get(&key).copied() {
++        return found;
++    }
++    let measured = measure(family, bold, italic, c).filter(|em| em.is_finite() && *em > 0.0 && *em < 4.0);
++    if let Ok(mut cache) = cache.lock() {
++        if cache.len() < 65_536 {
++            cache.insert(key, measured);
++        }
++    }
++    measured
++}
++
 +/// [Jueony] 그림 문자(이모지)의 전진폭. 한글 2024(12-22) 기본 문서에서 😀·🎉·👍·🧑·🙂 를
 +/// 100자씩 넣으면 모두 한 줄에 76자, "가"는 58자였다 — 58/76 = 0.763em 으로 반각(0.5)도
 +/// 전각(1.0)도 아니다. 화면(앱)은 이모지 글리프를 이 폭에 맞춰 줄여 그린다.

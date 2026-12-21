@@ -132,3 +132,23 @@ fn an_emoji_is_as_wide_as_hangul_makes_it() {
     let emoji = x("가🙂".len()) - x("가".len());
     assert!((emoji / syllable - 0.763).abs() < 0.03, "가 {syllable}, 🙂 {emoji}");
 }
+
+#[test]
+#[ignore = "prints the engine's advance of each probe letter, as a share of 가"]
+fn print_script_advances() {
+    let probes = ['A', 'α', 'Α', 'ж', 'Ж', 'À', 'é', 'ž', 'ẞ', 'ა', 'Ⅰ', '→'];
+    let mut line = String::from("가가");
+    for ch in probes { line.push(ch); line.push('가'); }
+    let mut document = new_document(NewDocument::default()).unwrap();
+    type_text(&mut document, &line);
+    let x = |byte| document.caret_rect(at(FIRST, byte)).unwrap().x;
+    let syllable = x("가가".len()) - x("가".len());
+    let mut report = Vec::new();
+    let mut byte = "가가".len();
+    for ch in probes {
+        let width = x(byte + ch.len_utf8()) - x(byte);
+        report.push(format!("{ch} U+{:04X} {:.3}", u32::from(ch), width / syllable));
+        byte += ch.len_utf8() + "가".len();
+    }
+    panic!("{}", report.join(" | "));
+}

@@ -83,3 +83,52 @@ fn invalid_positions_and_table_anchors_do_not_guess_caret_coordinates() {
     assert_on_first_page(&document, table);
     assert!(table.y > above.y);
 }
+
+/// A Hangul-made paragraph holding a floating picture and 앞🙂뒤-like text with an emoji: every
+/// letter boundary stands right of the one before it, so the end is after the last letter.
+#[test]
+fn letters_after_an_emoji_beside_a_floating_picture_keep_their_own_caret_places() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/editor-native/tests/fixtures/floating-png.hwpx");
+    let document = rhwp_wrap::open_document(&std::fs::read(path).unwrap()).unwrap();
+    let paragraph = (0..8)
+        .map(|paragraph| BodyParagraph { section: 0, paragraph })
+        .find(|&place| document.paragraph_text(place).is_ok_and(|text| text.chars().any(|ch| u32::from(ch) > 0xFFFF)))
+        .expect("a paragraph with an emoji");
+    let text = document.paragraph_text(paragraph).unwrap().to_owned();
+    let places: Vec<(usize, f64)> = text.char_indices().map(|(byte, _)| byte).chain([text.len()])
+        .map(|byte| (byte, document.caret_rect(at(paragraph, byte)).unwrap().x)).collect();
+    for pair in places.windows(2) {
+        assert!(pair[1].1 > pair[0].1 + 0.5, "{text:?}: {places:?}");
+    }
+}
+
+/// End on that line goes after its last letter, not before it.
+#[test]
+fn the_line_of_an_emoji_beside_a_floating_picture_ends_after_its_last_letter() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/editor-native/tests/fixtures/floating-png.hwpx");
+    let document = rhwp_wrap::open_document(&std::fs::read(path).unwrap()).unwrap();
+    let paragraph = (0..8)
+        .map(|paragraph| BodyParagraph { section: 0, paragraph })
+        .find(|&place| document.paragraph_text(place).is_ok_and(|text| text.chars().any(|ch| u32::from(ch) > 0xFFFF)))
+        .expect("a paragraph with an emoji");
+    let text = document.paragraph_text(paragraph).unwrap().to_owned();
+    let (lines, drawn) = document.visible_body_line_end(0, at(paragraph, 0)).expect("a visible line");
+    assert_eq!(lines, 0..text.len(), "{text:?}");
+    let end = document.caret_rect(at(paragraph, text.len())).unwrap();
+    let before_last = document.caret_rect(at(paragraph, text.len() - "뒤".len())).unwrap();
+    if let Some(drawn) = drawn {
+        assert!((drawn.x - end.x).abs() < 0.5, "drawn {drawn:?} end {end:?} before_last {before_last:?}");
+    }
+}
+
+/// An emoji takes 0.763 of a Hangul syllable's width, as Hangul 2024 lays it out (12-22: 76 emoji
+/// a line where 58 syllables fit), not half of it.
+#[test]
+fn an_emoji_is_as_wide_as_hangul_makes_it() {
+    let mut document = new_document(NewDocument::default()).unwrap();
+    type_text(&mut document, "가🙂가");
+    let x = |byte| document.caret_rect(at(FIRST, byte)).unwrap().x;
+    let syllable = x("가".len()) - x(0);
+    let emoji = x("가🙂".len()) - x("가".len());
+    assert!((emoji / syllable - 0.763).abs() < 0.03, "가 {syllable}, 🙂 {emoji}");
+}

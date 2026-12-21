@@ -1,10 +1,41 @@
 use std::collections::VecDeque;
 
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_HIT_TEST_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP,
     IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
 };
 use windows::core::{Interface, PCWSTR, Result, w};
+
+/// An emoji's advance as a share of the font size: what Hangul 2024 gives it (12-22: 76 a line
+/// where "가" fits 58) and what the engine lays it out with (`HANGUL_EMOJI_EM` in the engine's
+/// text_measurement.rs). The emoji font is wider, so each emoji is drawn at the size that fits.
+const EMOJI_EM: f32 = 0.763;
+
+/// The engine's emoji range (`is_pictographic_emoji`): U+1F300 to U+1FAFF.
+fn is_pictographic_emoji(c: char) -> bool {
+    ('\u{1F300}'..='\u{1FAFF}').contains(&c)
+}
+
+/// Draws every emoji of `wide` at the size whose advance is the engine's, so the letters after it
+/// stand where the engine put them and the caret and the selection meet them.
+fn fit_emoji(layout: &IDWriteTextLayout, wide: &[u16], size: f32) -> Result<()> {
+    let mut at = 0_u32;
+    for decoded in char::decode_utf16(wide.iter().copied()) {
+        let units = decoded.as_ref().map_or(1, |c| c.len_utf16() as u32);
+        if decoded.is_ok_and(is_pictographic_emoji) {
+            let mut metrics = [DWRITE_HIT_TEST_METRICS::default(); 2];
+            let mut count = 0;
+            let hit = unsafe { layout.HitTestTextRange(at, units, 0.0, 0.0, Some(&mut metrics), &mut count) };
+            if hit.is_ok() && count == 1 && metrics[0].width > 0.0 {
+                let fitted = size * (EMOJI_EM * size) / metrics[0].width;
+                unsafe { layout.SetFontSize(fitted, DWRITE_TEXT_RANGE { startPosition: at, length: units })? };
+            }
+        }
+        at += units;
+    }
+    Ok(())
+}
 
 const MAX_FORMATS: usize = 64;
 const MAX_CACHED_FAMILY_BYTES: usize = 512;
@@ -108,6 +139,7 @@ impl TextFormats {
         }
         let wide: Vec<_> = text.encode_utf16().collect();
         let layout = self.layout(&wide, family, size, (weight, slant), (width, height))?;
+        fit_emoji(&layout, &wide, size)?;
         if underline && !wide.is_empty() {
             unsafe { layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })? };
         }

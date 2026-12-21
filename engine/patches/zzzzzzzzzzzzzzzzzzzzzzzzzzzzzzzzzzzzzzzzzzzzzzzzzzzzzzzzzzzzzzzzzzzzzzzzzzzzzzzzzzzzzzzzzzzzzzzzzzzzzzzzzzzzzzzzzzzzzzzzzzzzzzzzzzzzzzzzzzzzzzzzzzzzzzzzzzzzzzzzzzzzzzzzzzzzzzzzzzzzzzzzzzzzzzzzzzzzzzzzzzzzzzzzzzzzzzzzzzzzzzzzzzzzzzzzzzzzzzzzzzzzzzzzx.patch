@@ -1,0 +1,1021 @@
+diff --git a/crates/rhwp-ooxml-chart/src/draw.rs b/crates/rhwp-ooxml-chart/src/draw.rs
+index ba7cbc4..707a6b7 100644
+--- a/crates/rhwp-ooxml-chart/src/draw.rs
++++ b/crates/rhwp-ooxml-chart/src/draw.rs
+@@ -18,8 +18,15 @@ fn hex([r, g, b]: Rgb) -> String {
+     color_hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+ }
+ 
++/// Asked first for every chart: the program around the engine draws the ones it knows better.
++pub type Painter = fn(&[u8], f64, f64, f64, f64) -> Option<String>;
++pub static PAINTER: std::sync::OnceLock<Painter> = std::sync::OnceLock::new();
++
+ /// Draws the part when it has anything the older renderer does not draw.
+ pub fn styled(xml: &[u8], x: f64, y: f64, w: f64, h: f64) -> Option<String> {
++    if let Some(svg) = PAINTER.get().and_then(|paint| paint(xml, x, y, w, h)) {
++        return Some(svg);
++    }
+     let spec = ChartSpec::read(xml)?;
+     (spec.valid() && needs_this(&spec)).then(|| draw(&spec, x, y, w, h))
+ }
+diff --git a/src/document_core/commands/object_ops/inner_object.rs b/src/document_core/commands/object_ops/inner_object.rs
+index af18a99..d57eb43 100644
+--- a/src/document_core/commands/object_ops/inner_object.rs
++++ b/src/document_core/commands/object_ops/inner_object.rs
+@@ -120,6 +120,8 @@ impl DocumentCore {
+         let paragraph = paragraphs.get_mut(inner).ok_or_else(|| missing("문단"))?;
+         if let Some(width) = paragraph.line_segs.first().map(|seg| seg.segment_width).filter(|width| *width > 0) {
+             reflow_line_segs(paragraph, ParagraphBox::content_width_px(hwpunit_to_px(width, dpi), dpi), &styles, dpi);
++            // [Jueony] 세로쓰기 구역의 본문이 아니라 칸·글상자의 문단이다.
++            let _upright = crate::renderer::vertical_writing::UprightBody::start();
+             recalculate_section_vpos(paragraphs, inner, None, None, &styles, dpi, hwp3);
+         }
+         self.mark_section_dirty(section);
+diff --git a/src/document_core/queries/vertical_pages.rs b/src/document_core/queries/vertical_pages.rs
+index 9b7868a..6369a2c 100644
+--- a/src/document_core/queries/vertical_pages.rs
++++ b/src/document_core/queries/vertical_pages.rs
+@@ -310,7 +310,7 @@ impl DocumentCore {
+         let common = &mut flowing.common;
+         // The first part starts as far down its line as the table does.
+         let down = if part == 0 {
+-            crate::renderer::hwpunit_to_px((common.vertical_offset as i32).max(0), self.dpi)
++            crate::renderer::hwpunit_to_px(vertical_writing::down_the_column(common), self.dpi)
+         } else {
+             0.0
+         };
+@@ -322,6 +322,7 @@ impl DocumentCore {
+         common.horz_rel_to = crate::model::shape::HorzRelTo::Column;
+         common.horz_align = crate::model::shape::HorzAlign::Left;
+         common.horizontal_offset = 0;
++        flowing.attr &= !1;
+         let mut paragraphs = vec![Paragraph::default(); source.len()];
+         let shown = &mut paragraphs[paragraph];
+         shown.controls = host.controls.clone();
+diff --git a/src/document_core/track_changes.rs b/src/document_core/track_changes.rs
+index b21214c..d6e9dfb 100644
+--- a/src/document_core/track_changes.rs
++++ b/src/document_core/track_changes.rs
+@@ -810,7 +810,7 @@ impl Work {
+                             if own {
+                                 self.resize_lines(host, [one, other]);
+                             }
+-                            now = settle_host(Arc::make_mut(&mut self.objects), host);
++                            now = settle_host(Arc::<Vec<ObjectChange>>::make_mut(&mut self.objects), host);
+                         }
+                     }
+                     None => {
+@@ -1016,7 +1016,7 @@ impl Work {
+                 first = Some(before);
+             }
+         }
+-        let host = if host == 0 { 0 } else { settle_host(Arc::make_mut(&mut self.objects), host) };
++        let host = if host == 0 { 0 } else { settle_host(Arc::<Vec<ObjectChange>>::make_mut(&mut self.objects), host) };
+         let id = self.add(CHAR_SHAPE, shape, shape);
+         self.keep_object(host, ObjectChange {
+             id, host: id, what: ObjectWhat::Frame { before: first.unwrap_or_else(|| Box::new(bare_object(before))) },
+diff --git a/src/model/track_object.rs b/src/model/track_object.rs
+index 3860661..220fee6 100644
+--- a/src/model/track_object.rs
++++ b/src/model/track_object.rs
+@@ -137,6 +137,7 @@ impl ObjectChange {
+                 *tracks = moved;
+                 !tracks.is_empty()
+             }
++            ObjectWhat::Inserted { .. } => true,
+             ObjectWhat::Deleted { rows, at: gap, .. } if *rows == edit.rows() => {
+                 let was = *gap;
+                 *gap = match edit {
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 9542190..69b53b6 100644
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -5754,6 +5754,14 @@ pub(crate) fn recalculate_section_vpos_with_origin(
+     if paragraphs.is_empty() || start_para >= paragraphs.len() {
+         return;
+     }
++    // [Jueony] 세로쓰기 구역: 자리 차지 개체는 흐름에서 높이가 아니라 폭만큼 차지한다.
++    if origin_context.is_none() && crate::renderer::vertical_writing::body_writing() != 0 {
++        return crate::renderer::vertical_writing::turned_body(paragraphs, |paragraphs| {
++            recalculate_section_vpos_with_origin(
++                paragraphs, start_para, ignore_reset_range, start_stored_end, styles, dpi, is_hwp3_variant, None,
++            )
++        });
++    }
+ 
+     // 문단 경계 gap (HWPUNIT) = 앞 문단 spacing_after + 뒤 문단 spacing_before.
+     // recalculate_cell_paragraph_vpos 의 boundary_gaps 와 동일 산식.
+diff --git a/src/renderer/composer/square_wrap.rs b/src/renderer/composer/square_wrap.rs
+index 6c7003f..675114b 100644
+--- a/src/renderer/composer/square_wrap.rs
++++ b/src/renderer/composer/square_wrap.rs
+@@ -424,6 +424,18 @@ pub(crate) fn wrap_paragraphs_around_square_floats(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) -> Vec<usize> {
++    // [Jueony] 세로쓰기 구역: 개체는 눕힌 쪽에서의 폭과 높이로 줄을 밀어낸다.
++    if crate::renderer::vertical_writing::body_writing() != 0 {
++        let changed = crate::renderer::vertical_writing::turned_body(paragraphs, |paragraphs| {
++            wrap_paragraphs_around_square_floats(paragraphs, relaid, page, styles, dpi)
++        });
++        for &index in &changed {
++            for line in &mut paragraphs[index].line_segs {
++                line.baseline_distance = line.line_height / 2;
++            }
++        }
++        return changed;
++    }
+     let minimum = if styles.layout_switches.narrow_wrap_pieces { WORD_MINIMUM_PIECE_HU } else { 1_440 };
+     let needs_both = styles.layout_switches.overlap_needs_both;
+     let places = column_places(paragraphs, relaid, page, styles, dpi);
+@@ -559,6 +571,10 @@ pub(crate) fn settle_paragraphs_below_pushed_tables(
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) {
++    // [Jueony] 세로쓰기 구역의 표는 폭과 높이가 바뀌어 흐르므로 여기서 재지 않는다.
++    if crate::renderer::vertical_writing::body_writing() != 0 {
++        return;
++    }
+     let places = column_places(paragraphs, &|_| false, page, styles, dpi);
+     let before = |para: &Paragraph| styles.para_styles.get(para.para_shape_id as usize).map_or(0, |style| px_to_hwpunit(style.spacing_before, dpi));
+     let first_of = |para: &Paragraph| para.line_segs.first().map(|line| line.vertical_pos);
+diff --git a/src/renderer/layout/border_rendering.rs b/src/renderer/layout/border_rendering.rs
+index c87e796..377843c 100644
+--- a/src/renderer/layout/border_rendering.rs
++++ b/src/renderer/layout/border_rendering.rs
+@@ -1387,12 +1387,11 @@ fn border_line_type_to_dash(lt: BorderLineType) -> Option<StrokeDash> {
+ 
+ /// 셀 대각선 렌더링
+ /// HWP BorderFill.attr 비트:
+-///   bit 2~4: Slash(`/`) 대각선 모양
+-///     000=none, 그 외=slash
+-///   bit 5~7: BackSlash(`\`) 대각선 모양
+-///     000=none, 그 외=backslash
+-///   bit 8~9: Slash 대각선 꺾은선
+-///   bit 10: BackSlash 대각선 꺾은선
++///   bit 2~4: Slash(`/`) 대각선 모양 (bit 2 아래쪽, 3 가운데, 4 위쪽)
++///   bit 5~7: BackSlash(`\`) 대각선 모양 (같은 차례)
++///   bit 8: Slash 꺾은선, bit 9: BackSlash 꺾은선
++///   bit 10: BackSlash 꺾은선(예전 Jueony 가 쓴 자리)
++///   bit 11: Slash 부채꼴을 반대 모서리에서, bit 12: BackSlash 부채꼴을 반대 모서리에서
+ ///   bit 13: 중심선
+ pub(crate) fn render_cell_diagonal(
+     tree: &mut PageLayoutContext,
+@@ -1401,13 +1400,84 @@ pub(crate) fn render_cell_diagonal(
+     cell_y: f64,
+     cell_w: f64,
+     cell_h: f64,
++) -> Vec<RenderNode> {
++    render_cell_diagonal_fan(tree, border_style, cell_x, cell_y, cell_w, cell_h, &DiagonalEnds::default())
++}
++
++/// [Jueony] 부채꼴 대각선이 닿는 셀 테두리 위의 자리: 위·아래 테두리의 x, 왼쪽·오른쪽 테두리의 y.
++///
++/// 한글 2024 (12-21 실측): 부채꼴의 곁줄은 셀의 가운데로 가지 않고, 이웃한 셀들이 나뉘는 자리마다
++/// 하나씩 간다. 그래서 합친 셀에만 곁줄이 생기고, 나뉘지 않은 셀이나 표의 가장자리, 여러 셀에
++/// 걸친 테두리(`cellzone`)에는 가운데 대각선만 남는다.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub(crate) struct DiagonalEnds {
++    pub top: Vec<f64>,
++    pub bottom: Vec<f64>,
++    pub left: Vec<f64>,
++    pub right: Vec<f64>,
++}
++
++impl DiagonalEnds {
++    /// `x_at(row, col)` 은 그 행에서 열이 시작하는 x, `y_at(row, col)` 은 그 열에서 행이 시작하는 y.
++    pub(crate) fn of_cell(
++        table: &Table,
++        cell: &Cell,
++        border_style: &ResolvedBorderStyle,
++        x_at: impl Fn(usize, usize) -> Option<f64>,
++        y_at: impl Fn(usize, usize) -> Option<f64>,
++    ) -> Self {
++        let mut ends = Self::default();
++        let fan = border_style.diagonal_attr & ((0b101 << 2) | (0b101 << 5)) != 0;
++        if !fan || (cell.col_span <= 1 && cell.row_span <= 1) {
++            return ends;
++        }
++        let span = |start: u16, count: u16| (usize::from(start), usize::from(start) + usize::from(count.max(1)));
++        let (row, end_row) = span(cell.row, cell.row_span);
++        let (col, end_col) = span(cell.col, cell.col_span);
++        let inside = |at: usize, start: usize, end: usize| start < at && at < end;
++        for other in &table.cells {
++            let (other_row, other_end_row) = span(other.row, other.row_span);
++            let (other_col, other_end_col) = span(other.col, other.col_span);
++            if inside(other_col, col, end_col) {
++                if other_end_row == row {
++                    ends.top.extend(x_at(row, other_col));
++                } else if other_row == end_row {
++                    ends.bottom.extend(x_at(end_row, other_col));
++                }
++            }
++            if inside(other_row, row, end_row) {
++                if other_end_col == col {
++                    ends.left.extend(y_at(other_row, other_col));
++                } else if other_col == end_col {
++                    ends.right.extend(y_at(other_row, other_col));
++                }
++            }
++        }
++        ends
++    }
++}
++
++/// [Jueony] `render_cell_diagonal` 에 부채꼴의 곁줄을 `ends` 까지 더한 것. 곁줄은 ＼ 대각선이면
++/// 왼쪽 위(반대면 오른쪽 아래), ／ 대각선이면 오른쪽 위(반대면 왼쪽 아래) 모서리에서 나온다.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn render_cell_diagonal_fan(
++    tree: &mut PageLayoutContext,
++    border_style: &ResolvedBorderStyle,
++    cell_x: f64,
++    cell_y: f64,
++    cell_w: f64,
++    cell_h: f64,
++    ends: &DiagonalEnds,
+ ) -> Vec<RenderNode> {
+     let attr = border_style.diagonal_attr;
+     let slash_bits = (attr >> 2) & 0x07;
+     let backslash_bits = (attr >> 5) & 0x07;
+-    let slash_crooked = (attr >> 8) & 0x03;
+-    let backslash_crooked = (attr >> 10) & 0x01;
+     let center_line = border_style.center_line;
++    // [Jueony] 한글 2024: bit 8 은 ／, bit 9 는 ＼ 의 꺾은선 (12-21, HWPX `slash@Crooked` 1·2·3).
++    // 꺾은선은 모서리에서 60° 로 가운데 높이까지 간 뒤 수평으로 가고, 그럴 폭이 없으면 곧은 선이다.
++    let bend = cell_h / 2.0 / 3.0_f64.sqrt();
++    let slash_crooked = attr & (1 << 8) != 0 && bend * 2.0 < cell_w;
++    let backslash_crooked = attr & (0b11 << 9) != 0 && bend * 2.0 < cell_w;
+ 
+     if slash_bits == 0 && backslash_bits == 0 && center_line == CenterLine::None {
+         return vec![];
+@@ -1452,11 +1522,12 @@ pub(crate) fn render_cell_diagonal(
+         CenterLine::None => {}
+     }
+ 
+-    if slash_bits != 0 {
+-        if slash_crooked != 0 {
++    // [Jueony] 가운데 비트가 없는 모양은 한글 2024 도 가운데 대각선을 긋지 않는다 (12-21).
++    if slash_bits & 0b010 != 0 {
++        if slash_crooked {
+             let p1 = (x1, y2);
+-            let p2 = (cell_x + cell_w * 0.4, cy);
+-            let p3 = (cell_x + cell_w * 0.6, cy);
++            let p2 = (cell_x + bend, cy);
++            let p3 = (x2 - bend, cy);
+             let p4 = (x2, y1);
+             nodes.extend(create_crooked_diagonal_line_nodes(
+                 tree,
+@@ -1472,12 +1543,11 @@ pub(crate) fn render_cell_diagonal(
+         }
+     }
+ 
+-    if backslash_bits != 0 {
+-        let use_crooked = backslash_crooked != 0 || (slash_bits == 0 && slash_crooked != 0);
+-        if use_crooked {
++    if backslash_bits & 0b010 != 0 {
++        if backslash_crooked {
+             let p1 = (x1, y1);
+-            let p2 = (cell_x + cell_w * 0.4, cy);
+-            let p3 = (cell_x + cell_w * 0.6, cy);
++            let p2 = (cell_x + bend, cy);
++            let p3 = (x2 - bend, cy);
+             let p4 = (x2, y2);
+             nodes.extend(create_crooked_diagonal_line_nodes(
+                 tree,
+@@ -1493,6 +1563,34 @@ pub(crate) fn render_cell_diagonal(
+         }
+     }
+ 
++    // [Jueony] 부채꼴의 곁줄.
++    let mut fan = |bits: u16, counter: bool, down: bool| {
++        let mut from = |x: f64, y: f64, to: Vec<(f64, f64)>| {
++            for (end_x, end_y) in to {
++                if end_x < x1 - 0.5 || end_x > x2 + 0.5 || end_y < y1 - 0.5 || end_y > y2 + 0.5 {
++                    continue;
++                }
++                nodes.extend(create_diagonal_line_nodes(tree, line_type, color, diag.width, x, y, end_x, end_y));
++            }
++        };
++        let level = |points: &[f64], y: f64| points.iter().map(|&x| (x, y)).collect::<Vec<_>>();
++        let upright = |points: &[f64], x: f64| points.iter().map(|&y| (x, y)).collect::<Vec<_>>();
++        // The corner the lines leave: the upper one, or with `counter` the lower one across from it.
++        let left = down != counter;
++        let x = if left { x1 } else { x2 };
++        let y = if counter { y2 } else { y1 };
++        if bits & 0b001 != 0 {
++            from(x, y, if counter { level(&ends.top, y1) } else { level(&ends.bottom, y2) });
++        }
++        if bits & 0b100 != 0 {
++            from(x, y, if left { upright(&ends.right, x2) } else { upright(&ends.left, x1) });
++        }
++    };
++    if center_line == CenterLine::None {
++        fan(slash_bits, attr & (1 << 11) != 0, false);
++        fan(backslash_bits, attr & (1 << 12) != 0, true);
++    }
++
+     nodes
+ }
+ 
+@@ -1709,6 +1807,33 @@ mod tests {
+         );
+     }
+ 
++    /// 한글 2024 (12-21): 3×3 으로 합친 셀의 부채꼴은 아래 셀·오른쪽 셀이 나뉘는 자리로 간다.
++    #[test]
++    fn fans_reach_where_the_cells_beside_a_merged_one_are_divided() {
++        let cell = |row: u16, col: u16, row_span: u16, col_span: u16| Cell { row, col, row_span, col_span, ..Default::default() };
++        let mut table = Table { row_count: 3, col_count: 3, ..Default::default() };
++        table.cells = vec![cell(0, 0, 2, 2), cell(0, 2, 1, 1), cell(1, 2, 1, 1), cell(2, 0, 1, 1), cell(2, 1, 1, 1), cell(2, 2, 1, 1)];
++        let x_at = |_: usize, col: usize| Some([10.0, 40.0, 110.0][col]);
++        let y_at = |row: usize, _: usize| Some([20.0, 30.0, 60.0][row]);
++        let lines = |attr: u16| {
++            let style = diagonal_style(attr);
++            let ends = DiagonalEnds::of_cell(&table, &table.cells[0], &style, x_at, y_at);
++            let mut tree = PageLayoutContext::new(0, 200.0, 100.0);
++            render_cell_diagonal_fan(&mut tree, &style, 10.0, 20.0, 100.0, 40.0, &ends).iter()
++                .map(|node| { let line = line_node(node); (line.x1, line.y1, line.x2, line.y2) }).collect::<Vec<_>>()
++        };
++        let down = (10.0, 20.0, 110.0, 60.0);
++        let up = (10.0, 60.0, 110.0, 20.0);
++        assert_eq!(lines(0b010 << 5), [down]);
++        assert_eq!(lines(0b011 << 5), [down, (10.0, 20.0, 40.0, 60.0)]);
++        assert_eq!(lines(0b110 << 5), [down, (10.0, 20.0, 110.0, 30.0)]);
++        assert_eq!(lines(0b111 << 5), [down, (10.0, 20.0, 40.0, 60.0), (10.0, 20.0, 110.0, 30.0)]);
++        // From the other corner it goes to the cells above and to the left: there are none here.
++        assert_eq!(lines((0b111 << 5) | (1 << 12)), [down]);
++        assert_eq!(lines(0b111 << 2), [up, (110.0, 20.0, 40.0, 60.0)]);
++        assert_eq!(lines((0b111 << 2) | (1 << 11)), [up, (10.0, 60.0, 110.0, 30.0)]);
++    }
++
+     #[test]
+     fn render_slash_crooked_with_backslash_as_bent_backslash() {
+         let mut tree = PageLayoutContext::new(0, 200.0, 100.0);
+@@ -1722,20 +1847,21 @@ mod tests {
+         );
+ 
+         assert_eq!(nodes.len(), 3);
++        let bend = 20.0 / 3.0_f64.sqrt();
+         let first = line_node(&nodes[0]);
+         let middle = line_node(&nodes[1]);
+         let last = line_node(&nodes[2]);
+         assert_eq!(
+             (first.x1, first.y1, first.x2, first.y2),
+-            (10.0, 20.0, 50.0, 40.0)
++            (10.0, 20.0, 10.0 + bend, 40.0)
+         );
+         assert_eq!(
+             (middle.x1, middle.y1, middle.x2, middle.y2),
+-            (50.0, 40.0, 70.0, 40.0)
++            (10.0 + bend, 40.0, 110.0 - bend, 40.0)
+         );
+         assert_eq!(
+             (last.x1, last.y1, last.x2, last.y2),
+-            (70.0, 40.0, 110.0, 60.0)
++            (110.0 - bend, 40.0, 110.0, 60.0)
+         );
+     }
+ 
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 62a2cfa..39f9246 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -272,7 +272,7 @@ use super::super::{hwpunit_to_px, ShapeStyle};
+ use super::border_rendering::{
+     apply_cellzone_border_fill, apply_table_outer_border_fill, build_row_col_x,
+     collect_cell_borders, create_border_line_nodes, mark_cell_span_interior_covered,
+-    render_cell_diagonal, render_edge_borders, render_transparent_borders,
++    render_cell_diagonal, render_cell_diagonal_fan, render_edge_borders, render_transparent_borders, DiagonalEnds,
+ };
+ use super::text_measurement::{estimate_text_width, resolved_to_text_style};
+ use super::utils::find_bin_data_bytes;
+@@ -9292,8 +9292,18 @@ impl LayoutEngine {
+             );
+             if let Some(bs) = border_style {
+                 if !suppress_cell_diagonal || border_style_has_center_line_only(bs) {
+-                    table_node.children.extend(render_cell_diagonal(
+-                        tree, bs, cell_x, cell_y, cell_w, cell_h,
++                    let ends = DiagonalEnds::of_cell(
++                        table,
++                        cell,
++                        bs,
++                        |row, col| Some(table_x + row_col_x.get(row).or(row_col_x.last())?.get(col)?),
++                        |row, col| {
++                            let column = independent_col_row_y.and_then(|col_y| col_y.get(col));
++                            Some(table_y + column.map_or(row_y.get(row), |ys| ys.get(row))?)
++                        },
++                    );
++                    table_node.children.extend(render_cell_diagonal_fan(
++                        tree, bs, cell_x, cell_y, cell_w, cell_h, &ends,
+                     ));
+                 }
+             }
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 463eecd..e6e2d19 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -14,7 +14,7 @@ use super::super::render_tree::*;
+ use super::super::style_resolver::ResolvedStyleSet;
+ use super::super::{hwpunit_to_px, px_to_hwpunit};
+ use super::border_rendering::{
+-    build_row_col_x, collect_cell_borders, mark_cell_span_interior_covered, render_cell_diagonal,
++    build_row_col_x, collect_cell_borders, mark_cell_span_interior_covered, render_cell_diagonal_fan, DiagonalEnds,
+     render_edge_borders, render_transparent_borders,
+ };
+ use super::table_layout::{
+@@ -1320,7 +1320,19 @@ impl LayoutEngine {
+                         && partial_cell_has_complete_rows(cell, render_rows)
+                         && !partial_cell_intersects_diagonal_zone(cell, table, styles)
+                 })
+-                .map(|bs| render_cell_diagonal(tree, bs, cell_x, cell_y, cell_w, cell_h))
++                .map(|bs| {
++                    let ends = DiagonalEnds::of_cell(
++                        table,
++                        cell,
++                        bs,
++                        |row, col| Some(table_x + row_col_x.get(row).or(row_col_x.last())?.get(col)?),
++                        |row, _| {
++                            let at = render_rows.iter().position(|shown| *shown == row)?;
++                            Some(table_y + render_row_y.get(at)?)
++                        },
++                    );
++                    render_cell_diagonal_fan(tree, bs, cell_x, cell_y, cell_w, cell_h, &ends)
++                })
+                 .unwrap_or_default();
+ 
+             // 셀 배경
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index b9b44b2..010cd12 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1198,6 +1198,9 @@ fn kopub_char_width(primary_name: &str, c: char, font_size: f64) -> Option<f64>
+     if is_narrow_punctuation(c) {
+         return Some(quantize_hwp_px(font_size * 0.3));
+     }
++    if is_pictographic_emoji(c) {
++        return Some(quantize_hwp_px(font_size * HANGUL_EMOJI_EM));
++    }
+     if is_cjk_char(c) || is_fullwidth_symbol(c) {
+         // [#6389] KoPub돋움체 한글 전각은 872/1000em — 편람 kopub 오라클 PDF 의
+         // 임베드 서브셋 CIDFont /W 직독(Light 601·Medium 319·Bold 283 글리프
+@@ -1799,6 +1802,13 @@ pub(crate) fn char_width_decision<'a>(
+                 embedded.metric,
+                 embedded.character_match,
+             )
++        } else if is_pictographic_emoji(c) {
++            (
++                font_size * HANGUL_EMOJI_EM,
++                "heuristicEmoji",
++                embedded.metric,
++                embedded.character_match,
++            )
+         } else {
+             (
+                 font_size * 0.5,
+@@ -2209,6 +2219,18 @@ fn is_dash_leader_run(chars: &[char], i: usize) -> bool {
+     false
+ }
+ 
++/// [Jueony] 그림 문자(이모지)의 전진폭. 한글 2024(12-22) 기본 문서에서 😀·🎉·👍·🧑·🙂 를
++/// 100자씩 넣으면 모두 한 줄에 76자, "가"는 58자였다 — 58/76 = 0.763em 으로 반각(0.5)도
++/// 전각(1.0)도 아니다. 화면(앱)은 이모지 글리프를 이 폭에 맞춰 줄여 그린다.
++pub const HANGUL_EMOJI_EM: f64 = 0.763;
++
++/// 위 폭을 쓰는 그림 문자: Misc Symbols and Pictographs 부터 Symbols and Pictographs
++/// Extended-A 까지(U+1F300–1FAFF). 국기용 지역 표시 기호(U+1F1E6–1F1FF)는 한글에서
++/// 0.31em 으로 따로 재여 넣지 않는다.
++pub fn is_pictographic_emoji(c: char) -> bool {
++    ('\u{1F300}'..='\u{1FAFF}').contains(&c)
++}
++
+ /// 한컴이 전각으로 처리하는 기호 (메트릭 폴백 시 font_size 사용)
+ fn is_fullwidth_symbol(c: char) -> bool {
+     matches!(c,
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index d61d91e..23e8251 100644
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -4261,6 +4261,11 @@ impl TypesetEngine {
+         paragraphs_all: &[Paragraph],
+         composed_all: &[ComposedParagraph],
+     ) {
++        // [Jueony] 세로쓰기 구역에서 줄보다 길어 나눈 표는 앞 글, 조각들, 뒤 글 차례로 놓는다.
++        if let Some((control, inline)) = crate::renderer::vertical_writing::divided_stand_in(para) {
++            self.typeset_divided_upright_table(st, para_idx, para, control, inline, composed, styles);
++            return;
++        }
+         controls::paragraph_flow::place(
+             self,
+             st,
+@@ -4277,6 +4282,112 @@ impl TypesetEngine {
+         );
+     }
+ 
++    /// [Jueony] 세로쓰기 구역의 나눈 표(`vertical_writing::divided_stand_in`)를 품은 문단. 조각마다
++    /// 표의 폭만큼 흐름을 차지하고, 남은 자리에 들어가는 조각까지 이 쪽(단)에 둔 뒤 다음 쪽에서
++    /// 잇는다. 글자처럼 취급한 표는 그 줄 앞뒤의 글 사이에, 자리 차지 표는 글 앞에 선다.
++    #[allow(clippy::too_many_arguments)]
++    fn typeset_divided_upright_table(
++        &self,
++        st: &mut TypesetState,
++        para_idx: usize,
++        para: &Paragraph,
++        control: usize,
++        inline: bool,
++        composed: Option<&ComposedParagraph>,
++        styles: &ResolvedStyleSet,
++    ) {
++        let Some(Control::Table(table)) = para.controls.get(control) else {
++            return;
++        };
++        let column_width = st.prepare_table_paragraph_column();
++        let fmt = self.format_paragraph(para, composed, styles, Some(column_width));
++        st.ensure_page();
++        let lines = fmt.line_heights.len();
++        let (before, after) = if !para_has_visible_text(para) {
++            (0, lines)
++        } else if inline {
++            let line = crate::renderer::vertical_writing::line_of_control(para, control).unwrap_or(0).min(lines);
++            let kept = crate::renderer::vertical_writing::line_has_letters(para, line);
++            (line, (line + usize::from(!kept)).min(lines))
++        } else {
++            (0, 0)
++        };
++        self.typeset_lines_beside_divided_table(st, para_idx, &fmt, 0..before);
++        // 아래에서 글을 따로 놓으므로 조각을 그릴 때 호스트 글을 다시 그리지 않는다.
++        st.mark_pre_emitted_host(para_idx);
++        let part = table.cells.first().map_or(0, |cell| cell.height as i32);
++        let part = hwpunit_to_px(part, self.dpi).max(1.0);
++        let margins = hwpunit_to_px(i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom), self.dpi);
++        let rows = usize::from(table.row_count);
++        let mut row = 0;
++        let mut fresh = st.current_items.is_empty();
++        while row < rows {
++            let room = st.available_height() - st.current_height - margins + 0.5;
++            let fitting = (room / part).floor().max(0.0) as usize;
++            if fitting == 0 && !fresh {
++                st.advance_column_or_new_page();
++                fresh = true;
++                continue;
++            }
++            let end = (row + fitting.max(1)).min(rows);
++            st.append_item(PageItem::PartialTable {
++                para_index: para_idx,
++                control_index: control,
++                start_row: row,
++                end_row: end,
++                is_continuation: row > 0,
++                start_cut: Vec::new(),
++                end_cut: Vec::new(),
++                is_block_split: false,
++                start_cut_is_block: false,
++                row_cursor_is_nested: false,
++                end_row_height_override: None,
++                start_row_height_override: None,
++            });
++            st.advance_flow_by(margins + part * (end - row) as f64);
++            row = end;
++            fresh = false;
++        }
++        self.typeset_lines_beside_divided_table(st, para_idx, &fmt, after..lines);
++    }
++
++    /// [Jueony] 나눈 표 앞이나 뒤의 줄들을 남은 자리에 맞춰 놓는다.
++    fn typeset_lines_beside_divided_table(
++        &self,
++        st: &mut TypesetState,
++        para_idx: usize,
++        fmt: &FormattedParagraph,
++        lines: std::ops::Range<usize>,
++    ) {
++        let mut start = lines.start;
++        let mut fresh = st.current_items.is_empty();
++        while start < lines.end {
++            let mut end = start;
++            let mut height = 0.0;
++            while end < lines.end {
++                let fits = st.current_height + height + fmt.line_heights[end] <= st.available_height() + 0.5;
++                if !fits && !(fresh && end == start) {
++                    break;
++                }
++                height += fmt.line_advance(end);
++                end += 1;
++            }
++            if end > start {
++                st.append_item(PageItem::PartialParagraph {
++                    para_index: para_idx,
++                    start_line: start,
++                    end_line: end,
++                });
++                st.advance_flow_by(height);
++                start = end;
++            }
++            if start < lines.end {
++                st.advance_column_or_new_page();
++                fresh = true;
++            }
++        }
++    }
++
+     #[allow(clippy::too_many_arguments)]
+     fn try_typeset_empty_para_float_table(
+         &self,
+@@ -8842,6 +8953,64 @@ mod tests {
+         );
+     }
+ 
++    /// [Jueony] 세로쓰기 구역에서 줄보다 긴 글자처럼 취급 표: 앞 줄, 조각들, 뒤 줄 차례로 쪽을 넘는다.
++    #[test]
++    fn a_tall_inline_table_goes_over_the_pages_of_a_vertical_section() {
++        use crate::model::control::Control;
++        let page_def = PageDef { writing: crate::renderer::vertical_writing::ROTATED_LATIN, ..PageDef::a4_default() };
++        // Five rows of 25000 under columns of 58676: three parts, each 20000 wide.
++        let mut table = crate::model::table::Table {
++            row_count: 5,
++            col_count: 1,
++            page_break: crate::model::table::TablePageBreak::CellBreak,
++            cells: (0..5)
++                .map(|row| crate::model::table::Cell {
++                    row,
++                    col_span: 1,
++                    row_span: 1,
++                    width: 20_000,
++                    height: 25_000,
++                    paragraphs: vec![Paragraph::default()],
++                    ..Default::default()
++                })
++                .collect(),
++            ..Default::default()
++        };
++        table.common.treat_as_char = true;
++        (table.common.width, table.common.height) = (20_000, 125_000);
++        let line = |text_start: u32, vertical_pos: i32, line_height: i32| LineSeg {
++            text_start, vertical_pos, line_height, text_height: line_height, baseline_distance: line_height / 2, line_spacing: 600,
++            segment_width: 58_676, ..Default::default()
++        };
++        let mut host = Paragraph {
++            text: "앞글뒤글".into(),
++            char_count: 13,
++            char_offsets: vec![0, 1, 10, 11],
++            line_segs: vec![line(0, 0, 1_000), line(2, 1_600, 20_000), line(10, 22_200, 1_000)],
++            controls: vec![Control::Table(Box::new(table))],
++            ..Default::default()
++        };
++        assert_eq!(crate::renderer::vertical_writing::line_of_control(&host, 0), Some(1));
++        crate::renderer::vertical_writing::turn_objects(&mut host, &page_def);
++        assert_eq!(crate::renderer::vertical_writing::divided_stand_in(&host), Some((0, true)));
++        assert_eq!(host.line_segs.iter().map(|line| (line.vertical_pos, line.line_height)).collect::<Vec<_>>(),
++            [(0, 1_000), (1_600, 1_000), (3_200, 1_000)]);
++        let paras = vec![host];
++        let styles = ResolvedStyleSet::default();
++        let result = TypesetEngine::with_default_dpi().typeset_section(
++            &paras, &[], &styles, &page_def, &ColumnDef::default(), 0, &[], false, &std::collections::HashSet::new(),
++        );
++        let placed: Vec<Vec<(bool, usize, usize)>> = result.pages.iter()
++            .map(|page| page.column_contents.iter().flat_map(|column| &column.items).filter_map(|item| match item {
++                PageItem::PartialTable { start_row, end_row, .. } => Some((true, *start_row, *end_row)),
++                PageItem::PartialParagraph { start_line, end_line, .. } => Some((false, *start_line, *end_line)),
++                _ => None,
++            }).collect())
++            .collect();
++        assert_eq!(placed, [vec![(false, 0, 1), (true, 0, 2)], vec![(true, 2, 3), (false, 2, 3)]]);
++        assert!(result.pre_emitted_host_paras.contains(&0));
++    }
++
+     /// Issue #1995: 한 문단에 근접-전면(near-full-page) non-TAC 이미지가 여러 장이면
+     /// 각 이미지는 공존 불가하므로 각각 한 페이지에 단독 배치되어야 한다.
+     ///
+diff --git a/src/renderer/vertical_writing.rs b/src/renderer/vertical_writing.rs
+index b39e918..b7f7222 100644
+--- a/src/renderer/vertical_writing.rs
++++ b/src/renderer/vertical_writing.rs
+@@ -9,6 +9,10 @@
+ //! Measured in Hangul 2024 (12-20, A4, margins 30/30/20/15 mm, header and footer 15 mm): the
+ //! line starts 왼쪽 여백 + 머리말 below the paper's top, ends 오른쪽 여백 + 꼬리말 above its
+ //! bottom, and the first line stands 위쪽 여백 from the right edge.
++//!
++//! Objects keep their own direction, but their place is told in the lying page's terms (12-21,
++//! tables and drawn shapes): 세로 위치 runs from the paper's right edge, the first line or the
++//! paragraph's line to the left, and 가로 위치 down the column, also for 종이 and 쪽.
+ 
+ use std::cell::Cell;
+ 
+@@ -176,57 +180,48 @@ fn object_parts(control: &Control) -> Option<(&CommonObjAttr, Option<&Caption>)>
+     }
+ }
+ 
+-/// The object's place on the logical page: an object keeps its own direction and, when it
+-/// floats, its place on the paper, so its width and height change places in the flow.
+-fn turned_common(common: &CommonObjAttr, extent: (u32, u32), page: &PageDef) -> CommonObjAttr {
++/// The object's place on the logical page: an object keeps its own direction, so its width and
++/// height change places in the flow, while its offsets are told in the flow's terms already
++/// (Hangul 2024, 12-21). Until then they were read as distances on the upright paper, which put a
++/// table at the far left of the page over the columns there instead of after its own line.
++fn turned_common(common: &CommonObjAttr, extent: (u32, u32), margin: crate::model::Padding) -> CommonObjAttr {
+     let (width, height) = extent;
+     let mut turned = common.clone();
+     (turned.width, turned.height) = (height, width);
+-    turned.margin.left = common.margin.top;
+-    turned.margin.right = common.margin.bottom;
+-    turned.margin.top = common.margin.right;
+-    turned.margin.bottom = common.margin.left;
+-    if common.treat_as_char {
+-        return turned;
+-    }
+-    let (paper_width, _) = paper(page);
+-    let upright = upright_page(page);
+-    let reference = match common.horz_rel_to {
+-        HorzRelTo::Paper => paper_width,
+-        _ => paper_width.saturating_sub(upright.margin_left).saturating_sub(upright.margin_right),
+-    } as i32;
+-    let outer = width as i32 + i32::from(common.margin.left) + i32::from(common.margin.right);
+-    let offset = common.horizontal_offset as i32;
+-    let from_right = match common.horz_align {
+-        HorzAlign::Left | HorzAlign::Inside => reference - offset - outer,
+-        HorzAlign::Center => (reference - outer) / 2 - offset,
+-        HorzAlign::Right | HorzAlign::Outside => offset,
+-    };
+-    turned.vert_rel_to = if common.horz_rel_to == HorzRelTo::Paper { VertRelTo::Paper } else { VertRelTo::Page };
+-    turned.vert_align = VertAlign::Top;
+-    turned.vertical_offset = from_right as u32;
+-    turned.horz_rel_to = match common.vert_rel_to {
+-        VertRelTo::Paper => HorzRelTo::Paper,
+-        VertRelTo::Page => HorzRelTo::Page,
+-        VertRelTo::Para => HorzRelTo::Column,
+-    };
+-    turned.horz_align = match common.vert_align {
+-        VertAlign::Top | VertAlign::Inside => HorzAlign::Left,
+-        VertAlign::Center => HorzAlign::Center,
+-        VertAlign::Bottom | VertAlign::Outside => HorzAlign::Right,
+-    };
+-    turned.horizontal_offset = common.vertical_offset;
++    turned.margin.left = margin.top;
++    turned.margin.right = margin.bottom;
++    turned.margin.top = margin.right;
++    turned.margin.bottom = margin.left;
+     turned
+ }
+ 
++/// The outer margins of an object; a table keeps its own apart.
++fn outer_margin(control: &Control, common: &CommonObjAttr) -> crate::model::Padding {
++    let mut margin = common.margin;
++    if let Control::Table(table) = control {
++        (margin.left, margin.right) = (table.outer_margin_left, table.outer_margin_right);
++        (margin.top, margin.bottom) = (table.outer_margin_top, table.outer_margin_bottom);
++    }
++    margin
++}
++
++/// How far down its column a table starts that is divided, in HWP units.
++pub(crate) fn down_the_column(common: &CommonObjAttr) -> i32 {
++    if common.treat_as_char || !matches!(common.horz_align, HorzAlign::Left | HorzAlign::Inside) || common.horz_rel_to == HorzRelTo::Paper {
++        return 0;
++    }
++    (common.horizontal_offset as i32).max(0)
++}
++
+ /// The rows (first, end) of each part of a table that stands upright in vertical text and is
+ /// taller than its lines are long, where it may be divided between pages: a part is no taller
+-/// than a line is long. Empty for a table that stays whole.
++/// than a line is long. Empty for a table that stays whole. A 글자처럼 취급 table is divided the same
++/// way (Hangul 2024 lets such a table, inline or not, run off the paper's bottom, 12-21).
+ pub(crate) fn table_parts(table: &Table, page: &PageDef) -> Vec<(usize, usize)> {
+     let rows = usize::from(table.row_count);
+-    if table.common.treat_as_char || table.page_break == TablePageBreak::None || rows < 2
+-        || table.common.vert_rel_to != VertRelTo::Para || !matches!(table.common.text_wrap, TextWrap::TopAndBottom | TextWrap::Square)
+-    {
++    let floats_elsewhere = !table.common.treat_as_char
++        && (table.common.vert_rel_to != VertRelTo::Para || !matches!(table.common.text_wrap, TextWrap::TopAndBottom | TextWrap::Square));
++    if table.page_break == TablePageBreak::None || rows < 2 || floats_elsewhere {
+         return Vec::new();
+     }
+     let length = i64::from(flow_width(page)) - i64::from(table.outer_margin_top) - i64::from(table.outer_margin_bottom);
+@@ -253,7 +248,7 @@ pub(crate) fn table_parts(table: &Table, page: &PageDef) -> Vec<(usize, usize)>
+             *height = *height * tall / sum;
+         }
+     }
+-    let first = length - i64::from(table.common.vertical_offset as i32).max(0);
++    let first = length - i64::from(down_the_column(&table.common));
+     if length <= 0 || heights.iter().sum::<i64>() <= first {
+         return Vec::new();
+     }
+@@ -299,7 +294,9 @@ fn divided_table(table: &Table, page: &PageDef) -> Option<Table> {
+     let flow = page_flow.height.saturating_sub(page_flow.margin_top).saturating_sub(page_flow.margin_bottom).max(1);
+     let length = u32::try_from(flow_width(page)).unwrap_or(1).max(1);
+     let thickness = table.common.width.clamp(1, flow);
+-    let mut common = turned_common(&table.common, (table.common.width, table.common.height), page);
++    let mut common = turned_common(&table.common, (table.common.width, table.common.height), Default::default());
++    common.description = if common.treat_as_char { DIVIDED_INLINE } else { DIVIDED }.to_owned();
++    common.treat_as_char = false;
+     common.width = length;
+     common.height = thickness.saturating_mul(parts.len() as u32);
+     common.text_wrap = TextWrap::TopAndBottom;
+@@ -330,8 +327,70 @@ fn divided_table(table: &Table, page: &PageDef) -> Option<Table> {
+     Some(divided)
+ }
+ 
+-fn turned_control(control: &Control, page: &PageDef) -> Option<Control> {
+-    if let Control::Table(table) = control {
++/// The names of the stand-ins of divided tables, which stand for a table in the line or not.
++const DIVIDED: &str = "\u{1}divided";
++const DIVIDED_INLINE: &str = "\u{1}divided inline";
++
++/// The divided table's stand-in in a paragraph that holds no other object, and whether the table
++/// stood in the line.
++pub(crate) fn divided_stand_in(paragraph: &Paragraph) -> Option<(usize, bool)> {
++    let mut objects = paragraph.controls.iter().enumerate().filter(|(_, control)| {
++        matches!(control, Control::Table(_) | Control::Shape(_) | Control::Picture(_) | Control::Equation(_))
++    });
++    let (Some((index, Control::Table(table))), None) = (objects.next(), objects.next()) else { return None };
++    match table.common.description.as_str() {
++        DIVIDED => Some((index, false)),
++        DIVIDED_INLINE => Some((index, true)),
++        _ => None,
++    }
++}
++
++/// The line a control stands in, also where it stands there alone.
++pub(crate) fn line_of_control(paragraph: &Paragraph, control: usize) -> Option<usize> {
++    let positions = paragraph.control_text_positions();
++    let at = *positions.get(control)?;
++    let start = match at.checked_sub(1) {
++        None => 0,
++        Some(before) => {
++            let ch = paragraph.text.chars().nth(before)?;
++            paragraph.char_offsets.get(before)? + if ch == '\t' { 8 } else { ch.len_utf16() as u32 }
++        }
++    };
++    // Every control takes 8 units of the paragraph's text.
++    let start = start + 8 * positions[..control].iter().filter(|position| **position == at).count() as u32;
++    (0..paragraph.line_segs.len()).rev().find(|line| paragraph.line_seg_text_start(*line) <= start)
++}
++
++/// Whether the paragraph's line `line` holds letters beside its objects.
++pub(crate) fn line_has_letters(paragraph: &Paragraph, line: usize) -> bool {
++    let count = paragraph.char_offsets.len();
++    let place = |line: usize| {
++        let start = paragraph.line_seg_text_start(line);
++        paragraph.char_offsets.partition_point(|offset| *offset < start)
++    };
++    let from = if line == 0 { 0 } else { place(line) };
++    let to = if line + 1 < paragraph.line_segs.len() { place(line + 1) } else { count };
++    paragraph.text.chars().take(to).skip(from).any(|ch| ch > '\u{1F}' && ch != '\u{FFFC}')
++}
++
++/// Takes the height of a divided 글자처럼 취급 table out of its line: the table stands between the
++/// lines before and after it now.
++fn empty_table_line(paragraph: &mut Paragraph, control: usize, thickness: i32) {
++    let Some(line) = line_of_control(paragraph, control) else { return };
++    let usual = paragraph.line_segs.iter().map(|line| line.line_height).filter(|height| *height > 0 && *height < thickness).min();
++    let Some(segment) = paragraph.line_segs.get_mut(line).filter(|segment| segment.line_height >= thickness) else { return };
++    let height = usual.unwrap_or(1000);
++    let taken = segment.line_height - height;
++    (segment.line_height, segment.text_height, segment.baseline_distance) = (height, height, height / 2);
++    for segment in &mut paragraph.line_segs[line + 1..] {
++        segment.vertical_pos -= taken;
++    }
++}
++
++/// With `divide` a table longer than the column is put in as its parts; a line is laid out with
++/// the whole table in it.
++fn turned_control(control: &Control, page: &PageDef, divide: bool) -> Option<Control> {
++    if let (Control::Table(table), true) = (control, divide) {
+         if let Some(divided) = divided_table(table, page) {
+             return Some(Control::Table(Box::new(divided)));
+         }
+@@ -343,7 +402,7 @@ fn turned_control(control: &Control, page: &PageDef) -> Option<Control> {
+     }
+     let (common, caption) = object_parts(control)?;
+     Some(Control::Picture(Box::new(Picture {
+-        common: turned_common(common, object_extent(common, caption), page),
++        common: turned_common(common, object_extent(common, caption), outer_margin(control, common)),
+         ..Default::default()
+     })))
+ }
+@@ -357,10 +416,59 @@ pub(crate) fn has_turned_objects(paragraph: &Paragraph) -> bool {
+ /// Puts stand-ins of the turned size in place of the paragraph's objects.
+ pub(crate) fn turn_objects(paragraph: &mut Paragraph, page: &PageDef) {
+     for control in &mut paragraph.controls {
+-        if let Some(turned) = turned_control(control, page) {
++        if let Some(turned) = turned_control(control, page, true) {
+             *control = turned;
+         }
+     }
++    for index in 0..paragraph.controls.len() {
++        let Control::Table(table) = &paragraph.controls[index] else { continue };
++        if table.common.description != DIVIDED_INLINE {
++            continue;
++        }
++        let thickness = table.cells.first().map_or(0, |cell| cell.height as i32);
++        empty_table_line(paragraph, index, thickness);
++    }
++}
++
++/// Does `work` on body paragraphs of the section laid out last with their objects at their turned
++/// size, as [`reflow_turned`] does for one paragraph's lines. Only for a vertical section.
++pub(crate) fn turned_body<T>(paragraphs: &mut [Paragraph], work: impl FnOnce(&mut [Paragraph]) -> T) -> T {
++    let writing = body_writing();
++    let page = PageDef { writing, ..PageDef::a4_default() };
++    let _scope = measure_in(writing);
++    let mut kept = Vec::new();
++    for (index, paragraph) in paragraphs.iter_mut().enumerate() {
++        for (at, control) in paragraph.controls.iter_mut().enumerate() {
++            if let Some(turned) = turned_control(control, &page, false) {
++                kept.push((index, at, std::mem::replace(control, turned)));
++            }
++        }
++    }
++    let result = {
++        let _upright = UprightBody::start();
++        work(paragraphs)
++    };
++    for (index, at, control) in kept {
++        paragraphs[index].controls[at] = control;
++    }
++    result
++}
++
++/// The paragraphs laid out meanwhile are not a vertical section's body.
++pub(crate) struct UprightBody(u8);
++
++impl UprightBody {
++    pub(crate) fn start() -> Self {
++        let before = body_writing();
++        set_body_writing(HORIZONTAL);
++        Self(before)
++    }
++}
++
++impl Drop for UprightBody {
++    fn drop(&mut self) {
++        set_body_writing(self.0);
++    }
+ }
+ 
+ /// Runs a line layout of a body paragraph of a vertical section: its objects take their turned
+@@ -369,7 +477,12 @@ pub(crate) fn reflow_turned<T>(paragraph: &mut Paragraph, writing: u8, layout: i
+     let _scope = measure_in(writing);
+     let kept = has_turned_objects(paragraph).then(|| paragraph.controls.clone());
+     if kept.is_some() {
+-        turn_objects(paragraph, &PageDef { writing, ..PageDef::a4_default() });
++        let page = PageDef { writing, ..PageDef::a4_default() };
++        for control in &mut paragraph.controls {
++            if let Some(turned) = turned_control(control, &page, false) {
++                *control = turned;
++            }
++        }
+     }
+     let result = layout(paragraph);
+     if let Some(controls) = kept {
+@@ -816,3 +929,51 @@ pub(crate) fn flow_width(page: &PageDef) -> i32 {
+     };
+     page.width as i32 - page.margin_left as i32 - page.margin_right as i32
+ }
++
++#[cfg(test)]
++mod place_tests {
++    use super::*;
++
++    fn table(rows: u16, width: u32, row_height: u32) -> Table {
++        let mut table = Table {
++            row_count: rows, col_count: 1, page_break: TablePageBreak::CellBreak,
++            outer_margin_left: 1, outer_margin_right: 2, outer_margin_top: 3, outer_margin_bottom: 4,
++            cells: (0..rows).map(|row| TableCell { row, row_span: 1, col_span: 1, width, height: row_height, ..Default::default() }).collect(),
++            ..Table::default()
++        };
++        (table.common.width, table.common.height) = (width, row_height * u32::from(rows));
++        table.common.text_wrap = TextWrap::TopAndBottom;
++        table.common.vert_rel_to = VertRelTo::Para;
++        table.common.horz_rel_to = HorzRelTo::Column;
++        table
++    }
++
++    /// Hangul 2024 (12-21): 세로 위치 runs from the right edge and 가로 위치 down the column.
++    #[test]
++    fn an_object_keeps_its_offsets_on_the_lying_page() {
++        let page = PageDef { writing: ROTATED_LATIN, ..PageDef::a4_default() };
++        let mut table = table(3, 20_000, 1_000);
++        (table.common.horizontal_offset, table.common.vertical_offset) = (5_000, 8_000);
++        let Some(Control::Picture(shown)) = turned_control(&Control::Table(Box::new(table)), &page, true) else { panic!("no stand-in") };
++        let common = &shown.common;
++        assert_eq!((common.width, common.height), (3_000, 20_000));
++        assert_eq!((common.horizontal_offset, common.vertical_offset), (5_000, 8_000));
++        assert_eq!((common.horz_rel_to, common.vert_rel_to), (HorzRelTo::Column, VertRelTo::Para));
++        assert_eq!((common.margin.left, common.margin.right, common.margin.top, common.margin.bottom), (3, 4, 2, 1));
++    }
++
++    #[test]
++    fn a_table_longer_than_the_column_is_divided_in_the_line_too() {
++        let page = PageDef { writing: ROTATED_LATIN, ..PageDef::a4_default() };
++        let mut tall = table(5, 20_000, 25_000);
++        assert_eq!(table_parts(&tall, &page), [(0, 2), (2, 4), (4, 5)]);
++        tall.common.horizontal_offset = 10_000;
++        assert_eq!(table_parts(&tall, &page), [(0, 1), (1, 3), (3, 5)]);
++        // In the line its offsets say nothing.
++        tall.common.treat_as_char = true;
++        tall.common.vert_rel_to = VertRelTo::Page;
++        assert_eq!(table_parts(&tall, &page), [(0, 2), (2, 4), (4, 5)]);
++        tall.page_break = TablePageBreak::None;
++        assert!(table_parts(&tall, &page).is_empty());
++    }
++}

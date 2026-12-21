@@ -71,8 +71,10 @@ impl WindowState {
             return self.set_notice(hwnd, NO_PLACE);
         };
         let ratio = f64::from(CHART_SIZE.0) / f64::from(CHART_SIZE.1);
+        // Hangul 2024 puts a 묶은 세로 막대형 chart in and opens 차트 데이터 편집 on it (12-22); the
+        // kind stays one tab away.
         let chosen = self.with_drawn_dialog(hwnd, || {
-            chart_dialog::edit(hwnd, "차트 만들기", designs::new_chart(), Vec::new(), ratio, KIND_TAB)
+            chart_dialog::edit(hwnd, "차트 데이터 편집", designs::new_chart(), Vec::new(), ratio, chart_dialog::DATA_TAB)
         });
         let Some(spec) = chosen else { return };
         let content = DrawnContent::Chart { spec: Box::new(spec), source: Vec::new() };

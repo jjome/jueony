@@ -737,6 +737,201 @@ index d61d91e..23e8251 100644
      /// Issue #1995: 한 문단에 근접-전면(near-full-page) non-TAC 이미지가 여러 장이면
      /// 각 이미지는 공존 불가하므로 각각 한 페이지에 단독 배치되어야 한다.
      ///
+diff --git a/src/renderer/typeset/paragraph.rs b/src/renderer/typeset/paragraph.rs
+index 6a2c5d7..e16e0d1 100644
+--- a/src/renderer/typeset/paragraph.rs
++++ b/src/renderer/typeset/paragraph.rs
+@@ -682,6 +682,19 @@ pub(super) fn prepare_fit_budget(
+         || st.available_height(),
+     ) {
+         st.advance_column_or_new_page();
++    } else if st.col_count == 1
++        && entry::stored_topbottom_object_requires_transition(
++            para,
++            para_idx.checked_sub(1).and_then(|index| paragraphs.get(index)).and_then(|previous| previous.line_segs.last()).zip(para.line_segs.first()).is_some_and(|(previous, first)| first.vertical_pos < previous.vertical_pos),
++            fmt,
++            session_edited,
++            !st.current_items.is_empty(),
++            st.current_height,
++            dpi,
++            || st.available_height(),
++        )
++    {
++        st.advance_column_or_new_page();
+     }
+ 
+     let strict_after_empty_host_float = st.take_strict_paragraph_fit(para);
+diff --git a/src/renderer/typeset/paragraph/entry.rs b/src/renderer/typeset/paragraph/entry.rs
+index 4dce75b..a64b5ce 100644
+--- a/src/renderer/typeset/paragraph/entry.rs
++++ b/src/renderer/typeset/paragraph/entry.rs
+@@ -133,3 +133,57 @@ pub(super) fn edited_picture_requires_transition(
+ 
+     false
+ }
++
++/// [Jueony] A paragraph whose 자리 차지 object (not 글자처럼, kept with the text, placed from the
++/// paragraph) stands above its line moves to the next page with that object when the two do not
++/// fit below what the page already holds (Hangul 2024, 12-22: under 20 lines of 2708 a 10000
++/// rectangle at offset 0 and its line need 12708 from 54160 of a 65762 body and go on together;
++/// after 19 lines they fit at 51452 and stay). The object stands at its offset from the paragraph
++/// top, the line under it. Only where Hangul saved the paragraph at the top of a page: the same
++/// test on every such paragraph moves ones Hangul keeps (`overlap-word`, `table-anchor-word`).
++pub(super) fn stored_topbottom_object_requires_transition(
++    para: &Paragraph,
++    stored_page_start: bool,
++    fmt: &FormattedParagraph,
++    session_edited: bool,
++    has_items: bool,
++    current_height: f64,
++    dpi: f64,
++    available_height: impl Fn() -> f64,
++) -> bool {
++    use crate::model::shape::{TextWrap, VertRelTo};
++    if session_edited || !has_items || !stored_page_start {
++        return false;
++    }
++    let object_bottom = para
++        .controls
++        .iter()
++        .filter_map(|control| match control {
++            Control::Picture(picture) => Some(&picture.common),
++            Control::Shape(shape) => Some(shape.common()),
++            _ => None,
++        })
++        .filter(|common| {
++            !common.treat_as_char
++                && common.flow_with_text
++                && common.text_wrap == TextWrap::TopAndBottom
++                && common.vert_rel_to == VertRelTo::Para
++                && signed_hwpunit(common.vertical_offset) >= 0
++        })
++        .map(|common| {
++            signed_hwpunit(common.vertical_offset)
++                .saturating_add(common.height.min(i32::MAX as u32) as i32)
++        })
++        .max()
++        .unwrap_or(0);
++    // Hangul saved the line just under the object at the top of the page (12-22: 12000 under a
++    // 10000 rectangle, 10000 for an empty line). A paragraph saved lower down is one Hangul
++    // can keep where it is (`table-anchor-word`).
++    let saved_under_object = para
++        .line_segs
++        .first()
++        .is_some_and(|seg| seg.vertical_pos >= object_bottom && seg.vertical_pos <= object_bottom.saturating_add(4000));
++    object_bottom > 0
++        && saved_under_object
++        && current_height + hwpunit_to_px(object_bottom, dpi) + fmt.height_for_fit > available_height() + 0.5
++}
+diff --git a/src/renderer/typeset/paragraph/format.rs b/src/renderer/typeset/paragraph/format.rs
+index 422e460..f7a5b96 100644
+--- a/src/renderer/typeset/paragraph/format.rs
++++ b/src/renderer/typeset/paragraph/format.rs
+@@ -516,6 +516,20 @@ fn resolve_line_metrics(
+                 prev_line_reserved_tac_picture_height = None;
+                 continue;
+             }
++            // [Jueony] `doNotApplyWhiteSpaceHeight` (훈민정음): Hangul saves the line as tall as a
++            // big blank on it but moves the next line on by the letters' height (12-22: a 30pt
++            // blank between 10pt letters saved 3000 high with 1000 of text, the next line 1600
++            // lower). A line of blanks alone keeps its height (text 3000, next line 4800 lower).
++            if styles.layout_switches.blank_height_ignored
++                && tac_picture_height.is_none()
++                && raw_text_height > 0.0
++                && raw_text_height < raw_lh
++                && !runs_all_whitespace
++            {
++                pairs.push((raw_text_height, hwpunit_to_px(line.line_spacing, ctx.dpi())));
++                prev_line_reserved_tac_picture_height = None;
++                continue;
++            }
+             // [#5854] 통짜 합성 사다리 문서는 저장 `line_height` 가 글자 크기보다
+             // 크든 작든 실측이 아니다 — 항상 글꼴·문단 스타일로 다시 뽑는다.
+             let recompute_lh = text_before_picture_line
+diff --git a/src/renderer/typeset/section/entry.rs b/src/renderer/typeset/section/entry.rs
+index 6ab95f4..a8a3375 100644
+--- a/src/renderer/typeset/section/entry.rs
++++ b/src/renderer/typeset/section/entry.rs
+@@ -271,6 +271,13 @@ impl TypesetEngine {
+                 if force_page_break && st.page_starts_with_unheld_table() {
+                     st.force_new_page();
+                 }
++                // [Jueony] 앞 문단의 개체가 쪽 바닥을 넘었으면 그 넘친 쪽이 하나 더 있다.
++                if force_page_break
++                    && para_idx > 0
++                    && floating_object_runs_past_page(&paragraphs[para_idx - 1], page_def, styles)
++                {
++                    st.force_new_page();
++                }
+             }
+             // [Task #702] 쪽나누기 + 새 ColumnDef = 새 페이지에서 col 정의 적용
+             if has_diff_col_def {
+@@ -328,3 +335,34 @@ impl TypesetEngine {
+         })
+     }
+ }
++
++/// [Jueony] 한글 2024(12-22 대조, hangul-compatible-layout-objects-*): 문단 기준으로 놓여 본문과
++/// 함께 움직이는 글 앞/뒤 개체의 원래 아래 끝이 본문 바닥을 넘으면(훈민정음·MS 워드 호환의
++/// `extendVertLimitToPageMargins` 에서는 아래 여백 위까지), 한글은 개체를 쪽 안으로 당겨 그리지만
++/// 흐름은 다음 쪽까지 넘긴다 — 뒤따르는 쪽 나누기 문단은 빈 쪽 하나 다음에 선다(한글 문서
++/// 6+3=9쪽, 훈민정음 문서 6+2=8쪽). 위 끝부터 용지 밖에 놓인 개체(세로 80000)는 그러지 않았다.
++fn floating_object_runs_past_page(para: &Paragraph, page_def: &PageDef, styles: &ResolvedStyleSet) -> bool {
++    use crate::model::shape::{TextWrap, VertRelTo};
++    let paper_height = i64::from(if page_def.landscape { page_def.width } else { page_def.height });
++    let body_top = i64::from(page_def.margin_top) + i64::from(page_def.margin_header);
++    let footer = i64::from(page_def.margin_footer);
++    let mut limit = paper_height - i64::from(page_def.margin_bottom) - footer - body_top;
++    if styles.layout_switches.objects_reach_page_margins {
++        limit += footer;
++    }
++    let top = para.line_segs.first().map_or(0, |seg| i64::from(seg.vertical_pos.max(0)));
++    para.controls.iter().any(|control| {
++        let common = match control {
++            Control::Shape(shape) => shape.common(),
++            Control::Picture(picture) => &picture.common,
++            _ => return false,
++        };
++        let object_top = top + i64::from(common.vertical_offset as i32);
++        !common.treat_as_char
++            && common.flow_with_text
++            && common.vert_rel_to == VertRelTo::Para
++            && matches!(common.text_wrap, TextWrap::InFrontOfText | TextWrap::BehindText)
++            && body_top + object_top < paper_height
++            && object_top + i64::from(common.height) > limit
++    })
++}
+diff --git a/src/renderer/typeset/table/block/whole_fit.rs b/src/renderer/typeset/table/block/whole_fit.rs
+index 98f4ea8..7d13ca6 100644
+--- a/src/renderer/typeset/table/block/whole_fit.rs
++++ b/src/renderer/typeset/table/block/whole_fit.rs
+@@ -652,7 +652,26 @@ impl TypesetEngine {
+             && !st.current_items.is_empty()
+             && st.current_height + declared_object_total <= available
+             && !hwpx_tac_cell_leftover_missing_owned_line;
++        // [Jueony] Under `extendVertLimitToPageMargins` (MS 워드 호환) a 자리 차지 table beside its
++        // line (어울림) or placed from the paper or page reaches into the bottom margin: one that
++        // fits whole there stays with its anchor (Hangul 2024, 12-22: a 10000 table at 56868 of a
++        // 65762 body, 어울림 from its paragraph or 자리 차지 at 70000 from the paper, keeps its
++        // page). A 자리 차지 table placed from its paragraph pushes its line below it and still
++        // goes on.
++        let whole_table_reaches_bottom_margin = input.styles.layout_switches.objects_reach_page_margins
++            && st.col_count == 1
++            && !table.common.treat_as_char
++            && !(table.common.text_wrap == crate::model::shape::TextWrap::TopAndBottom
++                && table.common.vert_rel_to == crate::model::shape::VertRelTo::Para)
++            && ft.table_footnotes.is_empty()
++            && {
++                let frame = &st.layout;
++                let margin = (frame.footer_area.y + frame.footer_area.height)
++                    - (frame.body_area.y + frame.body_area.height);
++                margin > 0.0 && st.current_height + table_total <= available + margin
++            };
+         let declared_table_whole_fits = near_measured_rowbreak_fits
++            || whole_table_reaches_bottom_margin
+             || hwpx_tac_cell_leftover_declared_fits
+             || (!uses_painted_row_footprint_for_whole_fit
+                 && declared_fit_scope_ok
 diff --git a/src/renderer/vertical_writing.rs b/src/renderer/vertical_writing.rs
 index b39e918..b7f7222 100644
 --- a/src/renderer/vertical_writing.rs

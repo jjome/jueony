@@ -94,3 +94,103 @@ fn page_counts() {
     std::fs::write(&out, lines.join("\n")).unwrap();
     println!("documents {}", lines.len());
 }
+
+/// The documents Hangul will not take without a security answer (숨은 설명 under 문서 보안 높음):
+/// their original and Jueony's resave, compared by the engine — pages, body text and the text of
+/// every hidden comment. Reads the folder `resave_corpus` wrote (`JUEONY_RESAVE_OUT`).
+#[test]
+#[ignore = "compares hidden-comment documents in JUEONY_RESAVE_OUT"]
+fn hidden_comment_documents_keep_their_comments() {
+    use rhwp_wrap::{BodyParagraph, PageRange};
+    let dir = PathBuf::from(std::env::var("JUEONY_RESAVE_OUT").expect("JUEONY_RESAVE_OUT"));
+    let read = |document: &rhwp_wrap::Document| {
+        let pages = document.layout(PageRange(0..1)).map(|layout| layout.total_pages).unwrap_or(0);
+        let body: Vec<String> = document.story_paragraphs().into_iter().map(|paragraph| paragraph.text).collect();
+        let mut comments = Vec::new();
+        for section in 0..8 {
+            for paragraph in 0..2000 {
+                let place = BodyParagraph { section, paragraph };
+                if document.paragraph_text(place).is_err() {
+                    break;
+                }
+                for control in 0..64 {
+                    if let Ok(story) = document.hidden_comment_story(place, control) {
+                        let text = rhwp_wrap::translation_texts(&story).map(|parts| parts.concat().concat()).unwrap_or_default();
+                        comments.push(format!("{section}/{paragraph}/{control}:{text}"));
+                    }
+                }
+            }
+        }
+        (pages, body, comments)
+    };
+    let mut lines = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".orig.") && (name.contains("comment") || name.contains("hangul-modify.")))
+        .collect();
+    names.sort();
+    let mut differ = 0;
+    for name in &names {
+        let original = open_document(&std::fs::read(dir.join(name)).unwrap()).unwrap();
+        let resaved = open_document(&std::fs::read(dir.join(name.replace(".orig.", ".jueony."))).unwrap()).unwrap();
+        let (a, b) = (read(&original), read(&resaved));
+        let same = a == b;
+        differ += usize::from(!same);
+        lines.push(format!("{}\t{name}\tpages {}\tparagraphs {}\thidden comments {}", if same { "SAME" } else { "DIFF" }, a.0, a.1.len(), a.2.len()));
+    }
+    println!("{}", lines.join("\n"));
+    assert_eq!(differ, 0, "{}", lines.join("\n"));
+}
+
+/// Prints the text the engine lays out on each page of `JUEONY_PAGE_TEXT` (a document path), as
+/// Hangul's `GetPageText` gives it, to set the two side by side.
+#[test]
+#[ignore = "prints page texts of JUEONY_PAGE_TEXT"]
+fn page_texts() {
+    let path = std::env::var("JUEONY_PAGE_TEXT").expect("JUEONY_PAGE_TEXT");
+    let document = open_document(&std::fs::read(path).unwrap()).unwrap();
+    let total = document.layout(rhwp_wrap::PageRange(0..1)).unwrap().total_pages;
+    let layout = document.layout(rhwp_wrap::PageRange(0..total)).unwrap();
+    for page in &layout.pages {
+        let text: String = page.text.iter().map(|run| run.text.as_str()).collect::<Vec<_>>().join(" ");
+        println!("PAGE p{}: [{}]", page.index + 1, text.chars().take(90).collect::<String>());
+    }
+}
+
+/// Prints page and top (HWPUNIT from the page top) of every run of `JUEONY_PAGE_TEXT` that holds
+/// `JUEONY_PAGE_FIND`.
+#[test]
+#[ignore = "prints run places of JUEONY_PAGE_TEXT"]
+fn run_places() {
+    let path = std::env::var("JUEONY_PAGE_TEXT").expect("JUEONY_PAGE_TEXT");
+    let find = std::env::var("JUEONY_PAGE_FIND").expect("JUEONY_PAGE_FIND");
+    let document = open_document(&std::fs::read(path).unwrap()).unwrap();
+    let total = document.layout(rhwp_wrap::PageRange(0..1)).unwrap().total_pages;
+    let layout = document.layout(rhwp_wrap::PageRange(0..total)).unwrap();
+    for page in &layout.pages {
+        for run in page.text.iter().filter(|run| run.text.contains(find.as_str())) {
+            println!("RUN p{} y {:.0} h {:.0} {}", page.index + 1, (run.bounds.y - page.size.y) * 7200.0 / 96.0, run.bounds.height * 7200.0 / 96.0, run.text);
+        }
+    }
+}
+
+/// Compatible-layout documents paginate as Hangul 2024 does (12-22, the page count Hangul gives
+/// each as it opens it): objects running past the page bottom, a 자리 차지 object and its line
+/// going on together, a MS Word float table reaching into the bottom margin, and a 훈민정음 line
+/// whose big blank does not make it taller.
+#[test]
+fn compatible_documents_paginate_as_hangul() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, hangul_pages) in [
+        ("hangul-compatible-layout-objects-hangul.hwpx", 9),
+        ("hangul-compatible-layout-objects-hunmin.hwpx", 8),
+        ("hangul-compatible-layout-object-page-end-word.hwpx", 23),
+        ("hangul-compatible-layout-object-page-end-hangul.hwpx", 27),
+        ("hangul-compatible-layout-table-anchor-word.hwpx", 29),
+        ("hangul-compatible-layout-table-anchor-word-held.hwp", 29),
+        ("hangul-compatible-layout-hunmin-hunmin.hwpx", 2),
+    ] {
+        let document = open_document(&std::fs::read(fixtures.join(name)).unwrap()).unwrap();
+        let pages = document.layout(rhwp_wrap::PageRange(0..1)).unwrap().total_pages;
+        assert_eq!(pages, hangul_pages, "{name}");
+    }
+}

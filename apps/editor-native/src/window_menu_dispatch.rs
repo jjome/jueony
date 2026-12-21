@@ -942,7 +942,7 @@ impl WindowState {
             MenuCommand::PasteChoice | MenuCommand::DeleteSelection | MenuCommand::FindNext | MenuCommand::ToggleCellBlock
             | MenuCommand::ExpandBlockSelection | MenuCommand::BodySuperscript | MenuCommand::BodySubscript
             | MenuCommand::BodySizeLarger | MenuCommand::BodySizeSmaller | MenuCommand::ZoomIn | MenuCommand::ZoomOut
-            | MenuCommand::ScrollLineUp | MenuCommand::ScrollLineDown
+            | MenuCommand::ScrollLineUp | MenuCommand::ScrollLineDown | MenuCommand::RecalcPageCount
             | MenuCommand::NextDocumentTab | MenuCommand::PreviousDocumentTab | MenuCommand::ShowShortcutMatrix
             | MenuCommand::ShowHangulCommandMap | MenuCommand::SelectBlockColumns | MenuCommand::SelectBlockRows
             | MenuCommand::QuickHangingIndent | MenuCommand::NormalCharacterShape | MenuCommand::InsertColumnBreak

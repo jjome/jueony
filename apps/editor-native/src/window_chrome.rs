@@ -490,6 +490,19 @@ impl WindowState {
         (vec![label], 0)
     }
 
+    /// 쪽 번호 재계산: counts the pages again instead of trusting the status bar's kept count, so
+    /// 상황 선 shows the right 현재 쪽/전체 쪽수, as Hangul's command does.
+    pub(super) fn recalc_page_count(&self, owner: HWND) {
+        self.chrome.page_count.set(None);
+        let shown = self.preview.try_borrow().ok().map(|preview| {
+            (preview.page().map_or(1, |page| page.index + 1), preview.page_count().unwrap_or(1).max(1))
+        });
+        invalidate(owner);
+        if let Some((page, pages)) = shown {
+            self.set_notice(owner, format!("쪽 번호를 다시 계산했습니다. 지금 {page}/{pages}쪽입니다."));
+        }
+    }
+
     fn status_fields(&self, owner: HWND) -> Vec<String> {
         let Ok(preview) = self.preview.try_borrow() else { return Vec::new() };
         let version = preview.document_version();

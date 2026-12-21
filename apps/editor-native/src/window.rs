@@ -951,7 +951,7 @@ fn independent_section_selection_menu(command: MenuCommand) -> bool {
         | FindBodyBookmark | PreviousBodyBookmark | NextBodyBookmark | BackBodyBookmark | ForwardBodyBookmark
         | FindBodyMemo | PreviousBodyMemo | NextBodyMemo | PreviousFootnote | NextFootnote
         | PreviousEndnote | NextEndnote | AuditCells | CompareBody
-        | ScrollLineUp | ScrollLineDown
+        | ScrollLineUp | ScrollLineDown | RecalcPageCount
         | ZoomIn | ZoomOut | NextDocumentTab | PreviousDocumentTab | ShowShortcutMatrix | ShowHangulCommandMap
         | ToggleBasicToolbar | ToggleFormatToolbar | CustomizeToolbars
         | NextSplitPane | ZoomLock | PagesSingle | PagesTwo | PagesFacing | PagesGrid | PagesAuto

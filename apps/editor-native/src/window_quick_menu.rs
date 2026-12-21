@@ -422,6 +422,7 @@ impl WindowState {
             // line and the caret stays, unlike Ctrl+Up/Down, which go to the next paragraph.
             MenuCommand::ScrollLineUp => self.change_view(hwnd, |view, width, height, sheet| view.scroll(0.0, -1.0, width, height, sheet)),
             MenuCommand::ScrollLineDown => self.change_view(hwnd, |view, width, height, sheet| view.scroll(0.0, 1.0, width, height, sheet)),
+            MenuCommand::RecalcPageCount => self.recalc_page_count(hwnd),
             MenuCommand::NextDocumentTab => self.cycle_document_tab(hwnd, false),
             MenuCommand::PreviousDocumentTab => self.cycle_document_tab(hwnd, true),
             MenuCommand::ShowShortcutMatrix => self.show_reference_table(

@@ -96,7 +96,7 @@ const COMMANDS: &[(&str, M)] = &[
     ("TrackChangeCancelAll", M::RejectTrackedChanges), ("TrackChangeNext", M::NextTrackedChange), ("TrackChangePrev", M::PreviousTrackedChange),
     ("TrackChangeApplyNext", M::AcceptChangeNext), ("TrackChangeApplyPrev", M::AcceptChangePrevious), ("TrackChangeCancelNext", M::RejectChangeNext),
     ("TrackChangeCancelPrev", M::RejectChangePrevious), ("ViewZoomFitPage", M::FitPage), ("ViewZoomFitWidth", M::FitWidth),
-    ("ViewZoomNormal", M::ActualSize), ("MoveScrollUp", M::ScrollLineUp), ("MoveScrollDown", M::ScrollLineDown), ("SplitAll", M::SplitBoth), ("SplitHorz", M::SplitHorizontal), ("SplitVert", M::SplitVertical),
+    ("ViewZoomNormal", M::ActualSize), ("MoveScrollUp", M::ScrollLineUp), ("MoveScrollDown", M::ScrollLineDown), ("RecalcPageCount", M::RecalcPageCount), ("SplitAll", M::SplitBoth), ("SplitHorz", M::SplitHorizontal), ("SplitVert", M::SplitVertical),
     ("NoSplit", M::SplitNone),
 ];
 

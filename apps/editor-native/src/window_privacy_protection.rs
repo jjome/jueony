@@ -177,20 +177,71 @@ impl WindowState {
         None
     }
 
-    /// 개인 정보 보호 해제: with the password, every detail it protects comes back.
+    /// 개인 정보 보호 해제. Jueony sealed a detail with a key from the password, so the password
+    /// opens it. A detail Hangul protected is encrypted in a way Hancom has not published, so Jueony
+    /// cannot decrypt it; instead the original is typed back in, one line per masked detail, in
+    /// order. A blank line keeps that detail protected.
     pub(super) fn release_privacy(&self, hwnd: HWND) {
-        let Some(fields) = self.released_fields(hwnd) else { return };
-        self.file_prompt.set(true);
-        let typed = ask_passwords(hwnd, Mode::Release);
-        self.file_prompt.set(false);
-        let _ = unsafe { SetFocus(Some(hwnd)) };
-        let Some(typed) = typed else { return };
-        let mut opener = Opener::new(&typed[0]);
-        let originals: Vec<Option<String>> = fields.iter()
-            .map(|field| opener.open(field.sealed.as_deref()?).map(|text| text.to_string())).collect();
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let fields = self.preview.borrow().private_fields();
+        if fields.is_empty() {
+            return self.set_notice(hwnd, "보호한 개인 정보가 없습니다.");
+        }
+        if self.preview.borrow().content_read_only() {
+            return self.set_notice(hwnd, "읽기 전용 문서입니다. 편집할 수 있게 연 뒤에 다시 시도하세요.");
+        }
+        let mut originals: Vec<Option<String>> = vec![None; fields.len()];
+        let has_sealed = fields.iter().any(|field| field.sealed.is_some());
+        let has_hangul = fields.iter().any(|field| field.sealed.is_none());
+
+        // What Jueony sealed itself: the protection password opens each one.
+        if has_sealed {
+            self.file_prompt.set(true);
+            let typed = ask_passwords(hwnd, Mode::Release);
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            let Some(typed) = typed else { return };
+            let mut opener = Opener::new(&typed[0]);
+            for (index, field) in fields.iter().enumerate() {
+                if let Some(sealed) = field.sealed.as_deref() {
+                    if let Some(text) = opener.open(sealed) {
+                        originals[index] = Some(text.to_string());
+                    }
+                }
+            }
+            if originals.iter().flatten().count() == 0 {
+                return self.set_notice(hwnd, "암호가 맞지 않습니다.");
+            }
+        }
+
+        // What Hangul protected: Jueony cannot decrypt it, so the user types each original back in.
+        if has_hangul {
+            let hangul: Vec<usize> =
+                fields.iter().enumerate().filter(|(_, field)| field.sealed.is_none()).map(|(index, _)| index).collect();
+            let shown = hangul.iter().map(|&index| fields[index].shown.clone()).collect::<Vec<_>>().join("\r\n");
+            self.file_prompt.set(true);
+            let typed = crate::story_dialog::edit_lines(
+                hwnd,
+                "한글에서 보호한 개인 정보 해제",
+                "한글에서 보호한 정보는 암호로 되돌릴 수 없습니다. 각 줄에 가린 정보의 원래 내용을 \
+                 순서대로 입력하세요. 줄을 그대로 두면 그 정보는 보호된 채로 남습니다.",
+                &shown,
+            );
+            self.file_prompt.set(false);
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            match typed {
+                Ok(Some(text)) => apply_typed_hangul(&fields, &hangul, &text, &mut originals),
+                // Cancelled or failed: release only what the password already opened, if anything.
+                _ if originals.iter().flatten().count() == 0 => return,
+                _ => {}
+            }
+        }
+
         let released = originals.iter().flatten().count();
         if released == 0 {
-            return self.set_notice(hwnd, "암호가 맞지 않습니다.");
+            return self.set_notice(hwnd, "해제한 개인 정보가 없습니다.");
         }
         let result = self.preview.borrow_mut().release_details(&originals);
         self.sync_active_tsf(&mut self.preview.borrow_mut());
@@ -198,7 +249,7 @@ impl WindowState {
         let kept = fields.len() - released;
         self.set_notice(hwnd, match result {
             Ok(()) if kept == 0 => format!("개인 정보 {released}개의 보호를 해제했습니다."),
-            Ok(()) => format!("개인 정보 {released}개의 보호를 해제했습니다. 다른 암호로 보호한 {kept}개는 그대로입니다."),
+            Ok(()) => format!("개인 정보 {released}개의 보호를 해제했습니다. {kept}개는 그대로입니다."),
             Err(_) => "개인 정보 보호를 해제하지 못했습니다. 문서는 그대로입니다.".to_owned(),
         });
     }
@@ -238,5 +289,58 @@ impl WindowState {
         } else {
             "개인 정보 보호 암호를 바꾸지 못했습니다. 암호는 그대로입니다."
         });
+    }
+}
+
+/// Each line the user typed for the Hangul-protected details (given by their indices in `hangul`,
+/// in order) becomes that detail's original. A line left as its mask, blanked, or missing keeps the
+/// detail protected, so `originals` is only ever filled, never cleared.
+fn apply_typed_hangul(fields: &[PrivateField], hangul: &[usize], typed: &str, originals: &mut [Option<String>]) {
+    let lines: Vec<&str> = typed.split('\n').map(|line| line.trim_end_matches('\r')).collect();
+    for (slot, &index) in hangul.iter().enumerate() {
+        if let Some(line) = lines.get(slot) {
+            if !line.is_empty() && *line != fields[index].shown {
+                originals[index] = Some((*line).to_owned());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_typed_hangul;
+    use jueony_editor_native::document_security::PrivateField;
+
+    fn field(sealed: Option<&str>, shown: &str) -> PrivateField {
+        PrivateField { sealed: sealed.map(str::to_owned), shown: shown.to_owned() }
+    }
+
+    #[test]
+    fn typed_lines_fill_only_the_hangul_details_in_order() {
+        // Field 1 is Jueony-sealed (already opened by the password), fields 0 and 2 are Hangul-made.
+        let fields = [field(None, "*************"), field(Some("sealed"), "**"), field(None, "****************")];
+        let hangul = [0, 2];
+        let mut originals = vec![None, Some("가나".to_owned()), None];
+        apply_typed_hangul(&fields, &hangul, "010-1234-5678\r\ntest@example.com", &mut originals);
+        assert_eq!(originals, [Some("010-1234-5678".to_owned()), Some("가나".to_owned()), Some("test@example.com".to_owned())]);
+    }
+
+    #[test]
+    fn a_blank_or_unchanged_line_keeps_the_detail_protected() {
+        let fields = [field(None, "*************"), field(None, "****************")];
+        let hangul = [0, 1];
+        let mut originals = vec![None, None];
+        // First line left as its mask, second line blank: neither detail is released.
+        apply_typed_hangul(&fields, &hangul, "*************\n", &mut originals);
+        assert_eq!(originals, [None, None]);
+    }
+
+    #[test]
+    fn missing_lines_leave_later_details_protected() {
+        let fields = [field(None, "***"), field(None, "****")];
+        let hangul = [0, 1];
+        let mut originals = vec![None, None];
+        apply_typed_hangul(&fields, &hangul, "전화", &mut originals);
+        assert_eq!(originals, [Some("전화".to_owned()), None]);
     }
 }

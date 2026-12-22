@@ -1,0 +1,153 @@
+diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
+index f5af78d..1a03674 100644
+--- a/src/document_core/commands/header_footer_ops.rs
++++ b/src/document_core/commands/header_footer_ops.rs
+@@ -121,6 +121,13 @@ impl DocumentCore {
+         // blank2010의 0번 모양은 양쪽 정렬이다. 합성 HF에는 저장 LINE_SEG를 미리
+         // 만들지 않아 파일명·쪽번호 같은 동적 필드가 현재 문서 문맥으로 해석되게 한다.
+         let empty_para = Paragraph::default();
++        // [Jueony] Hangul 2024 gives a new 머리말/꼬리말 the body's width and its own margin as
++        // the text area (12-22: 42520 × 4252 on A4 with 30 mm sides and a 15 mm header).
++        let page = &self.document.sections[section_idx].section_def.page_def;
++        let paper_width = if page.landscape { page.height } else { page.width };
++        let text_width = paper_width.saturating_sub(page.margin_left).saturating_sub(page.margin_right)
++            .saturating_sub(page.margin_gutter);
++        let text_height = if is_header { page.margin_header } else { page.margin_footer };
+ 
+         // 컨트롤 생성
+         let ctrl = if is_header {
+@@ -129,6 +136,8 @@ impl DocumentCore {
+                 paragraphs: vec![empty_para],
+                 raw_attr: apply_to as u32,
+                 raw_ctrl_extra: Vec::new(),
++                text_width,
++                text_height,
+                 ..Default::default()
+             }))
+         } else {
+@@ -137,6 +146,8 @@ impl DocumentCore {
+                 paragraphs: vec![empty_para],
+                 raw_attr: apply_to as u32,
+                 raw_ctrl_extra: Vec::new(),
++                text_width,
++                text_height,
+                 ..Default::default()
+             }))
+         };
+diff --git a/src/document_core/commands/page_number_position.rs b/src/document_core/commands/page_number_position.rs
+index 2a1d51b..d92f506 100644
+--- a/src/document_core/commands/page_number_position.rs
++++ b/src/document_core/commands/page_number_position.rs
+@@ -22,7 +22,8 @@ fn invalid(message: &str) -> HwpError {
+ fn parse_input(props_json: &str) -> Result<PageNumberPos, HwpError> {
+     let input: PageNumberPositionInput =
+         serde_json::from_str(props_json).map_err(|_| invalid("쪽 번호 위치/모양 계약 오류"))?;
+-    if input.format > 7 {
++    // [Jueony] OWPML NumberType1 codes 0..=16, as Hangul 2024 stores 쪽 번호 모양 (12-22).
++    if input.format > 16 {
+         return Err(invalid("지원하지 않는 쪽 번호 모양"));
+     }
+     if !(1..=10).contains(&input.position) {
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index acae605..7019590 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -5646,8 +5646,19 @@ fn parse_page_num_attrs(e: &quick_xml::events::BytesStart) -> PageNumberPos {
+                     "ROMAN_SMALL" => 3,
+                     "LATIN_CAPITAL" => 4,
+                     "LATIN_SMALL" => 5,
+-                    "HANGUL" => 6,
+-                    "HANJA" => 7,
++                    // [Jueony] The rest of OWPML NumberType1 as Hangul 2024 writes it (12-22);
++                    // HANGUL and HANJA are what Jueony wrote for 가나다 and 一二三 before.
++                    "CIRCLED_LATIN_CAPITAL" => 6,
++                    "CIRCLED_LATIN_SMALL" => 7,
++                    "HANGUL_SYLLABLE" | "HANGUL" => 8,
++                    "CIRCLED_HANGUL_SYLLABLE" => 9,
++                    "HANGUL_JAMO" => 10,
++                    "CIRCLED_HANGUL_JAMO" => 11,
++                    "HANGUL_PHONETIC" => 12,
++                    "IDEOGRAPH" | "HANJA" => 13,
++                    "CIRCLED_IDEOGRAPH" => 14,
++                    "DECAGON_CIRCLE" => 15,
++                    "DECAGON_CIRCLE_HANJA" => 16,
+                     _ => 0,
+                 };
+             }
+diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
+index fa1542d..d04ce9b 100644
+--- a/src/renderer/layout/utils.rs
++++ b/src/renderer/layout/utils.rs
+@@ -356,8 +356,8 @@ pub(crate) fn format_page_number(
+     suffix_char: char,
+     dash_char: char,
+ ) -> String {
+-    let num_fmt = NumFmt::from_hwp_format(format);
+-    let formatted = format_number(page_num as u16, num_fmt);
++    // [Jueony] 쪽 번호 모양 codes are OWPML NumberType1 (6 Ⓐ, 8 가, 13 一, 15 갑, 16 甲).
++    let formatted = crate::renderer::format_page_number_code(page_num as u16, format);
+     let prefix = if prefix_char != '\0' {
+         prefix_char.to_string()
+     } else {
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index bd16171..c38b35b 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -3096,6 +3096,32 @@ pub fn format_number(number: u16, format: NumberFormat) -> String {
+     }
+ }
+ 
++/// [Jueony] A 쪽 번호 모양 code (OWPML NumberType1, as Hangul 2024 stores it in both HWP and
++/// HWPX: 12-22, a private COM instance saved 6 as CIRCLED_LATIN_CAPITAL, 8 HANGUL_SYLLABLE,
++/// 13 IDEOGRAPH, 15 DECAGON_CIRCLE and 16 DECAGON_CIRCLE_HANJA) as the number's text.
++pub fn format_page_number_code(number: u16, code: u8) -> String {
++    let nth = |set: &[&str]| number.checked_sub(1).and_then(|index| set.get(usize::from(index)))
++        .map(|text| (*text).to_owned()).unwrap_or_else(|| number.to_string());
++    let circled = |first: u32, count: u16| number.checked_sub(1).filter(|index| *index < count)
++        .and_then(|index| char::from_u32(first + u32::from(index))).map(String::from)
++        .unwrap_or_else(|| number.to_string());
++    match code {
++        0..=5 => format_number(number, NumberFormat::from_hwp_format(code)),
++        6 => circled(0x24B6, 26),
++        7 => circled(0x24D0, 26),
++        8 => format_number(number, NumberFormat::HangulGaNaDa),
++        9 => format_number(number, NumberFormat::CircledHangulSyllable),
++        10 => format_number(number, NumberFormat::HangulJamo),
++        11 => circled(0x3260, 14),
++        12 => format_number(number, NumberFormat::HangulNumber),
++        13 => format_number(number, NumberFormat::HanjaNumber),
++        14 => circled(0x3280, 10),
++        15 => nth(&["갑", "을", "병", "정", "무", "기", "경", "신", "임", "계"]),
++        16 => nth(&["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"]),
++        _ => number.to_string(),
++    }
++}
++
+ /// 원 문자 변환 (① ~ ⑳, 이후 숫자)
+ fn format_circled_digit(n: u16) -> String {
+     const CIRCLED: [char; 20] = [
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index 5332923..627c63b 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -3247,8 +3247,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
+         3 => "ROMAN_SMALL",
+         4 => "LATIN_CAPITAL",
+         5 => "LATIN_SMALL",
+-        6 => "HANGUL",
+-        7 => "HANJA",
++        // [Jueony] OWPML NumberType1, as Hangul 2024 writes it (12-22).
++        6 => "CIRCLED_LATIN_CAPITAL",
++        7 => "CIRCLED_LATIN_SMALL",
++        8 => "HANGUL_SYLLABLE",
++        9 => "CIRCLED_HANGUL_SYLLABLE",
++        10 => "HANGUL_JAMO",
++        11 => "CIRCLED_HANGUL_JAMO",
++        12 => "HANGUL_PHONETIC",
++        13 => "IDEOGRAPH",
++        14 => "CIRCLED_IDEOGRAPH",
++        15 => "DECAGON_CIRCLE",
++        16 => "DECAGON_CIRCLE_HANJA",
+         _ => "DIGIT",
+     }
+ }

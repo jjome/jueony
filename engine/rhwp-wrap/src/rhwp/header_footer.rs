@@ -122,7 +122,9 @@ impl EngineDocument {
         // A representable extended HWP control occupies eight UTF-16 code units.
         // Predict its append-only delta and leave all original control slots intact.
         owner.char_count = owner.char_count.checked_add(8).ok_or(HeaderFooterError::UnsupportedContent)?;
-        owner.controls.push(empty_story(kind, pages));
+        let area = story_text_area(&expected.section_def.page_def, kind);
+        let owner = &mut expected.paragraphs[0];
+        owner.controls.push(empty_story(kind, pages, area));
         owner.align_ctrl_data_records();
         let expected_section = section_model_digest(&expected);
         let neighbors = other_section_state(document, section_index);
@@ -741,7 +743,15 @@ fn supports_story_creation(section: &Section) -> bool {
     definitions.next().is_none() && record_digest(owner_definition) == record_digest(definition)
 }
 
-fn empty_story(kind: HeaderFooterKind, pages: HeaderFooterPages) -> Control {
+/// The text area Hangul 2024 gives a new 머리말/꼬리말: the body's width and its own margin
+/// (12-22: 42520 × 4252 on A4 with 30 mm sides and a 15 mm header).
+fn story_text_area(page: &::rhwp::model::page::PageDef, kind: HeaderFooterKind) -> (u32, u32) {
+    let paper_width = if page.landscape { page.height } else { page.width };
+    let width = paper_width.saturating_sub(page.margin_left).saturating_sub(page.margin_right).saturating_sub(page.margin_gutter);
+    (width, if kind == HeaderFooterKind::Header { page.margin_header } else { page.margin_footer })
+}
+
+fn empty_story(kind: HeaderFooterKind, pages: HeaderFooterPages, (text_width, text_height): (u32, u32)) -> Control {
     let apply_to = match pages {
         HeaderFooterPages::All => HeaderFooterApply::Both,
         HeaderFooterPages::Even => HeaderFooterApply::Even,
@@ -750,8 +760,8 @@ fn empty_story(kind: HeaderFooterKind, pages: HeaderFooterPages) -> Control {
     let raw_attr = u32::from(page_marker(pages));
     let paragraphs = vec![Paragraph::default()];
     match kind {
-        HeaderFooterKind::Header => Control::Header(Box::new(Header { apply_to, raw_attr, paragraphs, ..Header::default() })),
-        HeaderFooterKind::Footer => Control::Footer(Box::new(Footer { apply_to, raw_attr, paragraphs, ..Footer::default() })),
+        HeaderFooterKind::Header => Control::Header(Box::new(Header { apply_to, raw_attr, paragraphs, text_width, text_height, ..Header::default() })),
+        HeaderFooterKind::Footer => Control::Footer(Box::new(Footer { apply_to, raw_attr, paragraphs, text_width, text_height, ..Footer::default() })),
     }
 }
 

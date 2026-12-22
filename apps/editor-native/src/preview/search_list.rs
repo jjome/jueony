@@ -1242,22 +1242,18 @@ impl Preview {
         Ok(())
     }
 
-    /// 문단 첫 글자 장식: the caret paragraph's first letter moves into a borderless box
-    /// `lines` lines tall at the paragraph's corner, and the text wraps beside it. The box is
-    /// placed on the paper, so it stays where it is when lines are added above the paragraph.
+    /// 문단 첫 글자 장식: the caret paragraph's first letter moves into the box Hangul 2024 makes
+    /// (12-22): a locked square hung on the paragraph's corner, two or three lines tall, with the text
+    /// flowing on its right. The engine sizes the box from the paragraph's letters and line spacing.
     pub(crate) fn insert_drop_cap(&mut self, lines: u8) -> Result<(), DocumentError> {
         let (version, at) = self.body_insertion()?;
         let start = TextPosition { paragraph: at.paragraph, byte: 0 };
         let text = self.editor.paragraph(version, at.paragraph)?.to_owned();
         let first = text.chars().next().filter(|first| !first.is_whitespace() && !first.is_control()).ok_or(DocumentError::InvalidRange)?;
-        // Page DIPs (1/96 inch) to 1/7200 inch; the box is as tall as the lines it spans.
-        let corner = self.editor.caret_rect(version, start)?;
-        let line = corner.height * 75.0;
-        let height = (line * f64::from(lines.clamp(2, 3)) * 1.3).round() as u32;
-        let width = if first.is_ascii() { height * 11 / 20 } else { height * 17 / 20 };
+        // The size is a placeholder the engine replaces; the offset names the lines.
         let updated = self.editor.insert_shape(
-            version, start, 9, (PageLength(width.max(600)), PageLength(height.max(600))),
-            (PageLength((corner.x.max(0.0) * 75.0).round() as u32), PageLength((corner.y.max(0.0) * 75.0).round() as u32)), &first.to_string(),
+            version, start, 9, (PageLength(2600), PageLength(2600)),
+            (PageLength(u32::from(lines.clamp(2, 3))), PageLength(0)), &first.to_string(),
         )?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret: start }));

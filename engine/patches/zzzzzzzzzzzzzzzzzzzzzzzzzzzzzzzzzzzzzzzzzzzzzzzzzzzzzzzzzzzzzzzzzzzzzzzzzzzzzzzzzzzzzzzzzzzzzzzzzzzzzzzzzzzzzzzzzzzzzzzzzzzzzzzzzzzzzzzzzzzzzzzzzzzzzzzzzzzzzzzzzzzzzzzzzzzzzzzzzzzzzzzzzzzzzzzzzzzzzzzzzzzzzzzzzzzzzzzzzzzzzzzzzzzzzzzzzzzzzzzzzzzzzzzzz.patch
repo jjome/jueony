@@ -185,10 +185,27 @@ index b961840..187349f 100644
      pub fn delete_bookmark_native(
          &mut self,
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index acae605..7019590 100644
+index acae605..29a1625 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -5646,8 +5646,19 @@ fn parse_page_num_attrs(e: &quick_xml::events::BytesStart) -> PageNumberPos {
+@@ -3905,6 +3905,16 @@ fn parse_object_element_attrs(
+             // [#2840] 개체 잠금(lock) — 종전 미파싱으로 <hp:equation> 직렬화 시
+             // 항상 "0"으로 되돌아가 원본의 잠금 상태가 유실됐다.
+             b"lock" => common.locked = attr_str(&attr) == "1",
++            // [Jueony] 도형의 dropcapstyle 도 읽는다: 한글 2024 의 문단 첫 글자 장식은 글상자(rect)에
++            // DoubleLine/TripleLine/Margin 을 적고, 버리면 다시 저장할 때 장식이 풀린다.
++            b"dropcapstyle" => {
++                common.drop_cap_style = match attr_str(&attr).as_str() {
++                    "DoubleLine" => crate::model::shape::DropCapStyle::DoubleLine,
++                    "TripleLine" => crate::model::shape::DropCapStyle::TripleLine,
++                    "Margin" => crate::model::shape::DropCapStyle::Margin,
++                    _ => crate::model::shape::DropCapStyle::None,
++                };
++            }
+             _ => {}
+         }
+     }
+@@ -5646,8 +5656,19 @@ fn parse_page_num_attrs(e: &quick_xml::events::BytesStart) -> PageNumberPos {
                      "ROMAN_SMALL" => 3,
                      "LATIN_CAPITAL" => 4,
                      "LATIN_SMALL" => 5,
@@ -210,6 +227,40 @@ index acae605..7019590 100644
                      _ => 0,
                  };
              }
+@@ -7906,6 +7927,16 @@ fn parse_hp_chart_element(
+             // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
+             // 되돌아가 차트 개체의 잠금 상태가 유실됐다.
+             b"lock" => common.locked = attr_str(&attr) == "1",
++            // [Jueony] 도형의 dropcapstyle 도 읽는다: 한글 2024 의 문단 첫 글자 장식은 글상자(rect)에
++            // DoubleLine/TripleLine/Margin 을 적고, 버리면 다시 저장할 때 장식이 풀린다.
++            b"dropcapstyle" => {
++                common.drop_cap_style = match attr_str(&attr).as_str() {
++                    "DoubleLine" => crate::model::shape::DropCapStyle::DoubleLine,
++                    "TripleLine" => crate::model::shape::DropCapStyle::TripleLine,
++                    "Margin" => crate::model::shape::DropCapStyle::Margin,
++                    _ => crate::model::shape::DropCapStyle::None,
++                };
++            }
+             _ => {}
+         }
+     }
+@@ -8050,6 +8081,16 @@ fn parse_hp_ole_element(
+             // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
+             // 되돌아가 OLE 개체의 잠금 상태가 유실됐다.
+             b"lock" => common.locked = attr_str(&attr) == "1",
++            // [Jueony] 도형의 dropcapstyle 도 읽는다: 한글 2024 의 문단 첫 글자 장식은 글상자(rect)에
++            // DoubleLine/TripleLine/Margin 을 적고, 버리면 다시 저장할 때 장식이 풀린다.
++            b"dropcapstyle" => {
++                common.drop_cap_style = match attr_str(&attr).as_str() {
++                    "DoubleLine" => crate::model::shape::DropCapStyle::DoubleLine,
++                    "TripleLine" => crate::model::shape::DropCapStyle::TripleLine,
++                    "Margin" => crate::model::shape::DropCapStyle::Margin,
++                    _ => crate::model::shape::DropCapStyle::None,
++                };
++            }
+             // [#5716] groupLevel — 종전 미파싱으로 그룹 멤버 OLE 의 중첩 레벨이
+             // 왕복 시 0 으로 유실됐다(직렬화기 하드코딩도 같은 이슈에서 제거).
+             b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
 index 39f9246..1e610c9 100644
 --- a/src/renderer/layout/table_layout.rs
@@ -309,3 +360,52 @@ index 5332923..627c63b 100644
          _ => "DIGIT",
      }
  }
+diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
+index 4aedada..ecd3f75 100644
+--- a/src/serializer/hwpx/shape.rs
++++ b/src/serializer/hwpx/shape.rs
+@@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
+             ("textFlow", tf),
+             // [#2840] lock(개체 잠금) — 파서가 읽기 시작했으므로 IR 값을 방출한다.
+             ("lock", bool01(c.locked)),
+-            ("dropcapstyle", "None"),
++            ("dropcapstyle", drop_cap_style_str(c.drop_cap_style)),
+             ("href", sa.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &instid),
+@@ -231,7 +231,7 @@ pub fn write_line<W: Write>(
+         ("textFlow", text_flow_str(c.text_flow)),
+         // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+         ("lock", bool01(c.locked)),
+-        ("dropcapstyle", "None"),
++        ("dropcapstyle", drop_cap_style_str(c.drop_cap_style)),
+         ("href", sa.href.as_deref().unwrap_or("")),
+         ("groupLevel", &group_level),
+         ("instid", &instid),
+@@ -357,7 +357,7 @@ pub fn write_container_open<W: Write>(
+             ("textFlow", tf),
+             // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+             ("lock", bool01(common.locked)),
+-            ("dropcapstyle", "None"),
++            ("dropcapstyle", drop_cap_style_str(common.drop_cap_style)),
+             ("href", sa.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &id_str),
+@@ -451,7 +451,7 @@ pub(crate) fn write_ole<W: Write>(
+             ("textFlow", tf),
+             // [#2840] lock(개체 잠금) — IR 보존 값 방출.
+             ("lock", bool01(c.locked)),
+-            ("dropcapstyle", "None"),
++            ("dropcapstyle", drop_cap_style_str(c.drop_cap_style)),
+             ("href", ole.drawing.shape_attr.href.as_deref().unwrap_or("")),
+             ("groupLevel", &group_level),
+             ("instid", &instid_str),
+@@ -559,7 +559,7 @@ fn write_chart_element<W: Write>(
+             ("textWrap", text_wrap_str(c.text_wrap)),
+             ("textFlow", text_flow_str(c.text_flow)),
+             ("lock", bool01(c.locked)),
+-            ("dropcapstyle", "None"),
++            ("dropcapstyle", drop_cap_style_str(c.drop_cap_style)),
+             ("chartIDRef", chart_id_ref),
+         ],
+     )?;

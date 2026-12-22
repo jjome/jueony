@@ -234,6 +234,21 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         }
         let target = at.paragraph;
+        // 문단 첫 글자 장식 sizes its own box: the letter height and a line pitch for each further line
+        // (the caller names the lines, 2 or 3, in the offset).
+        let size = if kind == 9 {
+            let document = self.core.document();
+            let host = super::body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+            let letter = host.char_shapes.first().and_then(|shape| document.doc_info.char_shapes.get(shape.char_shape_id as usize))
+                .map(|shape| shape.base_size).filter(|size| *size > 0).unwrap_or(1000) as u32;
+            let pitch = document.doc_info.para_shapes.get(usize::from(host.para_shape_id))
+                .filter(|shape| shape.line_spacing_type == ::rhwp::model::style::LineSpacingType::Percent && shape.line_spacing > 0)
+                .map_or(letter * 160 / 100, |shape| letter * shape.line_spacing as u32 / 100);
+            let side = letter + pitch * (offset.0.0.clamp(2, 3) - 1);
+            (crate::PageLength(side), crate::PageLength(side))
+        } else {
+            size
+        };
         // A shape is anchored, not typed, so any body paragraph takes one, even one that already
         // holds shapes or pictures.
         let start = super::body_paragraph(&self.core, target).ok_or(EditDocumentError::ParagraphNotFound)?
@@ -261,7 +276,8 @@ impl EngineDocument {
             }
             let earlier_shapes = shape_instances(core, target);
             core.create_shape_control_native(
-                target.section, target.paragraph, start, size.0.0, size.1.0, offset.0.0, offset.1.0,
+                target.section, target.paragraph, start, size.0.0, size.1.0,
+                if kind == 9 { 0 } else { offset.0.0 }, if kind == 9 { 0 } else { offset.1.0 },
                 // Text flows around a rectangle (Square), which is also how Jueony can draw it; a
                 // text box sits in front of the text, as Hangul places a drawn one.
                 false, if matches!(kind, 0 | 7) { "InFrontOfText" } else { "Square" }, shape_type, false, false, points,
@@ -274,27 +290,41 @@ impl EngineDocument {
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
             if kind == 9 {
-                // A borderless box, its letter as tall as the box. It stays placed on the paper, where
-                // the caller put the paragraph's corner: the engine wraps lines only beside such a box.
+                // 문단 첫 글자 장식 as Hangul 2024 saves it (12-22): a locked, size-protected square box
+                // marked DoubleLine or TripleLine, hung on the paragraph's corner with the text
+                // flowing on its right, no line or fill, no inner margin and 3 mm to the text; its
+                // side is the letter height plus a line pitch for each further line (2600 and 4200
+                // for 10 pt at 160 %), and the centred letter is as tall as the box.
                 let control = core.document().sections[target.section].paragraphs[target.paragraph].controls.iter()
                     .rposition(|control| matches!(control, Control::Shape(_))).ok_or(EditDocumentError::EditFailed)?;
-                let size_pt = (size.1.0 * 3 / 4 / 100).max(10) * 100;
+                let side = size.1.0;
                 core.apply_char_format_in_cell_native(
-                    target.section, target.paragraph, control, 0, 0, 0, 1, &format!("{{\"fontSize\":{size_pt}}}"),
+                    target.section, target.paragraph, control, 0, 0, 0, 1, &format!("{{\"fontSize\":{side}}}"),
                 ).map_err(|_| EditDocumentError::EditFailed)?;
-                core.set_shape_properties_native(target.section, target.paragraph, control,
-                    r#"{"textWrap":"Square","lineType":0,"borderWidth":0,"fillType":"none","outerMarginLeft":0,"outerMarginTop":0,"outerMarginBottom":0,"outerMarginRight":283}"#,
-                ).map_err(|_| EditDocumentError::EditFailed)?;
+                core.apply_para_format_in_cell_native(target.section, target.paragraph, control, 0, 0, r#"{"alignment":"center"}"#)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                core.set_shape_properties_native(target.section, target.paragraph, control, concat!(
+                    r#"{"textWrap":"Square","lineType":0,"borderWidth":0,"fillType":"none","#,
+                    r#""outerMarginLeft":0,"outerMarginTop":0,"outerMarginBottom":0,"outerMarginRight":850,"#,
+                    r#""tbMarginLeft":0,"tbMarginRight":0,"tbMarginTop":0,"tbMarginBottom":0,"tbVerticalAlign":"Center","#,
+                    r#""vertRelTo":"Para","horzRelTo":"Para","vertOffset":0,"horzOffset":0,"#,
+                    r#""allowOverlap":true,"sizeProtect":true,"restrictInPage":true}"#,
+                )).map_err(|_| EditDocumentError::EditFailed)?;
                 let paragraph = core.document_mut().sections.get_mut(target.section)
                     .and_then(|section| section.paragraphs.get_mut(target.paragraph))
                     .ok_or(EditDocumentError::EditFailed)?;
                 if let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control) {
                     if let ::rhwp::model::shape::ShapeObject::Rectangle(rectangle) = shape.as_mut() {
-                        rectangle.common.drop_cap_style = if size.1.0 > 2 * size.0.0 {
+                        // The caller names the lines in the offset; the box itself hangs at 0, 0.
+                        rectangle.common.drop_cap_style = if offset.0.0 >= 3 {
                             ::rhwp::model::shape::DropCapStyle::TripleLine
                         } else {
                             ::rhwp::model::shape::DropCapStyle::DoubleLine
                         };
+                        rectangle.common.text_flow = ::rhwp::model::shape::TextFlow::RightOnly;
+                        rectangle.common.locked = true;
+                        // Hangul's box also carries rotateimage="1".
+                        rectangle.drawing.shape_attr.rotate_image = true;
                     }
                 }
                 // The letter leaves the line last: editing the text beside a placed box is what makes

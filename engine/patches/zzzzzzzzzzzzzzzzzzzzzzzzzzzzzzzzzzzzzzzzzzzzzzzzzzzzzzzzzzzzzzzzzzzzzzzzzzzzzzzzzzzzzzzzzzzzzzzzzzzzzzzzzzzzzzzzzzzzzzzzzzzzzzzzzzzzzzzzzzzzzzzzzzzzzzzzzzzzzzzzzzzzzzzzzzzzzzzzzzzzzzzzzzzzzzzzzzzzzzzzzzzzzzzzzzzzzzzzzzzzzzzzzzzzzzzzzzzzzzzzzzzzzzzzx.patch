@@ -400,17 +400,18 @@ index c87e796..377843c 100644
  
 diff --git a/src/renderer/layout/hangul_rare_letter_widths.rs b/src/renderer/layout/hangul_rare_letter_widths.rs
 new file mode 100644
-index 0000000..e2abfdc
+index 0000000..692aa3e
 --- /dev/null
 +++ b/src/renderer/layout/hangul_rare_letter_widths.rs
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,373 @@
 +//! [Jueony] The advances Hangul 2024 gives letters 함초롬바탕 (HCR Batang) lacks in the engine's
 +//! width tables, in thousandths of an em, measured in Hangul 2024 on 2026-12-22: each letter
 +//! typed after 가 1500 times in a 10pt 함초롬바탕 paragraph and the letters counted over thirty
 +//! lines (가 alone: 1306). Hangul lays these out wider than the font file's own advances (U+0100
 +//! 0.726 against 0.706; the Cyrillic extensions U+A640..U+A69F as wide as 가), so a paragraph
 +//! of them breaks into more lines than a measurement of the font gives (char-convert-source:
-+//! 113 lines in Hangul, 104 measured).
++//! 113 lines in Hangul, 104 measured). U+2C2F and U+2C5F (Unicode 14) all but vanish after 가 yet
++//! stand a full em after a; they take the em.
 +
 +/// (code point, advance in thousandths of an em), sorted by code point.
 +static HCR_BATANG_MEASURED: &[(u32, u16)] = &[
@@ -666,13 +667,13 @@ index 0000000..e2abfdc
 +    (0x2C12, 661), (0x2C13, 544), (0x2C14, 693), (0x2C15, 956), (0x2C16, 833), (0x2C17, 760), (0x2C18, 661), (0x2C19, 661),
 +    (0x2C1A, 913), (0x2C1B, 661), (0x2C1C, 661), (0x2C1D, 726), (0x2C1E, 833), (0x2C1F, 726), (0x2C20, 661), (0x2C21, 630),
 +    (0x2C22, 726), (0x2C23, 726), (0x2C24, 726), (0x2C25, 913), (0x2C26, 726), (0x2C27, 1146), (0x2C28, 1095), (0x2C29, 1256),
-+    (0x2C2A, 956), (0x2C2B, 693), (0x2C2C, 443), (0x2C2D, 693), (0x2C2E, 693), (0x2C2F, 12), (0x2C30, 492), (0x2C31, 492),
++    (0x2C2A, 956), (0x2C2B, 693), (0x2C2C, 443), (0x2C2D, 693), (0x2C2E, 693), (0x2C2F, 1000), (0x2C30, 492), (0x2C31, 492),
 +    (0x2C32, 661), (0x2C33, 544), (0x2C34, 661), (0x2C35, 420), (0x2C36, 630), (0x2C37, 544), (0x2C38, 661), (0x2C39, 693),
 +    (0x2C3A, 693), (0x2C3B, 492), (0x2C3C, 544), (0x2C3D, 334), (0x2C3E, 630), (0x2C3F, 661), (0x2C40, 443), (0x2C41, 354),
 +    (0x2C42, 467), (0x2C43, 375), (0x2C44, 492), (0x2C45, 661), (0x2C46, 630), (0x2C47, 544), (0x2C48, 443), (0x2C49, 443),
 +    (0x2C4A, 661), (0x2C4B, 492), (0x2C4C, 492), (0x2C4D, 572), (0x2C4E, 600), (0x2C4F, 518), (0x2C50, 443), (0x2C51, 492),
 +    (0x2C52, 544), (0x2C53, 518), (0x2C54, 518), (0x2C55, 661), (0x2C56, 544), (0x2C57, 833), (0x2C58, 760), (0x2C59, 913),
-+    (0x2C5A, 726), (0x2C5B, 518), (0x2C5C, 334), (0x2C5D, 492), (0x2C5E, 518), (0x2C5F, 12), (0x2C60, 726), (0x2C61, 544),
++    (0x2C5A, 726), (0x2C5B, 518), (0x2C5C, 334), (0x2C5D, 492), (0x2C5E, 518), (0x2C5F, 1000), (0x2C60, 726), (0x2C61, 544),
 +    (0x2C62, 661), (0x2C63, 600), (0x2C64, 693), (0x2C65, 572), (0x2C66, 492), (0x2C67, 760), (0x2C68, 661), (0x2C69, 693),
 +    (0x2C6A, 630), (0x2C6B, 661), (0x2C6C, 544), (0x2C6D, 760), (0x2C6E, 833), (0x2C6F, 693), (0x2C70, 760), (0x2C71, 600),
 +    (0x2C72, 1046), (0x2C73, 872), (0x2C74, 630), (0x2C75, 544), (0x2C76, 544), (0x2C77, 600), (0x2C78, 726), (0x2C79, 354),

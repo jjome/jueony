@@ -405,11 +405,12 @@ impl Preview {
     /// 보통 모양 (Ctrl+Shift+Z, Alt+Shift+C) over any block, or for the text typed next at a caret:
     /// every 속성 goes off; 글꼴, 크기 and 색 stay.
     pub(crate) fn make_characters_plain(&mut self) {
+        // Hangul 2024 (12-22) also puts the shadow colour back to its #B2B2B2.
         let plain = |effects: BodyCharacterEffects| BodyCharacterEffects {
-            outline: 0, shadow: 0, emphasis: 0, emboss: false, engrave: false, ..effects
+            outline: 0, shadow: 0, emphasis: 0, emboss: false, engrave: false, shadow_color: [0xB2, 0xB2, 0xB2], ..effects
         };
         let off = plain(BodyCharacterEffects::default());
-        let on = BodyCharacterEffects { outline: 1, shadow: 1, emphasis: 1, emboss: true, engrave: true, ..off };
+        let on = BodyCharacterEffects { outline: 1, shadow: 1, emphasis: 1, emboss: true, engrave: true, shadow_color: [0, 0, 0], ..off };
         let change = CharacterChange {
             bold: Some(false), italic: Some(false), underline: Some(false), strike: Some(false),
             script: Some(BodyScript::Normal), effects: Some((on, off)), ..Default::default()

@@ -25,10 +25,11 @@ fn colour_of(command: MenuCommand) -> Option<[u8; 3]> {
         MenuCommand::TextColourBlack => [0, 0, 0],
         MenuCommand::TextColourRed => [255, 0, 0],
         MenuCommand::TextColourBlue => [0, 0, 255],
-        MenuCommand::TextColourPurple => [128, 0, 128],
+        // Hangul 2024 (12-22): 자주 is #993366 and 청록 #008080.
+        MenuCommand::TextColourPurple => [0x99, 0x33, 0x66],
         MenuCommand::TextColourGreen => [0, 128, 0],
         MenuCommand::TextColourYellow => [255, 255, 0],
-        MenuCommand::TextColourCyan => [0, 255, 255],
+        MenuCommand::TextColourCyan => [0x00, 0x80, 0x80],
         MenuCommand::TextColourWhite => [255, 255, 255],
         _ => return None,
     })

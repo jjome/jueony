@@ -176,7 +176,7 @@ fn run_places() {
 /// Compatible-layout documents paginate as Hangul 2024 does (12-22, the page count Hangul gives
 /// each as it opens it): objects running past the page bottom, a 자리 차지 object and its line
 /// going on together, a MS Word float table reaching into the bottom margin, and a 훈민정음 line
-/// whose big blank does not make it taller.
+/// whose big blank does not make it taller; and rare letters of 함초롬바탕 at Hangul's widths.
 #[test]
 fn compatible_documents_paginate_as_hangul() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -188,6 +188,8 @@ fn compatible_documents_paginate_as_hangul() {
         ("hangul-compatible-layout-table-anchor-word.hwpx", 29),
         ("hangul-compatible-layout-table-anchor-word-held.hwp", 29),
         ("hangul-compatible-layout-hunmin-hunmin.hwpx", 2),
+        // Letters 함초롬바탕 lacks, as wide as Hangul lays them out.
+        ("../../../../apps/editor-native/tests/fixtures/char-convert-source.hwpx", 19),
     ] {
         let document = open_document(&std::fs::read(fixtures.join(name)).unwrap()).unwrap();
         let pages = document.layout(rhwp_wrap::PageRange(0..1)).unwrap().total_pages;

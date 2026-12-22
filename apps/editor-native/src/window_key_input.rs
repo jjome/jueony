@@ -86,6 +86,12 @@ impl WindowState {
         if self.cell_view_active() {
             return;
         }
+        // Ctrl+H, Ctrl+J and Ctrl+M make these characters too; those keys are shortcuts (Ctrl+Shift+H
+        // 가로 합계, Ctrl+Shift+J 가로 평균), not a Backspace or Enter (12-22: 가로 합계 in a cell
+        // reading "80" left "8" and the sum, the 0 taken by the Backspace character).
+        if pressed(VK_CONTROL.0) && [0x08, 0x0A, 0x0D].contains(&input.0) {
+            return;
+        }
         // A chosen table, or objects chosen by 개체 선택, take letters as their own keys, not as text.
         if self.preview.try_borrow().is_ok_and(|preview| preview.boxed_table().is_some() || preview.has_box_selection()) {
             return;

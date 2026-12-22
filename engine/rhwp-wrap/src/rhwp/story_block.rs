@@ -30,9 +30,10 @@ fn tabbed_shape(core: &mut DocumentCore, shape: u16, tabs: StoryLineTabs) -> u16
         return shape;
     }
     let definition = TabDef {
-        raw_data: None, attr: if tabs.auto_right { 2 } else { 0 },
+        // Hangul 2024 (12-23) turns both automatic tabs on for 문단 오른쪽 끝 자동 탭.
+        raw_data: None, attr: if tabs.auto_right { 3 } else { 0 },
         tabs: tabs.right.map(|(position, fill)| TabItem { position, tab_type: 1, fill_type: fill.min(3) }).into_iter().collect(),
-        auto_tab_left: false, auto_tab_right: tabs.auto_right,
+        auto_tab_left: tabs.auto_right, auto_tab_right: tabs.auto_right,
     };
     let document = core.document_mut();
     let id = document.find_or_create_tab_def(definition);
@@ -40,6 +41,17 @@ fn tabbed_shape(core: &mut DocumentCore, shape: u16, tabs: StoryLineTabs) -> u16
 }
 
 fn line_shape(core: &mut DocumentCore, base: LineShape, level: u8, tabs: StoryLineTabs) -> LineShape {
+    // 254 is an empty line between lists and 255 a list's heading in the 차례 제목 style.
+    if level == 254 {
+        return base;
+    }
+    if level == 255 {
+        let found = core.document().doc_info.styles.iter().take(256).enumerate()
+            .find(|(_, style)| style.style_type == 0 && style.local_name == "차례 제목")
+            .map_or(base, |(id, style)| LineShape { paragraph: style.para_shape_id, style: id as u8, character: u32::from(style.char_shape_id) });
+        // The heading takes the automatic tabs with the lines.
+        return if tabs.auto_right { LineShape { paragraph: tabbed_shape(core, found.paragraph, tabs), ..found } } else { found };
+    }
     let name = format!("차례 {}", level + 1);
     let styled = core.document().doc_info.styles.iter().take(256).enumerate()
         .find(|(_, style)| tabs.contents_styles && style.style_type == 0 && style.local_name == name)
@@ -131,8 +143,9 @@ pub(super) fn insert_block(
     let field = field.map(|field| field_control(field, field_id));
     let mut new = build_lines(core, &paragraph, base, field, lines, tabs, &[], field_id + 1)?;
     let mut first = paragraph.clone();
-    if empty {
-        // The first line goes into the empty paragraph the caret stands in.
+    if empty && lines[0].level != 255 {
+        // The first line goes into the empty paragraph the caret stands in; a heading starts
+        // below it, as in Hangul.
         let line = new.remove(0);
         join_line(&mut head, &line, &mut first)?;
     } else {

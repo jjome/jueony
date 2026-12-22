@@ -33,6 +33,11 @@ impl Preview {
     /// The lines `contents` gathers from the document as it is now, in Hangul's order: 제목 차례,
     /// then 표, 그림 and 수식 차례, each with its page after a tab.
     pub(crate) fn gather_contents(&self, contents: &Contents) -> Vec<StoryLine> {
+        self.gather_counted(contents).0
+    }
+
+    /// [`Self::gather_contents`] with how many lines 제목, 표, 그림 and 수식 차례 each take.
+    fn gather_counted(&self, contents: &Contents) -> (Vec<StoryLine>, [usize; 4]) {
         let infos = self.editor.story_paragraphs(self.version).unwrap_or_default();
         // The lists themselves are not gathered.
         let mut own = vec![false; infos.len()];
@@ -40,14 +45,18 @@ impl Preview {
             own[block.first..=block.last].fill(true);
         }
         let mut lines = self.gather_titles(contents, &infos, &own);
+        let mut counts = [lines.len(), 0, 0, 0];
         for kind in (0..3).filter(|kind| contents.objects[*kind]) {
-            lines.extend(self.gather_objects(contents, &infos, kind));
+            let found = self.gather_objects(contents, &infos, kind);
+            counts[kind + 1] = found.len();
+            lines.extend(found);
         }
-        lines.into_iter().map(|(at, mut line)| {
+        let lines = lines.into_iter().map(|(at, mut line)| {
             let page = self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1);
             line.text = format!("{}\t{page}", line.text);
             line
-        }).collect()
+        }).collect();
+        (lines, counts)
     }
 
     fn gather_titles(&self, contents: &Contents, infos: &[StoryParagraphInfo], own: &[bool]) -> Vec<(TextPosition, StoryLine)> {
@@ -131,13 +140,18 @@ impl Preview {
     /// list in it. Returns how many lines went in.
     pub(crate) fn make_contents(&mut self, contents: &Contents, as_field: bool) -> Result<usize, DocumentError> {
         let (start, at) = self.body_insertion()?;
-        let lines = self.gather_contents(contents);
+        let (lines, counts) = self.gather_counted(contents);
         if lines.is_empty() {
             return Ok(0);
         }
         let tabs = self.contents_tabs(contents, at.paragraph.section);
         let field = as_field.then(|| StoryField::Contents { command: contents.command() });
-        let edit = |lines: Vec<StoryLine>| StoryEdit::InsertBlock { at: (body_story(at.paragraph), at.byte), field: field.clone(), lines, tabs };
+        let titled = contents.levels.is_some() || !contents.styles.is_empty() || !contents.style_names.is_empty() || contents.codes;
+        let chosen = [titled, contents.objects[0], contents.objects[1], contents.objects[2]];
+        let edit = |lines: Vec<StoryLine>| {
+            let lines = if as_field { lines } else { headed(lines, counts, chosen) };
+            StoryEdit::InsertBlock { at: (body_story(at.paragraph), at.byte), field: field.clone(), lines, tabs }
+        };
         let (mut version, mut outcome) = self.editor.apply_story_edit(start, &edit(lines.clone()))?;
         // The list moves what comes after it, so its pages are read again with it there.
         let now = self.reading_at(version, |preview| preview.gather_contents(contents));
@@ -311,6 +325,23 @@ impl Preview {
 
 /// `lines` with the pages `now` gives the same titles; `now` may hold more lines (a list put in as
 /// text can be gathered itself).
+/// 문자열로 넣기 as Hangul 2024 sets it (12-23): each chosen list under its own heading line
+/// (`<제목 차례>`, `<표 차례>`, …) in the 차례 제목 style, with an empty line between the lists.
+/// Level 255 is a heading and 254 an empty line for the engine.
+fn headed(lines: Vec<StoryLine>, counts: [usize; 4], chosen: [bool; 4]) -> Vec<StoryLine> {
+    let mut lines = lines.into_iter();
+    let mut out = Vec::new();
+    for (kind, name) in ["<제목 차례>", "<표 차례>", "<그림 차례>", "<수식 차례>"].into_iter().enumerate().filter(|(kind, _)| chosen[*kind]) {
+        if !out.is_empty() {
+            out.push(StoryLine { text: String::new(), level: 254, link: None });
+        }
+        out.push(StoryLine { text: name.to_owned(), level: 255, link: None });
+        out.extend(lines.by_ref().take(counts[kind]));
+    }
+    out.extend(lines);
+    out
+}
+
 fn settle(lines: &[StoryLine], now: Vec<StoryLine>) -> Vec<StoryLine> {
     let mut now = now.into_iter();
     let mut settled = Vec::with_capacity(lines.len());

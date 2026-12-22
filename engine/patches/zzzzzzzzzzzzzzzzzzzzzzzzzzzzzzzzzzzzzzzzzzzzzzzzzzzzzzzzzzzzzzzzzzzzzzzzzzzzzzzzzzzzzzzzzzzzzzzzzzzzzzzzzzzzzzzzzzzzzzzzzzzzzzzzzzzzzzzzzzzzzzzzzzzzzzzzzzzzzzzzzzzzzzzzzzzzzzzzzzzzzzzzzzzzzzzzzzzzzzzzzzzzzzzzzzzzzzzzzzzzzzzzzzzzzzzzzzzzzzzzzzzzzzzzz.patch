@@ -74,6 +74,28 @@ index acae605..7019590 100644
                      _ => 0,
                  };
              }
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 39f9246..1e610c9 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -3777,7 +3777,16 @@ impl LayoutEngine {
+                 continue;
+             }
+             if cell.col_span == 1 && (cell.col as usize) < col_count {
+-                let w = hwpunit_to_px(cell.width as i32, self.dpi) * width_scale;
++                // Hangul 2024 (12-22) draws a column no narrower than its cells' left and right
++                // margins and 1 mm: a table turned 줄/칸 stores 282-unit cells and draws 1303.
++                let (left, right) = if cell.apply_inner_margin {
++                    (cell.padding.left, cell.padding.right)
++                } else {
++                    (table.padding.left, table.padding.right)
++                };
++                let least = i32::from(left.max(0)) + i32::from(right.max(0)) + 283;
++                let width = if cell.width > 0 { (cell.width as i32).max(least) } else { 0 };
++                let w = hwpunit_to_px(width, self.dpi) * width_scale;
+                 if w > col_widths[cell.col as usize] {
+                     col_widths[cell.col as usize] = w;
+                 }
 diff --git a/src/renderer/layout/utils.rs b/src/renderer/layout/utils.rs
 index fa1542d..d04ce9b 100644
 --- a/src/renderer/layout/utils.rs

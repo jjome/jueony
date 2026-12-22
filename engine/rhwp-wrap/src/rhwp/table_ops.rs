@@ -117,6 +117,30 @@ fn fitted_height(table: &Table) -> Option<u32> {
         .then_some(height)
 }
 
+/// The narrowest Hangul draws a cell: its left and right margins and 1 mm.
+fn least_width(table: &Table, cell: &Cell) -> u32 {
+    let padding = if cell.apply_inner_margin { cell.padding } else { table.padding };
+    (i32::from(padding.left.max(0)) + i32::from(padding.right.max(0)) + 283) as u32
+}
+
+/// For a table without merged cells turned 줄/칸 into `next`: the widths of its new columns (the
+/// old rows' stored heights) and the heights of its new rows (the old columns' drawn widths).
+fn turned_sizes(table: &Table, next: &Table) -> Option<(Vec<u32>, Vec<u32>)> {
+    let plain = |table: &Table| table.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1));
+    if !plain(table) || !plain(next) || next.row_count != table.col_count || next.col_count != table.row_count {
+        return None;
+    }
+    let mut widths = vec![0_u32; usize::from(table.row_count)];
+    let mut heights = vec![0_u32; usize::from(table.col_count)];
+    for cell in &table.cells {
+        let row = widths.get_mut(usize::from(cell.row))?;
+        *row = (*row).max(cell.height);
+        let column = heights.get_mut(usize::from(cell.col))?;
+        *column = (*column).max(cell.width.max(least_width(table, cell)));
+    }
+    (widths.iter().chain(&heights).all(|size| *size > 0)).then_some((widths, heights))
+}
+
 /// The border list entry equal to `wanted`, or a new one after those in `made`.
 fn border_id(fills: &[BorderFill], made: &mut Vec<BorderFill>, mut wanted: BorderFill) -> Option<u16> {
     wanted.raw_data = None;
@@ -350,28 +374,65 @@ impl EngineDocument {
         }
         let (mut next, reflow) = shape.write(table).ok_or(UnsupportedContent)?;
         next.padding = padding;
-        // Hangul 2024 (12-22) turns the table's own diagonals over with it: 줄 기준 뒤집기 and
-        // 180도 set both lower-corner bits of the table's border/fill, lines or not.
+        // Hangul 2024 (12-22) turns the table's own diagonals over with it, lines or not: the
+        // lower-corner bits of its border/fill turn as a cell's diagonals do (줄 기준 뒤집기 and
+        // 180도 set both, 줄/칸 뒤집기 the ／ one, 칸 기준 neither).
         if let TableOp::Flip { flip, .. } = op {
-            let (turn, mirror_rows, _) = flip.steps();
+            let (turn, mirror_rows, mirror_columns) = flip.steps();
             let own = next.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id)));
-            if let Some(fill) = own.filter(|_| mirror_rows && !turn) {
+            if let Some(fill) = own {
+                let (mut slash, mut back) = (fill.attr & (1 << 11) != 0, fill.attr & (1 << 12) != 0);
+                if turn {
+                    slash = !slash;
+                }
+                if mirror_rows {
+                    (slash, back) = (!back, !slash);
+                }
+                if mirror_columns {
+                    (slash, back) = (back, slash);
+                }
                 let mut turned = fill.clone();
-                turned.attr ^= (1 << 11) | (1 << 12);
-                next.border_fill_id = border_id(fills, &mut made, turned).ok_or(UnsupportedContent)?;
+                turned.attr = (fill.attr & !((1 << 11) | (1 << 12))) | u16::from(slash) << 11 | u16::from(back) << 12;
+                if turned != *fill {
+                    next.border_fill_id = border_id(fills, &mut made, turned).ok_or(UnsupportedContent)?;
+                }
             }
         }
         // A table whose rows fit their text stores one small height in every cell and keeps the
         // rows in its frame. Hangul 2024 (12-22) keeps that height when it puts in or takes out
         // rows and columns or turns the table over, so the new cells take it too, as long as the
         // rows measure the same.
-        if matches!(op, TableOp::Insert { .. } | TableOp::Delete { .. } | TableOp::Flip { .. }) {
+        let turned = matches!(op, TableOp::Flip { flip, .. } if flip.steps().0);
+        if matches!(op, TableOp::Insert { .. } | TableOp::Delete { .. } | TableOp::Flip { .. }) && !turned {
             if let Some(height) = fitted_height(table).filter(|_| next.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1))) {
                 let mut kept = next.clone();
                 kept.cells.iter_mut().for_each(|cell| cell.height = height);
                 let drawn = self.core.measure_table_rows_native(section, &next);
                 if drawn.is_some() && self.core.measure_table_rows_native(section, &kept) == drawn {
                     next = kept;
+                }
+            }
+        }
+        // Hangul 2024 (12-22) turns a table's sizes with it: 줄/칸 뒤집기 and the 90도 turns give
+        // the new columns the stored heights of the old rows and the new rows the drawn widths of
+        // the old columns, then mirror them as the cells are, and the frame holds what is drawn.
+        if let TableOp::Flip { flip, .. } = op {
+            let (turn, mirror_rows, mirror_columns) = flip.steps();
+            if turn {
+                if let Some((mut widths, mut heights)) = turned_sizes(table, &next) {
+                    if mirror_rows { heights.reverse(); }
+                    if mirror_columns { widths.reverse(); }
+                    for cell in &mut next.cells {
+                        cell.width = widths[usize::from(cell.col)];
+                        cell.height = heights[usize::from(cell.row)];
+                    }
+                    let drawn: u32 = (0..widths.len()).map(|column| {
+                        next.cells.iter().filter(|cell| usize::from(cell.col) == column)
+                            .map(|cell| cell.width.max(least_width(&next, cell))).max().unwrap_or(0)
+                    }).sum();
+                    next.common.width = drawn;
+                    next.common.height = heights.iter().sum();
+                    store_common(&mut next);
                 }
             }
         }

@@ -72,6 +72,23 @@ index f5af78d..54bfc01 100644
          section.raw_stream = None;
  
          // 재페이지네이션 (머리말/꼬리말이 추가되면 페이지 레이아웃에 영향)
+diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
+index f0ff053..1e51b0d 100644
+--- a/src/document_core/commands/object_ops/equation.rs
++++ b/src/document_core/commands/object_ops/equation.rs
+@@ -684,7 +684,11 @@ impl DocumentCore {
+             script: script.to_string(),
+             font_size,
+             color,
+-            baseline: 85,
++            // [Jueony] 한글 2024 는 수식마다 기준선 비율을 저장한다 (a+b 86, 분수 69, 적분 62).
++            // 고정값 85 대신 이 수식의 조판 기준선을 쓴다. 한글의 글자 기준선(86 %)에 맞추려 6 을
++            // 더한다: a+b 86, 분수 66.
++            baseline: ((crate::renderer::equation::intrinsic_baseline_ratio(script, font_size) * 100.0).round() as i32 + 6)
++                .clamp(40, 95) as i16,
+             version_info: "Equation Version 60".to_string(),
+             font_name: "HYhwpEQ".to_string(),
+             ..Default::default()
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
 index 9b36222..b251c45 100644
 --- a/src/document_core/commands/object_ops/table.rs
@@ -313,6 +330,26 @@ index acae605..29a1625 100644
              // [#5716] groupLevel — 종전 미파싱으로 그룹 멤버 OLE 의 중첩 레벨이
              // 왕복 시 0 으로 유실됐다(직렬화기 하드코딩도 같은 이슈에서 제거).
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
+diff --git a/src/renderer/equation/mod.rs b/src/renderer/equation/mod.rs
+index 62e606d..0ff8a16 100644
+--- a/src/renderer/equation/mod.rs
++++ b/src/renderer/equation/mod.rs
+@@ -51,6 +51,15 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
+     )
+ }
+ 
++/// [Jueony] 수식 기준선이 상자 높이에서 차지하는 비율(%): 위에서 기준선까지 / 높이.
++/// 한글 2024 는 a+b 86, x^2 89, 분수 69 처럼 수식마다 다른 값을 저장한다 (12-22 실측).
++pub fn intrinsic_baseline_ratio(script: &str, font_size: u32) -> f64 {
++    let font_size_px = super::hwpunit_to_px(font_size.max(1) as i32, super::DEFAULT_DPI);
++    let ast = parser::EqParser::new(tokenizer::tokenize(script)).parse();
++    let layout = layout::EqLayout::new(font_size_px).layout(&ast);
++    if layout.height > 0.0 { layout.baseline / layout.height } else { 0.0 }
++}
++
+ /// 수학 글꼴 HYhwpEQ에는 한글 cmap이 없으므로 한글은 본문 대체 글꼴로 그린다.
+ /// 보호된 크기와 한글 대체가 없는 수식은 저장 상자 계약을 유지한다.
+ /// 대체 경로는 폭·높이·기준선을 같은 AST에서 얻어 측정과 paint가 함께 소비한다.
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
 index 39f9246..1e610c9 100644
 --- a/src/renderer/layout/table_layout.rs

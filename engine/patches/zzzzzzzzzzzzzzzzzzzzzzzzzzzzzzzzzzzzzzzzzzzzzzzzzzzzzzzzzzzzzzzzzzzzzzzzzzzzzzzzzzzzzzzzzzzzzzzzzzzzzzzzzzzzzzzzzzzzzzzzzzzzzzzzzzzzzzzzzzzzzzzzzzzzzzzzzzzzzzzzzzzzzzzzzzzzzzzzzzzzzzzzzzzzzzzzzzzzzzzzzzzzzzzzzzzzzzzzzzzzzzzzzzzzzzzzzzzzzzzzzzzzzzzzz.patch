@@ -120,6 +120,70 @@ index 2a1d51b..d92f506 100644
          return Err(invalid("지원하지 않는 쪽 번호 모양"));
      }
      if !(1..=10).contains(&input.position) {
+diff --git a/src/document_core/queries/bookmark_query.rs b/src/document_core/queries/bookmark_query.rs
+index b961840..187349f 100644
+--- a/src/document_core/queries/bookmark_query.rs
++++ b/src/document_core/queries/bookmark_query.rs
+@@ -141,6 +141,59 @@ impl DocumentCore {
+         Ok(r#"{"ok":true}"#.to_string())
+     }
+ 
++    /// 색인 표시 추가 (Jueony): 지정 위치에 IndexMark 컨트롤을 삽입한다. 한글 2024 는 색인 표시를
++    /// 캐럿 자리의 컨트롤로 저장한다 (<hp:indexmark><hp:firstKey/>, 12-22 실측).
++    pub fn add_index_mark_native(
++        &mut self,
++        sec: usize,
++        para: usize,
++        char_offset: usize,
++        first_key: &str,
++        second_key: &str,
++    ) -> Result<String, HwpError> {
++        if first_key.trim().is_empty() {
++            return Ok(r#"{"ok":false}"#.to_string());
++        }
++        let paragraph = self
++            .document
++            .sections
++            .get_mut(sec)
++            .ok_or_else(|| HwpError::RenderError("구역 범위 초과".into()))?
++            .paragraphs
++            .get_mut(para)
++            .ok_or_else(|| HwpError::RenderError("문단 범위 초과".into()))?;
++        let insert_idx = find_control_insert_index(paragraph, char_offset);
++        paragraph.controls.insert(
++            insert_idx,
++            Control::IndexMark(crate::model::control::IndexMark {
++                first_key: first_key.to_string(),
++                second_key: second_key.to_string(),
++                tail: None,
++            }),
++        );
++        if paragraph.ctrl_data_records.len() >= insert_idx {
++            paragraph.ctrl_data_records.insert(insert_idx, None);
++        }
++        // 책갈피와 같이 스트림에서 8유닛을 차지한다.
++        paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++        paragraph.char_count += 8;
++        paragraph.stored_text_partition_dirty = true;
++        if let Some(active) = self.active_field.as_mut() {
++            if active.section_idx == sec
++                && active.para_idx == para
++                && active.cell_path.is_none()
++                && active.control_idx >= insert_idx
++            {
++                active.control_idx += 1;
++            }
++        }
++        if let Some(s) = self.document.sections.get_mut(sec) {
++            s.raw_stream = None;
++        }
++        self.recompose_section(sec);
++        Ok(r#"{"ok":true}"#.to_string())
++    }
++
+     /// 책갈피 삭제
+     pub fn delete_bookmark_native(
+         &mut self,
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
 index acae605..7019590 100644
 --- a/src/parser/hwpx/section.rs

@@ -1934,3 +1934,23 @@ impl Preview {
         Ok(true)
     }
 }
+
+impl Preview {
+    /// 색인 표시, kept in the document as Hangul 2024 keeps it (12-22): in front of the word the
+    /// caret is in or just after ("xx abc|" and "xx a|bc" both mark before "abc").
+    pub(crate) fn add_index_mark_at_caret(&mut self, first: &str, second: &str) -> Result<(), DocumentError> {
+        let (version, mut at) = self.body_insertion()?;
+        if let Some((_, before)) = self.text_before_caret() {
+            let before = before.get(..at.byte.min(before.len())).unwrap_or(&before);
+            at.byte = before.rfind(char::is_whitespace).map_or(0, |space| space + before[space..].chars().next().map_or(1, char::len_utf8));
+        }
+        let next = self.editor.add_body_index_mark(version, at, first, second)?;
+        self.refresh_story_page(next);
+        Ok(())
+    }
+
+    /// Every 색인 표시 the document holds: 첫 번째 낱말 and 두 번째 낱말.
+    pub(crate) fn body_index_marks(&self) -> Vec<(String, String)> {
+        self.editor.body_index_marks(self.version)
+    }
+}

@@ -2220,6 +2220,16 @@ impl Jueony {
         self.host.paragraph_starts_with_table(version, paragraph)
     }
 
+    /// Every 색인 표시 in the body: 첫 번째 낱말 and 두 번째 낱말.
+    pub fn body_index_marks(&self, version: DocumentVersion) -> Vec<(String, String)> {
+        self.host.body_index_marks(version)
+    }
+
+    /// 색인 표시 at a body position, kept in the document as Hangul keeps it; one undo step.
+    pub fn add_body_index_mark(&mut self, version: DocumentVersion, at: TextPosition, first: &str, second: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.add_body_index_mark(version, at, first, second)
+    }
+
     /// 감추기 flags of a body paragraph: header, footer, master page, border, fill, page number.
     pub fn paragraph_page_hide(&self, version: DocumentVersion, paragraph: Paragraph) -> [bool; 6] {
         self.host.paragraph_page_hide(version, paragraph)

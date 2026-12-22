@@ -1736,6 +1736,16 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// 색인 표시 at a body position, kept in the document as Hangul keeps it.
+    fn add_body_index_mark(&self, _document: &mut Self::Document, _at: TextPosition, _first: &str, _second: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    /// Every 색인 표시 in the body: 첫 번째 낱말 and 두 번째 낱말.
+    fn body_index_marks(&self, _document: &Self::Document) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
     /// 감추기 flags of a body paragraph: header, footer, master page, border, fill, page number.
     fn paragraph_page_hide(&self, _document: &Self::Document, _paragraph: Paragraph) -> [bool; 6] {
         [false; 6]

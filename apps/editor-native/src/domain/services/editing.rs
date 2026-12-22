@@ -1828,6 +1828,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_starts_with_table(&document.document, paragraph)
     }
 
+    pub(crate) fn body_index_marks(&self, document: &EngineDocument<E>) -> Vec<(String, String)> {
+        self.engine.body_index_marks(&document.document)
+    }
+
+    /// 색인 표시 at a body position as one history entry.
+    pub(crate) fn add_body_index_mark(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: crate::TextPosition, first: &str, second: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.add_body_index_mark(document, at, first, second))?;
+        Ok(version)
+    }
+
     pub(crate) fn paragraph_page_hide(&self, document: &EngineDocument<E>, paragraph: crate::Paragraph) -> [bool; 6] {
         self.engine.paragraph_page_hide(&document.document, paragraph)
     }

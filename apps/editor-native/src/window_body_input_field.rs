@@ -182,7 +182,17 @@ impl WindowState {
         self.file_prompt.set(false);
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let Some((word, group)) = mark else { return };
-        crate::index_dialog::add_mark(word.clone(), group);
+        // Hangul 2024 keeps the mark in the document at the caret (12-22). Where the caret cannot
+        // take one (a block, a cell), the mark is kept for this run only, as before.
+        // The dialog gives (word, group); the document keeps 첫 번째 낱말 then 두 번째 낱말.
+        let (first, second) = if group.is_empty() { (word.as_str(), "") } else { (group.as_str(), word.as_str()) };
+        let kept = self.preview.borrow_mut().add_index_mark_at_caret(first, second).is_ok();
+        if kept {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        } else {
+            crate::index_dialog::add_mark(word.clone(), group);
+        }
         self.set_notice(hwnd, &format!("'{word}'을(를) 색인에 표시했습니다."));
     }
 
@@ -191,7 +201,15 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let marks = crate::index_dialog::marks();
+        // The marks the document holds (Hangul's too), then those kept for this run only.
+        let mut marks: Vec<(String, String)> = self.preview.borrow().body_index_marks().into_iter()
+            .map(|(first, second)| if second.is_empty() { (first, second) } else { (second, first) }).collect();
+        for mark in crate::index_dialog::marks() {
+            if !marks.contains(&mark) {
+                marks.push(mark);
+            }
+        }
+        marks.dedup();
         if marks.is_empty() {
             let text: Vec<u16> = "색인을 만들어 줄 색인 표시가 없습니다.".encode_utf16().chain([0]).collect();
             let title: Vec<u16> = "색인 만들기".encode_utf16().chain([0]).collect();

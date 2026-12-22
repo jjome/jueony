@@ -3886,6 +3886,16 @@ impl Document {
         self.inner.body_bookmarks()
     }
 
+    /// 색인 표시 at a body position, kept in the document as Hangul keeps it.
+    pub fn add_body_index_mark(&mut self, position: TextPosition, first: &str, second: &str) -> Result<(), EditDocumentError> {
+        self.inner.add_body_index_mark(position, first, second)
+    }
+
+    /// Every 색인 표시 in the body: 첫 번째 낱말 and 두 번째 낱말.
+    pub fn body_index_marks(&self) -> Vec<(String, String)> {
+        self.inner.body_index_marks()
+    }
+
     pub fn add_body_bookmark(&mut self, position: TextPosition, name: &str) -> Result<BodyBookmarkAddress, BodyBookmarkError> {
         self.inner.add_body_bookmark(position, name)
     }

@@ -3824,6 +3824,14 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_starts_with_table(body_paragraph(paragraph))
     }
 
+    fn add_body_index_mark(&self, document: &mut Document, at: TextPosition, first: &str, second: &str) -> Result<(), DocumentError> {
+        document.add_body_index_mark(engine_position(at), first, second).map_err(edit_error)
+    }
+
+    fn body_index_marks(&self, document: &Document) -> Vec<(String, String)> {
+        document.body_index_marks()
+    }
+
     fn paragraph_page_hide(&self, document: &Document, paragraph: Paragraph) -> [bool; 6] {
         document.paragraph_page_hide(body_paragraph(paragraph))
     }

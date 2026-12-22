@@ -1994,6 +1994,16 @@ impl Host {
             .is_some_and(|doc| self.editing.paragraph_starts_with_table(doc, paragraph))
     }
 
+    pub(crate) fn body_index_marks(&self, version: DocumentVersion) -> Vec<(String, String)> {
+        self.documents.get(&version.document).filter(|doc| doc.version() == version)
+            .map_or_else(Vec::new, |doc| self.editing.body_index_marks(doc))
+    }
+
+    pub(crate) fn add_body_index_mark(&mut self, version: DocumentVersion, at: TextPosition, first: &str, second: &str) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_body_index_mark(doc, version, at, first, second)
+    }
+
     pub(crate) fn paragraph_page_hide(&self, version: DocumentVersion, paragraph: Paragraph) -> [bool; 6] {
         self.documents.get(&version.document).filter(|doc| doc.version() == version)
             .map_or([false; 6], |doc| self.editing.paragraph_page_hide(doc, paragraph))

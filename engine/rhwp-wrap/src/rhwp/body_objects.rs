@@ -286,6 +286,33 @@ impl EngineDocument {
         })
     }
 
+    /// 색인 표시 at a body position: Hangul 2024 keeps the mark as a control at the caret (12-22).
+    pub(crate) fn add_body_index_mark(&mut self, at: TextPosition, first: &str, second: &str) -> Result<(), EditDocumentError> {
+        if first.trim().is_empty() || first.chars().chain(second.chars()).any(char::is_control) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let BodyParagraph { section, paragraph } = at.paragraph;
+        self.add_control_beside(at, |core, scalar| {
+            core.document_mut().sections[section].paragraphs[paragraph].align_ctrl_data_records();
+            match core.add_index_mark_native(section, paragraph, scalar, first, second) {
+                Ok(reply) if reply == r#"{"ok":true}"# => {
+                    core.relayout_inner_paragraph_native(section, paragraph, &[]).map_err(|_| EditDocumentError::EditFailed)
+                }
+                _ => Err(EditDocumentError::EditFailed),
+            }
+        }).map(|_| ())
+    }
+
+    /// Every 색인 표시 in the body, in document order: 첫 번째 낱말 and 두 번째 낱말.
+    pub(crate) fn body_index_marks(&self) -> Vec<(String, String)> {
+        self.core.document().sections.iter().flat_map(|section| &section.paragraphs)
+            .flat_map(|paragraph| &paragraph.controls)
+            .filter_map(|control| match control {
+                Control::IndexMark(mark) => Some((mark.first_key.clone(), mark.second_key.clone())),
+                _ => None,
+            }).collect()
+    }
+
     pub(super) fn add_bookmark_beside_objects(&mut self, at: TextPosition, name: &str) -> Result<usize, EditDocumentError> {
         let BodyParagraph { section, paragraph } = at.paragraph;
         self.add_control_beside(at, |core, scalar| {

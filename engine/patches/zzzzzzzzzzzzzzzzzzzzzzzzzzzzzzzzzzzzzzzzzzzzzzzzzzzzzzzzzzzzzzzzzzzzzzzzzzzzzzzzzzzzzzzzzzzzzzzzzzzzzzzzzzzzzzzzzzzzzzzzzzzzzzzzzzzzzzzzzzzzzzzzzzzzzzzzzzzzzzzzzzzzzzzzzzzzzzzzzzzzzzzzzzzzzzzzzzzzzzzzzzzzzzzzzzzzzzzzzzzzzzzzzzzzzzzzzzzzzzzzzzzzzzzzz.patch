@@ -184,6 +184,20 @@ index b961840..187349f 100644
      /// 책갈피 삭제
      pub fn delete_bookmark_native(
          &mut self,
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index 73e2434..4ea8fb3 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -3010,7 +3010,8 @@ fn insert_memo_field_in_para(
+     *field = Field {
+         field_type: FieldType::Memo,
+         command: format!("MEMO/65535/{}/{}/{}/{}/\\;;", memo_index, field_id, field_id, author),
+-        properties: 0,
++        // [Jueony] 한글 2024 는 새 메모 필드를 editable="1" 로 저장한다 (12-22 실측).
++        properties: 1,
+         extra_properties: 0,
+         field_id,
+         ctrl_id: tags::FIELD_MEMO,
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
 index acae605..29a1625 100644
 --- a/src/parser/hwpx/section.rs

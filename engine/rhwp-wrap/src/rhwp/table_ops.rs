@@ -107,6 +107,16 @@ fn blank_paragraph(cell: &Cell) -> Paragraph {
     Cell::new_from_template(0, 0, cell.width, cell.height, cell).paragraphs.pop().unwrap_or_else(Paragraph::new_empty)
 }
 
+/// The one height every cell of a table without merged cells stores, when its frame is taller
+/// than those rows: the rows are drawn to fit their text.
+fn fitted_height(table: &Table) -> Option<u32> {
+    let height = table.cells.first()?.height;
+    (height > 0
+        && table.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1) && cell.height == height)
+        && u64::from(table.common.height) > u64::from(height) * u64::from(table.row_count))
+        .then_some(height)
+}
+
 /// The border list entry equal to `wanted`, or a new one after those in `made`.
 fn border_id(fills: &[BorderFill], made: &mut Vec<BorderFill>, mut wanted: BorderFill) -> Option<u16> {
     wanted.raw_data = None;
@@ -340,6 +350,19 @@ impl EngineDocument {
         }
         let (mut next, reflow) = shape.write(table).ok_or(UnsupportedContent)?;
         next.padding = padding;
+        // A table whose rows fit their text stores one small height in every cell and keeps the
+        // rows in its frame. Hangul 2024 (12-22) keeps that height when it puts in or takes out
+        // rows and columns, so the new cells take it too, as long as the rows measure the same.
+        if matches!(op, TableOp::Insert { .. } | TableOp::Delete { .. }) {
+            if let Some(height) = fitted_height(table).filter(|_| next.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1))) {
+                let mut kept = next.clone();
+                kept.cells.iter_mut().for_each(|cell| cell.height = height);
+                let drawn = self.core.measure_table_rows_native(section, &next);
+                if drawn.is_some() && self.core.measure_table_rows_native(section, &kept) == drawn {
+                    next = kept;
+                }
+            }
+        }
         // In a vertical section the table hangs from its right side: what its left side moves by
         // says nothing, and its top side moves it down the column (Hangul 2024, 12-21).
         if owners.is_empty() && !next.common.treat_as_char && self.core.document().sections[section].section_def.page_def.writing != 0 {

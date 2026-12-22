@@ -350,10 +350,22 @@ impl EngineDocument {
         }
         let (mut next, reflow) = shape.write(table).ok_or(UnsupportedContent)?;
         next.padding = padding;
+        // Hangul 2024 (12-22) turns the table's own diagonals over with it: 줄 기준 뒤집기 and
+        // 180도 set both lower-corner bits of the table's border/fill, lines or not.
+        if let TableOp::Flip { flip, .. } = op {
+            let (turn, mirror_rows, _) = flip.steps();
+            let own = next.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id)));
+            if let Some(fill) = own.filter(|_| mirror_rows && !turn) {
+                let mut turned = fill.clone();
+                turned.attr ^= (1 << 11) | (1 << 12);
+                next.border_fill_id = border_id(fills, &mut made, turned).ok_or(UnsupportedContent)?;
+            }
+        }
         // A table whose rows fit their text stores one small height in every cell and keeps the
         // rows in its frame. Hangul 2024 (12-22) keeps that height when it puts in or takes out
-        // rows and columns, so the new cells take it too, as long as the rows measure the same.
-        if matches!(op, TableOp::Insert { .. } | TableOp::Delete { .. }) {
+        // rows and columns or turns the table over, so the new cells take it too, as long as the
+        // rows measure the same.
+        if matches!(op, TableOp::Insert { .. } | TableOp::Delete { .. } | TableOp::Flip { .. }) {
             if let Some(height) = fitted_height(table).filter(|_| next.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1))) {
                 let mut kept = next.clone();
                 kept.cells.iter_mut().for_each(|cell| cell.height = height);

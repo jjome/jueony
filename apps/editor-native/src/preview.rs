@@ -5919,6 +5919,17 @@ selected: &jueony_editor_native::PageEquation, script: Option<&str>,
 
     pub(crate) fn align_body_paragraph(&mut self, alignment: ParagraphAlignment) {
         let change = jueony_editor_native::text_format::ParagraphChange { alignment: Some(alignment), ..Default::default() };
+        // Hangul 2024 (12-22): 왼쪽·가운데·오른쪽 정렬 also set the 한글 줄 나눔 기준 to 어절
+        // (breakNonLatinWord BREAK_WORD); 양쪽·배분·나눔 정렬 leave it.
+        if matches!(alignment, ParagraphAlignment::Left | ParagraphAlignment::Center | ParagraphAlignment::Right)
+            && self.story_format_target().is_none()
+            && let Ok(breaking) = self.editor.paragraph_breaking(self.version, self.caret.paragraph)
+            && !breaking.korean_by_word
+        {
+            let after = jueony_editor_native::ParagraphBreaking { korean_by_word: true, ..breaking };
+            self.change_paragraphs(jueony_editor_native::text_format::ParagraphChange { breaking: Some((breaking, after)), ..change });
+            return;
+        }
         if self.story_format_target().is_some() {
             self.change_paragraphs(change);
             return;

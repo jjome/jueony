@@ -5280,6 +5280,13 @@ impl DocumentEngine for RhwpWrap {
             .map(footer_address).map_err(footer_error)
     }
 
+    fn create_header_footer_in(
+        &self, document: &mut Document, anchor: Paragraph, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        document.create_header_footer_in(body_paragraph(anchor), engine_story_kind(kind), engine_story_pages(pages))
+            .map(footer_address).map_err(footer_error)
+    }
+
     fn create_header_footer_from_template(
         &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
         template: HeaderFooterTemplate,

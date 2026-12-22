@@ -2013,7 +2013,15 @@ impl Preview {
         if self.header_footer_target() != target {
             return Err(DocumentError::StaleVersion);
         }
-        let receipt = self.editor.create_header_footer_from_template(target.0, target.1, kind, pages, template)?;
+        // Hangul 2024 puts an empty 머리말/꼬리말 in the caret's paragraph, so it applies from that
+        // page on (12-22). A caret elsewhere (a cell, another section) keeps the section's start.
+        let anchor = (template == HeaderFooterTemplate::Empty && self.cell_focus.is_none()
+            && self.caret.paragraph.section == target.1 && self.caret.paragraph.index != 0)
+            .then_some(self.caret.paragraph);
+        let receipt = match anchor.map(|anchor| self.editor.create_header_footer_in(target.0, anchor, kind, pages)) {
+            Some(Ok(receipt)) => receipt,
+            _ => self.editor.create_header_footer_from_template(target.0, target.1, kind, pages, template)?,
+        };
         self.refresh_story_page(receipt.version);
         Ok(())
     }

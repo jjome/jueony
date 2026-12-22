@@ -94,6 +94,18 @@ impl EngineDocument {
         kind: HeaderFooterKind,
         pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        self.create_header_footer_in(BodyParagraph { section: section_index, paragraph: 0 }, kind, pages)
+    }
+
+    /// Creates an empty header or footer whose control stands in the paragraph `anchor`, so it
+    /// applies from that paragraph's page on, as one made at the caret does in Hangul 2024 (12-22).
+    pub(crate) fn create_header_footer_in(
+        &mut self,
+        anchor: BodyParagraph,
+        kind: HeaderFooterKind,
+        pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        let section_index = anchor.section;
         let document = self.core.document();
         let section = document.sections.get(section_index).ok_or(HeaderFooterError::SectionNotFound)?;
         if direct_stories(section, section_index).any(|(address, _)| {
@@ -112,9 +124,9 @@ impl EngineDocument {
         if !raw_section_can_rebuild(section, &expected) {
             return Err(HeaderFooterError::UnsupportedContent);
         }
-        let owner = &mut expected.paragraphs[0];
+        let owner = expected.paragraphs.get_mut(anchor.paragraph).ok_or(HeaderFooterError::UnsupportedContent)?;
         let address = HeaderFooterAddress {
-            anchor: BodyParagraph { section: section_index, paragraph: 0 },
+            anchor,
             control: owner.controls.len(),
             kind,
             pages,
@@ -123,14 +135,14 @@ impl EngineDocument {
         // Predict its append-only delta and leave all original control slots intact.
         owner.char_count = owner.char_count.checked_add(8).ok_or(HeaderFooterError::UnsupportedContent)?;
         let area = story_text_area(&expected.section_def.page_def, kind);
-        let owner = &mut expected.paragraphs[0];
+        let owner = &mut expected.paragraphs[anchor.paragraph];
         owner.controls.push(empty_story(kind, pages, area));
         owner.align_ctrl_data_records();
         let expected_section = section_model_digest(&expected);
         let neighbors = other_section_state(document, section_index);
         let resources = document_resource_state(document);
         self.atomic_edit(|core| {
-            core.create_header_footer_native(section_index, kind == HeaderFooterKind::Header, page_marker(pages))
+            core.create_header_footer_at_native(section_index, anchor.paragraph, kind == HeaderFooterKind::Header, page_marker(pages))
                 .map_err(|_| EditDocumentError::EditFailed)?;
             verify_created_story(core, address, expected_section)?;
 

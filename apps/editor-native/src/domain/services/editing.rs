@@ -3379,6 +3379,19 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(HeaderFooterReceipt { version, address })
     }
 
+    pub(crate) fn create_header_footer_in(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, anchor: crate::Paragraph,
+        kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| {
+            engine.create_header_footer_in(document, anchor, kind, pages)
+        })?;
+        Ok(HeaderFooterReceipt { version, address })
+    }
+
     pub(crate) fn create_header_footer_from_template(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
         kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,

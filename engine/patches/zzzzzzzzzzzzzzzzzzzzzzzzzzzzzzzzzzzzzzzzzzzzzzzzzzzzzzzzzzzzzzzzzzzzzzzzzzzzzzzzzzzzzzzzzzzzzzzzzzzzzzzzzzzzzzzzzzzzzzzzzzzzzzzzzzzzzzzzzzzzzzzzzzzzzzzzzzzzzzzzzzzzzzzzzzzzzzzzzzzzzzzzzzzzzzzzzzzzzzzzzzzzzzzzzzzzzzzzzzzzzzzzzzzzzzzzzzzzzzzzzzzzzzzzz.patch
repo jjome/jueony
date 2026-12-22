@@ -1,8 +1,27 @@
 diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
-index f5af78d..1a03674 100644
+index f5af78d..54bfc01 100644
 --- a/src/document_core/commands/header_footer_ops.rs
 +++ b/src/document_core/commands/header_footer_ops.rs
-@@ -121,6 +121,13 @@ impl DocumentCore {
+@@ -96,6 +96,18 @@ impl DocumentCore {
+         section_idx: usize,
+         is_header: bool,
+         apply_to: u8,
++    ) -> Result<String, HwpError> {
++        self.create_header_footer_at_native(section_idx, 0, is_header, apply_to)
++    }
++
++    /// [Jueony] 머리말/꼬리말을 구역의 지정 문단에 만든다. 한글 2024 는 캐럿이 있는 문단에 컨트롤을
++    /// 두고 그 쪽부터 적용한다 (12-22 실측).
++    pub fn create_header_footer_at_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        is_header: bool,
++        apply_to: u8,
+     ) -> Result<String, HwpError> {
+         if section_idx >= self.document.sections.len() {
+             return Err(HwpError::RenderError(format!(
+@@ -121,6 +133,13 @@ impl DocumentCore {
          // blank2010의 0번 모양은 양쪽 정렬이다. 합성 HF에는 저장 LINE_SEG를 미리
          // 만들지 않아 파일명·쪽번호 같은 동적 필드가 현재 문서 문맥으로 해석되게 한다.
          let empty_para = Paragraph::default();
@@ -16,7 +35,7 @@ index f5af78d..1a03674 100644
  
          // 컨트롤 생성
          let ctrl = if is_header {
-@@ -129,6 +136,8 @@ impl DocumentCore {
+@@ -129,6 +148,8 @@ impl DocumentCore {
                  paragraphs: vec![empty_para],
                  raw_attr: apply_to as u32,
                  raw_ctrl_extra: Vec::new(),
@@ -25,7 +44,7 @@ index f5af78d..1a03674 100644
                  ..Default::default()
              }))
          } else {
-@@ -137,6 +146,8 @@ impl DocumentCore {
+@@ -137,21 +158,23 @@ impl DocumentCore {
                  paragraphs: vec![empty_para],
                  raw_attr: apply_to as u32,
                  raw_ctrl_extra: Vec::new(),
@@ -34,6 +53,25 @@ index f5af78d..1a03674 100644
                  ..Default::default()
              }))
          };
+ 
+         // 구역의 첫 번째 문단에 컨트롤 추가 (SectionDef 컨트롤이 있는 곳)
+         let section = &mut self.document.sections[section_idx];
+-        if section.paragraphs.is_empty() {
++        if para_idx >= section.paragraphs.len() {
+             return Err(HwpError::RenderError("구역에 문단이 없습니다".to_string()));
+         }
+-        section.paragraphs[0].controls.push(ctrl);
++        section.paragraphs[para_idx].controls.push(ctrl);
+         // [#3214] controls 만 늘리면 ctrl_data_records 와의 인덱스 대응이 깨져, 이후 같은
+         // 문단에 각주·미주·수식을 삽입할 때 ctrl_data_records.insert 가 범위를 넘어 패닉한다.
+-        section.paragraphs[0].align_ctrl_data_records();
++        section.paragraphs[para_idx].align_ctrl_data_records();
+         // 컨트롤 1개 = UTF-16 8 code units → char_count 갱신
+-        section.paragraphs[0].char_count += 8;
++        section.paragraphs[para_idx].char_count += 8;
+         section.raw_stream = None;
+ 
+         // 재페이지네이션 (머리말/꼬리말이 추가되면 페이지 레이아웃에 영향)
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
 index 9b36222..b251c45 100644
 --- a/src/document_core/commands/object_ops/table.rs

@@ -3055,6 +3055,13 @@ impl Document {
     }
 
     /// Creates a declaration holding one of the 머리말/꼬리말 마당 layouts.
+    /// Creates an empty header or footer in the paragraph `anchor`: it applies from that page on.
+    pub fn create_header_footer_in(
+        &mut self, anchor: BodyParagraph, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        self.inner.create_header_footer_in(anchor, kind, pages)
+    }
+
     pub fn create_header_footer_from_template(
         &mut self, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages, template: HeaderFooterTemplate,
     ) -> Result<HeaderFooterAddress, HeaderFooterError> {

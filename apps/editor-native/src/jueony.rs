@@ -3304,6 +3304,14 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Creates a header or footer holding one of the 머리말/꼬리말 마당 layouts.
+    /// Creates an empty header or footer whose control stands in the paragraph `anchor`: it
+    /// applies from that page on, as one made at the caret does in Hangul.
+    pub fn create_header_footer_in(
+        &mut self, version: DocumentVersion, anchor: Paragraph, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        self.host.create_header_footer_in(version, anchor, kind, pages)
+    }
+
     pub fn create_header_footer_from_template(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
         template: HeaderFooterTemplate,

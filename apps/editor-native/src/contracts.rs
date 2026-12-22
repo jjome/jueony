@@ -2459,6 +2459,13 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
 
+    /// An empty header or footer whose control stands in `anchor`, applying from its page on.
+    fn create_header_footer_in(
+        &self, _document: &mut Self::Document, _anchor: Paragraph, _kind: HeaderFooterKind, _pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer_from_template(
         &self, _document: &mut Self::Document, _section: usize, _kind: HeaderFooterKind, _pages: HeaderFooterPages,
         _template: HeaderFooterTemplate,

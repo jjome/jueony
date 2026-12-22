@@ -2976,6 +2976,13 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.editing.page_header_footer(self.current_document(version)?, page, kind)
     }
 
+    pub(crate) fn create_header_footer_in(
+        &mut self, version: DocumentVersion, anchor: Paragraph, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_header_footer_in(doc, version, anchor, kind, pages)
+    }
+
     pub(crate) fn create_header_footer_from_template(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
         template: HeaderFooterTemplate,

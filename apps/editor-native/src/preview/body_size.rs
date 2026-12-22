@@ -66,6 +66,13 @@ impl Preview {
     }
 
     pub(crate) fn move_selected_body_font(&mut self, forward: bool) {
+        // Hangul 2024 (12-22): the installed font after (before) the block's 한글 font, on every
+        // language slot (함초롬바탕 goes to 함초롬바탕 확장, back to 함초롬돋움 확장).
+        if let Some(name) = self.adjacent_installed_font(forward) {
+            if self.apply_installed_font(0, &name).is_ok() {
+                return;
+            }
+        }
         match self.edit_selected_body_font(forward) {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
             Ok(_) => {}
@@ -74,6 +81,15 @@ impl Preview {
                 self.show_notice("바꿀 다른 글꼴이 문서에 없거나 이 글자의 글꼴은 바꿀 수 없습니다.");
             },
         }
+    }
+
+    /// The installed font next to the block's 한글 font in the font list's order.
+    fn adjacent_installed_font(&self, forward: bool) -> Option<String> {
+        let look = self.format_look().ok()?;
+        let current = self.editor.font_declarations(self.version, 0).ok()?
+            .into_iter().find(|(id, _)| *id == look.fonts[0])?.1;
+        let names: Vec<String> = crate::font_check::installed_font_details().into_iter().map(|font| font.name).collect();
+        adjacent_name(&names, &current, forward)
     }
 
     fn edit_selected_body_font(&mut self, forward: bool) -> Result<DocumentVersion, DocumentError> {
@@ -121,6 +137,21 @@ fn font_cycle_language(text: &str) -> Option<usize> {
     language
 }
 
+/// The name after (before) `current` in the sorted `names`, wrapping round; a name not installed
+/// stands where it would sort.
+fn adjacent_name(names: &[String], current: &str, forward: bool) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let count = names.len();
+    let next = match (names.binary_search_by(|name| name.as_str().cmp(current)), forward) {
+        (Ok(at), true) => at + 1,
+        (Err(at), true) => at,
+        (Ok(at) | Err(at), false) => at + count - 1,
+    } % count;
+    Some(names[next].clone())
+}
+
 fn adjacent_declaration(declarations: &[(u16, String)], current: u16, forward: bool) -> Option<u16> {
     let ids: Vec<_> = declarations.iter().filter(|(_, name)| !name.trim().is_empty()).map(|(id, _)| *id).collect();
     let index = ids.iter().position(|&id| id == current)?;
@@ -142,5 +173,18 @@ mod tests {
         assert_eq!(font_cycle_language("한글"), Some(0));
         assert_eq!(font_cycle_language("Ab12"), Some(1));
         assert_eq!(font_cycle_language("한A"), None);
+    }
+
+    /// Hangul 2024 (12-22): 함초롬바탕 steps on to 함초롬바탕 확장 and back to 함초롬돋움 확장.
+    #[test]
+    fn installed_fonts_step_in_the_list_order() {
+        let names: Vec<String> = ["함초롬돋움", "함초롬돋움 확장", "함초롬바탕", "함초롬바탕 확장"].map(String::from).to_vec();
+        assert_eq!(adjacent_name(&names, "함초롬바탕", true).as_deref(), Some("함초롬바탕 확장"));
+        assert_eq!(adjacent_name(&names, "함초롬바탕", false).as_deref(), Some("함초롬돋움 확장"));
+        assert_eq!(adjacent_name(&names, "함초롬바탕 확장", true).as_deref(), Some("함초롬돋움"));
+        assert_eq!(adjacent_name(&names, "함초롬돋움", false).as_deref(), Some("함초롬바탕 확장"));
+        // Not installed: it stands where it would sort.
+        assert_eq!(adjacent_name(&names, "함초롬돋움 굵게", true).as_deref(), Some("함초롬돋움 확장"));
+        assert_eq!(adjacent_name(&names, "함초롬돋움 굵게", false).as_deref(), Some("함초롬돋움"));
     }
 }

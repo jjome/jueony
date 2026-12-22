@@ -64,22 +64,24 @@ impl Preview {
     }
 }
 
+/// The word Ctrl+←/→ moves over and Ctrl+T, Ctrl+Backspace take: as in Hangul 2024 (12-22) a run
+/// of anything but blanks ("가나다라abc", "마바사,12"), with the blanks after it going right.
 pub(super) fn word_range(text: &str, byte: usize, direction: Direction) -> Option<Range<usize>> {
+    let space = |ch: char| class(ch) == Class::Space;
     let range = match direction {
         Direction::Left => {
             let prefix = text.get(..byte)?;
-            let word_end = prefix.trim_end_matches(|ch| class(ch) == Class::Space).len();
-            let word = &prefix[..word_end];
-            let start = word.chars().next_back().map_or(0, |last| {
-                word.trim_end_matches(|ch| class(ch) == class(last)).len()
-            });
+            let word_end = prefix.trim_end_matches(space).len();
+            let start = prefix[..word_end].trim_end_matches(|ch| !space(ch)).len();
             start..byte
         }
         Direction::Right => {
             let tail = text.get(byte..)?;
-            let first = class(tail.chars().next()?);
-            let rest = tail.trim_start_matches(|ch| class(ch) == first);
-            let rest = if first == Class::Space { rest } else { rest.trim_start_matches(|ch| class(ch) == Class::Space) };
+            let rest = if space(tail.chars().next()?) {
+                tail.trim_start_matches(space)
+            } else {
+                tail.trim_start_matches(|ch| !space(ch)).trim_start_matches(space)
+            };
             byte..text.len() - rest.len()
         }
     };
@@ -284,40 +286,37 @@ mod tests {
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "첫 X");
     }
 
+    /// Hangul 2024 (12-22, "가나다라abc 마바사,12 끝"): Ctrl+→ goes 0 → 마 → 끝 → end and back,
+    /// Ctrl+T at the start leaves "마바사,12 끝", in the middle of 가나다라 it leaves "가나마바사,12 끝",
+    /// and Ctrl+Backspace at the end takes 끝 only.
     #[test]
-    fn legacy_word_classes_use_complete_unicode_scalars_and_unbounded_runs() {
-        let text = format!("한🙂{} 12", "x".repeat(80));
-        let latin = "한🙂".len();
-        let digits = latin + 81;
-        assert_eq!(word_range(&text, latin, Direction::Right), Some(latin..digits));
-        assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
-        assert_eq!(word_range(&text, latin, Direction::Left), Some("한".len()..latin));
-        assert_eq!(word_range(&text, "한".len() + 1, Direction::Right), None);
+    fn words_are_runs_of_anything_but_blanks_as_in_hangul() {
+        let text = "가나다라abc 마바사,12 끝";
+        let second = "가나다라abc ".len();
+        let third = "가나다라abc 마바사,12 ".len();
+        assert_eq!(word_range(text, 0, Direction::Right), Some(0..second));
+        assert_eq!(word_range(text, "가나".len(), Direction::Right), Some("가나".len()..second));
+        assert_eq!(word_range(text, second, Direction::Right), Some(second..third));
+        assert_eq!(word_range(text, third, Direction::Right), Some(third..text.len()));
+        assert_eq!(word_range(text, text.len(), Direction::Left), Some(third..text.len()));
+        assert_eq!(word_range(text, third, Direction::Left), Some(second..third));
+        assert_eq!(word_range(text, second, Direction::Left), Some(0..second));
+        // Blanks alone are their own run going right.
+        assert_eq!(word_range(text, second - 1, Direction::Right), Some(second - 1..second));
     }
 
-    /// G115: Ctrl+Backspace (left) and Ctrl+Delete (right) take whole Unicode-scalar runs with
-    /// no fifty-character cut, split the context where the character class changes, carry the
-    /// spaces after a word with it, and do nothing at the text ends or inside a character.
+    /// G115: no fifty-character cut, whole Unicode scalars, nothing at the text ends or inside a
+    /// character.
     #[test]
-    fn g115_word_ranges_follow_unicode_scalar_classes_past_fifty_characters() {
+    fn g115_word_ranges_take_unicode_scalars_past_fifty_characters() {
         let hangul = "가".repeat(80);
         let text = format!("{hangul}🙂🙂abc  123");
         let emoji = hangul.len();
-        let latin = emoji + "🙂🙂".len();
-        let spaces = latin + "abc".len();
+        let spaces = emoji + "🙂🙂abc".len();
         let digits = spaces + 2;
-        assert_eq!(text.len(), digits + 3);
-        // Eighty Hangul syllables are one word in either direction.
-        assert_eq!(word_range(&text, 0, Direction::Right), Some(0..emoji));
-        assert_eq!(word_range(&text, emoji, Direction::Left), Some(0..emoji));
-        // The supplementary-plane characters are their own run on both sides.
-        assert_eq!(word_range(&text, emoji, Direction::Right), Some(emoji..latin));
-        assert_eq!(word_range(&text, latin, Direction::Left), Some(emoji..latin));
-        // A Latin word takes the spaces after it, and the left word skips them back to the word.
-        assert_eq!(word_range(&text, latin, Direction::Right), Some(latin..digits));
-        assert_eq!(word_range(&text, digits, Direction::Left), Some(latin..digits));
+        assert_eq!(word_range(&text, 0, Direction::Right), Some(0..digits));
+        assert_eq!(word_range(&text, digits, Direction::Left), Some(0..digits));
         assert_eq!(word_range(&text, text.len(), Direction::Left), Some(digits..text.len()));
-        // Nothing at the ends, and nothing from inside a four-byte character.
         assert_eq!(word_range(&text, text.len(), Direction::Right), None);
         assert_eq!(word_range(&text, 0, Direction::Left), None);
         assert_eq!(word_range(&text, emoji + 2, Direction::Right), None);

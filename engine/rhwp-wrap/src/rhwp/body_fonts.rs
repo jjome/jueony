@@ -54,7 +54,8 @@ impl EngineDocument {
             return Ok(false);
         }
         let native_face = serialize_face_name(font);
-        Ok(font.alt_type == 1 && native_face.first() == Some(&1)
+        // 0x20 is the 기본 글꼴 name the writer fills in from its measured table, not the face's own.
+        Ok(font.alt_type == 1 && native_face.first().map(|attr| attr & !0x20) == Some(1)
             && matches!(font.hwpx_type_origin.as_ref(), None | Some(FontTypeOrigin::TrueType))
             && !font.is_embedded && font.bin_item_id_ref.is_empty() && font.resolved_bin_data_id.is_none()
             && font.alt_name.is_none() && font.type_info.is_none()
@@ -150,7 +151,9 @@ impl EngineDocument {
                         name: name.to_owned(), alt_type: 1,
                         hwpx_type_origin: (!hwp).then_some(FontTypeOrigin::TrueType), ..Font::default()
                     };
-                    if ::rhwp::serializer::doc_info::serialize_face_name(&face).first() != Some(&1) {
+                    // A plain TrueType record; 0x20 is the 기본 글꼴 name the writer adds for a face
+                    // it knows (함초롬돋움 확장, Hangul 2024 12-22).
+                    if ::rhwp::serializer::doc_info::serialize_face_name(&face).first().map(|attr| attr & !0x20) != Some(1) {
                         return Err(EditDocumentError::UnsupportedContent);
                     }
                     additions.push((language, face));

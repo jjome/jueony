@@ -413,25 +413,62 @@ impl Preview {
         Some(rect)
     }
 
-    /// 문단 위·아래로 이동 (Alt+Shift+↑ / Alt+Shift+↓): the caret's paragraph trades its text with the
-    /// one above or below, as 정렬 trades texts, and is left selected in its new place as Hangul
-    /// leaves it. Returns false at the first or last paragraph.
+    /// 문단 위·아래로 이동 (Alt+Shift+↑ / Alt+Shift+↓): the caret's paragraph changes places with the
+    /// one above or below, its letters, character shapes and paragraph shape going with it as in
+    /// Hangul 2024 (12-22: a 170% paragraph moved under a 160% one keeps its 170%), and is left
+    /// selected in its new place as Hangul leaves it. Returns false at the first or last paragraph.
     pub(crate) fn move_body_paragraph_text(&mut self, down: bool) -> Result<bool, DocumentError> {
+        use jueony_editor_native::clip_model::{ClipContent, ClipEdit, ClipPlace, ClipRead, ClipSource, ClipSpot, ShapeCopyParts};
         if !self.plain_body_caret() || self.has_body_span() || self.has_ordered_object_selection() {
             return Err(DocumentError::Unsupported);
         }
         let current = self.caret.paragraph;
         let Some(other) = self.adjacent_editable_body_paragraph(down) else { return Ok(false) };
+        if other.section != current.section {
+            return Err(DocumentError::Unsupported);
+        }
         let moving = self.editor.paragraph(self.version, current)?.to_owned();
-        let staying = self.editor.paragraph(self.version, other)?.to_owned();
+        self.editor.check_document_edit_policy(self.version)?;
+        let (upper, lower) = if down { (current, other) } else { (other, current) };
+        let at = |paragraph: Paragraph, byte: usize| ClipSpot { anchor: paragraph, path: Vec::new(), byte };
+        let below = |paragraph: Paragraph, by: usize| Paragraph { section: paragraph.section, index: paragraph.index + by };
         let mut version = self.version;
-        version = self.editor.replace_text(ReplaceText {
-            version, range: TextRange { paragraph: current, bytes: 0..moving.len() }, replacement: &staying,
-        })?;
-        version = self.editor.replace_text(ReplaceText {
-            version, range: TextRange { paragraph: other, bytes: 0..staying.len() }, replacement: &moving,
-        })?;
+        // Each paragraph's 문단 모양, to put back where the paragraph lands: a piece pasted
+        // at a paragraph's start takes that paragraph's shape.
+        let sample = |version, paragraph| self.editor.clip_read(version, ClipRead::Shapes { at: &at(paragraph, 0), cell: false })
+            .map(|piece| piece.document);
+        let (upper_shape, lower_shape) = (sample(version, upper)?, sample(version, lower)?);
+        // The lower paragraph with its break goes above the upper one; a last paragraph is given a
+        // break for the move, which goes again after it.
+        let last = self.editor.paragraph(version, below(lower, 1)).is_err();
+        if last {
+            let end = self.editor.paragraph(version, lower)?.len();
+            version = self.editor.split_paragraph(version, TextPosition { paragraph: lower, byte: end })?.version;
+        }
+        let source = ClipSource::Text { start: at(lower, 0), end: at(below(lower, 1), 0) };
+        let piece = self.editor.clip_read(version, ClipRead::Piece(&source))?;
+        version = self.editor.clip_edit(version, ClipEdit::Delete(&source))?.0;
+        let place = ClipPlace::Text { start: at(upper, 0), end: at(upper, 0) };
+        version = self.editor.clip_edit(version, ClipEdit::Paste { content: ClipContent::Piece(&piece.document), place: &place })?.0;
+        if last {
+            let moved_down = below(upper, 1);
+            let end = self.editor.paragraph(version, moved_down)?.len();
+            let extra = ClipSource::Text { start: at(moved_down, end), end: at(below(upper, 2), 0) };
+            version = self.editor.clip_edit(version, ClipEdit::Delete(&extra))?.0;
+        }
+        // Hangul 2024 (12-22) moves a paragraph's shape with it, but a last paragraph moved up
+        // leaves its shape on the paragraph that becomes last too.
+        let parts = ShapeCopyParts { paragraphs: true, ..ShapeCopyParts::default() };
+        let upper_lands = if last && !down { &lower_shape } else { &upper_shape };
+        for (paragraph, shape) in [(upper, &lower_shape), (below(upper, 1), upper_lands)] {
+            let end = self.editor.paragraph(version, paragraph)?.len();
+            let target = ClipSource::Text { start: at(paragraph, 0), end: at(paragraph, end) };
+            if let Ok((changed, _)) = self.editor.clip_edit(version, ClipEdit::Shapes { sample: shape, parts, target: &target }) {
+                version = changed;
+            }
+        }
         self.cancel_pending_input();
+        let other = if down { below(upper, 1) } else { upper };
         let start = TextPosition { paragraph: other, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version, caret: start }));
         self.set_body_selection(TextPosition { paragraph: other, byte: moving.len() }, start, true);
@@ -1739,6 +1776,13 @@ mod tests {
         // At the last paragraph there is nowhere to go.
         assert!(preview.go_to_body_position(at(2, 0)).is_ok());
         assert_eq!(preview.move_body_paragraph_text(true), Ok(false));
+        // Alt+Shift+↑ takes the last paragraph above the one before it, and no paragraph is
+        // added or lost on the way.
+        let last = text(&preview, 2);
+        assert_eq!(preview.move_body_paragraph_text(false), Ok(true));
+        assert_eq!((text(&preview, 1), text(&preview, 2)), (last.clone(), "가나다 라마바".to_owned()));
+        assert!(preview.editor.paragraph(preview.version, Paragraph { section: 0, index: 3 }).is_err());
+        assert_eq!(preview.caret, at(1, last.len()));
     }
 
     #[test]

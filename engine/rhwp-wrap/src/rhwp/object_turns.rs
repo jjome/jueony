@@ -57,7 +57,8 @@ impl Turn {
         let mirrored = self.flip[0] ^ self.flip[1];
         let angle = f64::from(if mirrored { -self.rotation } else { self.rotation }).to_radians();
         let (sin, cos) = angle.sin_cos();
-        let [kx, ky] = self.skew.map(|angle| f64::from(angle).to_radians().tan());
+        // 기울이기 as Hangul 2024 counts it (12-23): 가로 10° writes -tan 10° beside the 1.
+        let [kx, ky] = self.skew.map(|angle| -f64::from(angle).to_radians().tan());
         let sx = if self.flip[0] { -1.0 } else { 1.0 };
         let sy = if self.flip[1] { -1.0 } else { 1.0 };
         let (a, b) = ((cos - sin * ky) * sx, (cos * kx - sin) * sx);
@@ -78,7 +79,7 @@ pub(super) fn turn_of(kind: ObjectKind, attr: &ShapeComponentAttr) -> Turn {
     Turn {
         rotation: attr.rotation_angle.rem_euclid(360),
         flip: [attr.horz_flip, attr.vert_flip],
-        skew: [skew.0.round() as i16, skew.1.round() as i16],
+        skew: [-skew.0.round() as i16, -skew.1.round() as i16],
     }
 }
 
@@ -142,7 +143,12 @@ fn set_rendering_from(attr: &mut ShapeComponentAttr, scale: Matrix, turn: Matrix
     let mut pairs = vec![(scale, apart)];
     pairs.resize(usize::from(attr.group_level) + 1, (IDENTITY, IDENTITY));
     attr.raw_rendering = rendering_bytes(&moved, &pairs);
-    let whole = compose(&turn, &scale);
+    let mut whole = compose(&turn, &scale);
+    if turn == IDENTITY {
+        // A slant alone: the move is not part of the turn.
+        whole[2] += across;
+        whole[5] += down;
+    }
     [attr.render_sx, attr.render_b, attr.render_tx, attr.render_c, attr.render_sy, attr.render_ty] = whole;
 }
 
@@ -377,14 +383,33 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
             offset = (((wide - f64::from(own.0)) / 2.0).round() as i32, ((high - f64::from(own.1)) / 2.0).round() as i32);
         }
     }
-    set_rendering_from(attr, IDENTITY, matrix, offset);
+    let mut scale = IDENTITY;
+    let slanted_only = kind != ObjectKind::Line && attr.group_level == 0 && turn.rotation == 0 && turn.flip == [false; 2] && turn.skew != [0; 2];
+    if slanted_only {
+        // Hangul 2024 (12-23) keeps a slant alone in the scale matrix with six decimals, closes the
+        // frame on the rounded corners, moves by how far the first lies before the box and leaves
+        // the object's place as it was (15000 x 10500 slanted 10° across: -0.176327, 1851, 16851).
+        let six = |value: f64| (value * 1e6).round() / 1e6;
+        let shear = [1.0, six(matrix[1]), 0.0, six(matrix[3]), 1.0, 0.0];
+        let corners = [(0.0, 0.0), (f64::from(own.0), 0.0), (0.0, f64::from(own.1)), (f64::from(own.0), f64::from(own.1))]
+            .map(|(x, y)| map(&shear, x, y));
+        let low = corners.iter().fold((f64::MAX, f64::MAX), |low, at| (low.0.min(at.0), low.1.min(at.1)));
+        let high = corners.iter().fold((f64::MIN, f64::MIN), |high, at| (high.0.max(at.0), high.1.max(at.1)));
+        let (low, high) = ((low.0.round() as i32, low.1.round() as i32), (high.0.round() as i32, high.1.round() as i32));
+        offset = (-low.0, -low.1);
+        frame = ((high.0 - low.0).max(1) as u32, (high.1 - low.1).max(1) as u32);
+        attr.rotation_center = Point { x: (frame.0 / 2) as i32, y: (frame.1 / 2) as i32 };
+        scale = shear;
+        matrix = IDENTITY;
+    }
+    set_rendering_from(attr, scale, matrix, offset);
     if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
         text_box.max_width = own.0;
     }
     let common = shape.common_mut();
     common.width = frame.0;
     common.height = frame.1;
-    set_offsets(common, keep_middle(frame));
+    set_offsets(common, if slanted_only { (0, 0) } else { keep_middle(frame) });
     Ok(())
 }
 

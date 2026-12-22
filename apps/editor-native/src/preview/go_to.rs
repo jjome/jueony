@@ -1953,4 +1953,18 @@ impl Preview {
     pub(crate) fn body_index_marks(&self) -> Vec<(String, String)> {
         self.editor.body_index_marks(self.version)
     }
+
+    /// Each 색인 표시 of the body in order: 첫 번째 낱말, 두 번째 낱말 and the page it stands on.
+    pub(crate) fn body_index_entries(&self) -> Vec<(String, String, u32)> {
+        let infos = self.editor.story_paragraphs(self.version).unwrap_or_default();
+        let places = infos.iter().filter(|info| info.kind == jueony_editor_native::story_edits::StoryKind::Body).flat_map(|info| {
+            info.controls.iter().filter(|control| control.label == "색인 표시").map(move |control| TextPosition {
+                paragraph: Paragraph { section: info.place.section, index: info.place.root }, byte: control.byte,
+            })
+        });
+        self.body_index_marks().into_iter().zip(places).map(|((first, second), at)| {
+            let page = self.editor.caret_rect(self.version, at).map_or(1, |rect| rect.page_index + 1);
+            (first, second, page)
+        }).collect()
+    }
 }

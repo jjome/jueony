@@ -47,6 +47,53 @@ pub(crate) fn lines(marks: &[(String, String)], pages_of: impl Fn(&str) -> Vec<u
     }).collect()
 }
 
+/// The heading a first word files under, as Hangul 2024 groups an index (12-23): a Latin letter in
+/// capitals, a Hangul syllable's first consonant, any other letter or digit as it is.
+fn group_of(first: &str) -> char {
+    match first.chars().next().unwrap_or(' ') {
+        letter if letter.is_ascii_alphabetic() => letter.to_ascii_uppercase(),
+        syllable @ '가'..='힣' => char::from_u32(0x1100 + (syllable as u32 - 0xAC00) / 588).unwrap_or(syllable),
+        other => other,
+    }
+}
+
+/// 색인 만들기 as Hangul 2024 sets it out (12-23), from each mark's (첫 번째 낱말, 두 번째 낱말, page):
+/// an empty line and `(K)` before each group, `word<tab>1, 2` for the marks of a first word alone,
+/// and its second words below it, three spaces in. The first line is the new document's own.
+pub(crate) fn hangul_lines(entries: &[(String, String, u32)]) -> Vec<String> {
+    let mut sorted: Vec<&(String, String, u32)> = entries.iter().filter(|entry| !entry.0.is_empty()).collect();
+    sorted.sort_by(|a, b| {
+        (group_of(&a.0), a.0.to_lowercase(), &a.0, !a.1.is_empty(), a.1.to_lowercase(), a.2)
+            .cmp(&(group_of(&b.0), b.0.to_lowercase(), &b.0, !b.1.is_empty(), b.1.to_lowercase(), b.2))
+    });
+    let pages = |first: &str, second: &str| {
+        let mut found: Vec<u32> = sorted.iter().filter(|entry| entry.0 == first && entry.1 == second).map(|entry| entry.2).collect();
+        found.dedup();
+        found.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+    };
+    let mut lines = vec![String::new()];
+    let mut done: Vec<(&str, &str)> = Vec::new();
+    let mut group = None;
+    for entry in &sorted {
+        let (first, second) = (entry.0.as_str(), entry.1.as_str());
+        if group != Some(group_of(first)) {
+            group = Some(group_of(first));
+            lines.push(String::new());
+            lines.push(format!("({})", group_of(first)));
+        }
+        if !done.iter().any(|(known, _)| *known == first) {
+            let alone = pages(first, "");
+            lines.push(if alone.is_empty() { first.to_owned() } else { format!("{first}\t{alone}") });
+            done.push((first, ""));
+        }
+        if !second.is_empty() && !done.contains(&(first, second)) {
+            lines.push(format!("   {second}\t{}", pages(first, second)));
+            done.push((first, second));
+        }
+    }
+    lines
+}
+
 static LAYOUT: Layout = Layout { width: 497, height: 225, controls: &CONTROLS, decor: &[hd::Decor::Frame([27, 21, 356, 184])] };
 
 static CONTROLS: [Control; 7] = [
@@ -147,6 +194,19 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 
 #[cfg(test)]
 mod tests {
+    /// The lines Hangul 2024 made for these marks on 12-23.
+    #[test]
+    fn hangul_lines_group_by_first_letter_with_pages_and_second_words() {
+        let mark = |first: &str, second: &str, page| (first.to_owned(), second.to_owned(), page);
+        let entries = [
+            mark("kiwi", "", 1), mark("apple", "", 1), mark("사과", "", 1), mark("kiwi", "green", 1), mark("kite", "", 1), mark("123", "", 1),
+            mark("kiwi", "", 2),
+        ];
+        assert_eq!(super::hangul_lines(&entries), [
+            "", "", "(1)", "123\t1", "", "(A)", "apple\t1", "", "(K)", "kite\t1", "kiwi\t1, 2", "   green\t1", "", "(\u{1109})", "사과\t1",
+        ]);
+    }
+
     #[test]
     fn index_lines_sort_groups_and_list_pages() {
         let marks = vec![("나무".to_owned(), String::new()), ("소나무".to_owned(), "식물".to_owned()), ("가지".to_owned(), String::new())];

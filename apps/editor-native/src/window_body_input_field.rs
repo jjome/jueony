@@ -201,6 +201,24 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        // The document's own marks make the index as Hangul 2024 does (12-23): in a new document,
+        // grouped by first letter, each word with the pages its marks stand on.
+        let entries = self.preview.borrow().body_index_entries();
+        if !entries.is_empty() {
+            let lines = crate::index_dialog::hangul_lines(&entries);
+            if !self.create_document_tab(hwnd, None) {
+                return;
+            }
+            let result = self.preview.borrow_mut().insert_lines(&lines);
+            return match result {
+                Ok(_) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.set_notice(hwnd, &format!("색인 표시 {}개로 새 문서에 색인을 만들었습니다.", entries.len()));
+                    self.refresh_file_view(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "새 문서에 색인을 넣지 못했습니다."),
+            };
+        }
         // The marks the document holds (Hangul's too), then those kept for this run only.
         let mut marks: Vec<(String, String)> = self.preview.borrow().body_index_marks().into_iter()
             .map(|(first, second)| if second.is_empty() { (first, second) } else { (second, first) }).collect();

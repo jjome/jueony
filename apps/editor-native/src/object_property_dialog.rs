@@ -844,7 +844,11 @@ fn read(window: HWND, state: &State) -> Result<ObjectLook, u16> {
         }
     }
     if look.corner.is_some() {
-        look.corner = Some(match radio(window, &CORNER_KIND) { 0 => 0, 2 => 50, _ => number(CORNER, 0, 100)? as u8 });
+        look.corner = Some(match radio(window, &CORNER_KIND) {
+            0 => 0,
+            2 => 50,
+            _ => match number(CORNER, 0, 100)? as u8 { 0 => 20, rate => rate },
+        });
     }
     if look.arc.is_some() {
         look.arc = Some(radio(window, &ARC_KIND));
@@ -1021,6 +1025,12 @@ fn command(window: HWND, state: &State, id: u16, code: u16) -> bool {
             let current = state.description.borrow().clone();
             if let Ok(Some(edited)) = crate::story_dialog::edit_single_line(window, "개체 설명문", "설명", &current) {
                 *state.description.borrow_mut() = edited;
+            }
+        }
+        (id, 0) if id == CORNER_KIND[1] => {
+            // 둥근 모양 is 20% in Hangul 2024 (12-23); a rate typed before is kept.
+            if matches!(text(window, CORNER).trim(), "" | "0" | "50") {
+                set_text(window, CORNER, "20");
             }
         }
         (MARGIN_ALL, 0) => {

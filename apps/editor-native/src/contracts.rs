@@ -1736,6 +1736,16 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    /// 감추기 flags of a body paragraph: header, footer, master page, border, fill, page number.
+    fn paragraph_page_hide(&self, _document: &Self::Document, _paragraph: Paragraph) -> [bool; 6] {
+        [false; 6]
+    }
+
+    /// Puts 감추기 in a body paragraph; all false takes it away. False when nothing changes.
+    fn set_paragraph_page_hide(&self, _document: &mut Self::Document, _paragraph: Paragraph, _flags: [bool; 6]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Typing with the caret in front of the table that begins `paragraph`: `text` goes before it.
     fn type_before_table(&self, _document: &mut Self::Document, _paragraph: Paragraph, _text: &str) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)

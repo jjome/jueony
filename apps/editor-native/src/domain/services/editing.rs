@@ -1828,6 +1828,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_starts_with_table(&document.document, paragraph)
     }
 
+    pub(crate) fn paragraph_page_hide(&self, document: &EngineDocument<E>, paragraph: crate::Paragraph) -> [bool; 6] {
+        self.engine.paragraph_page_hide(&document.document, paragraph)
+    }
+
+    /// 감추기 in a body paragraph as one history entry; the version stays when nothing changes.
+    pub(crate) fn set_paragraph_page_hide(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::Paragraph, flags: [bool; 6],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.engine.paragraph_page_hide(&document.document, paragraph) == flags {
+            return Ok(version);
+        }
+        let (version, _) = self.record_change(document, |engine, document| engine.set_paragraph_page_hide(document, paragraph, flags))?;
+        Ok(version)
+    }
+
     /// Typing with the caret in front of the table that begins `paragraph`, as one history entry.
     pub(crate) fn type_before_table(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::Paragraph, text: &str,

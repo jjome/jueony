@@ -3669,6 +3669,16 @@ impl Document {
 
     /// Typing with the caret in front of the table that begins `paragraph` (문서의 처음 of a
     /// document that begins with a table): `text` goes before the table, as one edit.
+    /// 감추기 flags of a body paragraph: header, footer, master page, border, fill, page number.
+    pub fn paragraph_page_hide(&self, paragraph: BodyParagraph) -> [bool; 6] {
+        self.inner.paragraph_page_hide(paragraph)
+    }
+
+    /// Puts 감추기 in a body paragraph; all false takes it away. False when nothing changes.
+    pub fn set_paragraph_page_hide(&mut self, paragraph: BodyParagraph, flags: [bool; 6]) -> Result<bool, EditDocumentError> {
+        self.inner.set_paragraph_page_hide(paragraph, flags)
+    }
+
     pub fn type_before_table(&mut self, paragraph: BodyParagraph, text: &str) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.type_before_table(paragraph, text)
     }

@@ -1913,3 +1913,24 @@ mod tests {
         assert!(preview.editor.paragraph(preview.version, Paragraph { section: 0, index: 1 }).is_err(), "still one paragraph");
     }
 }
+
+impl Preview {
+    /// 감추기 flags of the body paragraph the caret is in (header, footer, master page, border,
+    /// fill, page number), for a page the checked middle-page route does not take.
+    pub(crate) fn caret_page_hide(&self) -> Option<[bool; 6]> {
+        let (version, at) = self.unselected_body_page_insertion().ok()?;
+        Some(self.editor.paragraph_page_hide(version, at.paragraph))
+    }
+
+    /// Puts 감추기 in the caret's body paragraph, as Hangul does on any page; false when nothing
+    /// changes.
+    pub(crate) fn set_caret_page_hide(&mut self, flags: [bool; 6]) -> Result<bool, DocumentError> {
+        let (version, at) = self.unselected_body_page_insertion()?;
+        let next = self.editor.set_paragraph_page_hide(version, at.paragraph, flags)?;
+        if next == version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(next);
+        Ok(true)
+    }
+}

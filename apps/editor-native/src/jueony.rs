@@ -2220,6 +2220,16 @@ impl Jueony {
         self.host.paragraph_starts_with_table(version, paragraph)
     }
 
+    /// 감추기 flags of a body paragraph: header, footer, master page, border, fill, page number.
+    pub fn paragraph_page_hide(&self, version: DocumentVersion, paragraph: Paragraph) -> [bool; 6] {
+        self.host.paragraph_page_hide(version, paragraph)
+    }
+
+    /// Puts 감추기 in a body paragraph, as one undo step; all false takes it away.
+    pub fn set_paragraph_page_hide(&mut self, version: DocumentVersion, paragraph: Paragraph, flags: [bool; 6]) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_page_hide(version, paragraph, flags)
+    }
+
     /// Typing with the caret in front of the table that begins `paragraph` (문서의 처음 of a
     /// document that begins with a table): `text` goes before the table, as one undo step.
     pub fn type_before_table(&mut self, version: DocumentVersion, paragraph: Paragraph, text: &str) -> Result<DocumentVersion, DocumentError> {

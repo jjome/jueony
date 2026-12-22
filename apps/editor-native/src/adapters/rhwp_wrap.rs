@@ -3824,6 +3824,14 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_starts_with_table(body_paragraph(paragraph))
     }
 
+    fn paragraph_page_hide(&self, document: &Document, paragraph: Paragraph) -> [bool; 6] {
+        document.paragraph_page_hide(body_paragraph(paragraph))
+    }
+
+    fn set_paragraph_page_hide(&self, document: &mut Document, paragraph: Paragraph, flags: [bool; 6]) -> Result<bool, DocumentError> {
+        document.set_paragraph_page_hide(body_paragraph(paragraph), flags).map_err(edit_error)
+    }
+
     fn type_before_table(&self, document: &mut Document, paragraph: Paragraph, text: &str) -> Result<(), DocumentError> {
         document.type_before_table(body_paragraph(paragraph), text).map(|_| ()).map_err(edit_error)
     }

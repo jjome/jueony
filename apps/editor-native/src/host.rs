@@ -1994,6 +1994,16 @@ impl Host {
             .is_some_and(|doc| self.editing.paragraph_starts_with_table(doc, paragraph))
     }
 
+    pub(crate) fn paragraph_page_hide(&self, version: DocumentVersion, paragraph: Paragraph) -> [bool; 6] {
+        self.documents.get(&version.document).filter(|doc| doc.version() == version)
+            .map_or([false; 6], |doc| self.editing.paragraph_page_hide(doc, paragraph))
+    }
+
+    pub(crate) fn set_paragraph_page_hide(&mut self, version: DocumentVersion, paragraph: Paragraph, flags: [bool; 6]) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_page_hide(doc, version, paragraph, flags)
+    }
+
     pub(crate) fn type_before_table(&mut self, version: DocumentVersion, paragraph: Paragraph, text: &str) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.type_before_table(doc, version, paragraph, text)

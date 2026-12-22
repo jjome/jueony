@@ -25,11 +25,31 @@ impl WindowState {
     pub(super) fn change_page_hide(&self, hwnd: HWND) {
         let captured = self.preview.borrow().capture_page_hide();
         let Ok((version, plan)) = captured else {
-            // The dialog still opens, as in Hangul; this page just cannot keep the choice.
-            let chosen = crate::page_hide_dialog::choose_hidden(hwnd, [false; 6]);
+            // Any other page keeps the choice in the caret's paragraph, as Hangul 2024 does (12-22).
+            let now = self.preview.borrow().caret_page_hide();
+            let tab = self.active_document_tab();
+            // Hangul's order: 머리말, 꼬리말, 쪽 번호, 쪽 테두리, 쪽 배경, 바탕쪽.
+            let start = now.map_or([false; 6], |[header, footer, master, border, fill, number]| [header, footer, number, border, fill, master]);
+            let chosen = crate::page_hide_dialog::choose_hidden(hwnd, start);
             let _ = unsafe { SetFocus(Some(hwnd)) };
-            if chosen.is_some_and(|boxes| boxes != [false; 6]) {
-                self.set_notice(hwnd, "이 쪽에는 감추기를 저장할 수 없습니다. HWPX 문서의 중간 쪽 본문에 선택 없이 커서를 놓으세요.");
+            let Some([header, footer, number, border, fill, master]) = chosen else { return };
+            if now.is_none() {
+                if chosen != Some([false; 6]) {
+                    self.set_notice(hwnd, "감추기는 본문에 선택 없이 커서를 놓고 설정하세요.");
+                }
+                return;
+            }
+            if self.active_document_tab() != tab {
+                return self.set_notice(hwnd, "확인한 문서 탭이 바뀌어 적용하지 않았습니다.");
+            }
+            let applied = self.preview.borrow_mut().set_caret_page_hide([header, footer, master, border, fill, number]);
+            match applied {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(_) => self.set_notice(hwnd, "보호된 문서이거나 문서가 바뀌어 감추기를 적용하지 않았습니다."),
             }
             return;
         };

@@ -32,6 +32,39 @@ impl PageHideTarget {
 }
 
 impl EngineDocument {
+    /// 감추기 of the page a body paragraph begins: the flags of its PageHide control, in header,
+    /// footer, master page, border, fill and page-number order; all false without one.
+    pub(crate) fn paragraph_page_hide(&self, paragraph: crate::BodyParagraph) -> [bool; 6] {
+        self.core.document().sections.get(paragraph.section)
+            .and_then(|section| section.paragraphs.get(paragraph.paragraph))
+            .and_then(|paragraph| paragraph.controls.iter().find_map(|control| match control {
+                Control::PageHide(hide) => Some([hide.hide_header, hide.hide_footer, hide.hide_master_page, hide.hide_border, hide.hide_fill, hide.hide_page_num]),
+                _ => None,
+            }))
+            .unwrap_or_default()
+    }
+
+    /// Puts 감추기 in a body paragraph, as Hangul 2024 does at the caret on any page (12-22);
+    /// all false takes it away. False when nothing changes.
+    pub(crate) fn set_paragraph_page_hide(&mut self, paragraph: crate::BodyParagraph, flags: [bool; 6]) -> Result<bool, EditDocumentError> {
+        let header = &self.core.document().header;
+        if header.encrypted || header.distribution {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if self.core.document().sections.get(paragraph.section).and_then(|section| section.paragraphs.get(paragraph.paragraph)).is_none() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if self.paragraph_page_hide(paragraph) == flags {
+            return Ok(false);
+        }
+        let [header, footer, master, border, fill, number] = flags;
+        self.atomic_edit(|core| {
+            core.set_page_hide_native(paragraph.section, paragraph.paragraph, header, footer, master, border, fill, number)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })?;
+        Ok(true)
+    }
+
     pub(crate) fn page_hide_target(&self, page: u32) -> Result<PageHideTarget, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let [section] = self.core.document().sections.as_slice() else { return Err(unsupported) };

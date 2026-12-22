@@ -509,6 +509,8 @@ fn fill_empty_field(paragraph: &mut Paragraph, start: usize, text: &str) -> bool
 fn convert_field(field: &mut Field, field_type: FieldType, ctrl: u32, command: &str, parameters: ParameterList, editable: bool) {
     field.field_type = field_type;
     field.ctrl_id = ctrl;
+    // Hangul 2024 writes the control id as the HWPX fieldid of these fields (12-23).
+    field.instance_id = Some(ctrl);
     field.command = command.to_owned();
     // Bit 0 is 양식 모드에서 편집 가능; Hangul's Prop parameter is 8 for these fields.
     field.properties = u32::from(editable);

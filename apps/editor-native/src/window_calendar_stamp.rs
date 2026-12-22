@@ -176,7 +176,8 @@ impl WindowState {
     /// 날짜/시간 코드 (Ctrl+K,C): Hangul's date code (a DATE field showing today) in the last
     /// 날짜/시간 형식, with no dialog. Hangul shows the current date in it whenever it opens the file.
     pub(super) fn insert_calendar_code(&self, hwnd: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+        // The file command runner has already taken the prompt flag, so it is not asked here.
+        if self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
         if !self.preview.borrow().inserts_in_cell() && !self.preview.borrow().can_insert_document() {

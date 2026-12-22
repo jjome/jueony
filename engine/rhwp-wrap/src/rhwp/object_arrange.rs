@@ -211,7 +211,8 @@ impl EngineDocument {
     }
 
     /// 맞춤 and 간격 동일 for body objects laid out on `page`: each moves by its offset, the rest of
-    /// its placement as it was. Aligning goes by the box around them all, as Hangul does.
+    /// its placement as it was. Aligning goes by the last object chosen, which stays where it is,
+    /// as in Hangul 2024 (12-23); 간격 동일 goes by the box around them all.
     pub(crate) fn align_objects(&mut self, page: u32, objects: &[BodyObjectAddress], how: ObjectAlignment) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{InvalidRange, UnsupportedContent};
         let mut drawn = self.page_drawing_objects(page);
@@ -262,6 +263,9 @@ impl EngineDocument {
                 at += length(&items[index].1) + gap;
             }
         } else {
+            let (left, top, right, bottom) = items.last().map_or((left, top, right, bottom), |(_, model, _)| {
+                (model.x, model.y, model.x + model.width, model.y + model.height)
+            });
             for (shift, (_, bounds, _)) in moves.iter_mut().zip(&items) {
                 *shift = match how {
                     ObjectAlignment::Left => (left - bounds.x, 0.0),

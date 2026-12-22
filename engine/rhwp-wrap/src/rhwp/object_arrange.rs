@@ -252,15 +252,17 @@ impl EngineDocument {
             let across = how == ObjectAlignment::SpreadAcross;
             let start = |bounds: &Rect| if across { bounds.x } else { bounds.y };
             let length = |bounds: &Rect| if across { bounds.width } else { bounds.height };
+            // Hangul 2024 (12-23) spaces the middles of the objects evenly between the first and
+            // the last middle; the gaps between unequal objects are not made equal.
+            let middle = |bounds: &Rect| start(bounds) + length(bounds) / 2.0;
             let mut order: Vec<usize> = (0..items.len()).collect();
-            order.sort_by(|a, b| start(&items[*a].1).total_cmp(&start(&items[*b].1)));
-            let whole = if across { right - left } else { bottom - top };
-            let gap = (whole - items.iter().map(|item| length(&item.1)).sum::<f64>()) / (items.len() - 1) as f64;
-            let mut at = if across { left } else { top };
-            for index in order {
-                let shift = at - start(&items[index].1);
+            order.sort_by(|a, b| middle(&items[*a].1).total_cmp(&middle(&items[*b].1)));
+            let first = middle(&items[order[0]].1);
+            let step = (middle(&items[order[order.len() - 1]].1) - first) / (items.len() - 1) as f64;
+            for (place, index) in order.into_iter().enumerate() {
+                // A place that falls on half a unit goes down to the unit below, as in Hangul.
+                let shift = first + step * place as f64 - middle(&items[index].1) - 1e-7;
                 moves[index] = if across { (shift, 0.0) } else { (0.0, shift) };
-                at += length(&items[index].1) + gap;
             }
         } else {
             let (left, top, right, bottom) = items.last().map_or((left, top, right, bottom), |(_, model, _)| {

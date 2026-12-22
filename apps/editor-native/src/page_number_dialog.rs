@@ -164,11 +164,13 @@ fn show_focus_tip(window: HWND, show: bool) {
     }
 }
 
-/// The number shapes 번호 모양 lists, in the stored order.
-const SHAPES: [&str; 8] = ["1,2,3", "①,②,③", "I,II,III", "i,ii,iii", "A,B,C", "a,b,c", "가,나,다", "一,二,三"];
+/// The number shapes 번호 모양 lists, as Hangul 2024 lists them (12-22, its 쪽 번호 매기기 read
+/// through UI Automation), and the code each is stored with (OWPML NumberType1).
+const SHAPES: [&str; 9] = ["1,2,3", "①,②,③", "I,II,III", "i,ii,iii", "A,B,C", "가,나,다", "一,二,三", "갑,을,병", "甲,乙,丙"];
+const CODES: [u8; 9] = [0, 1, 2, 3, 4, 8, 13, 15, 16];
 
 /// The first page's number in each of `SHAPES`, for the preview.
-const FIRST: [&str; 8] = ["1", "①", "I", "i", "A", "a", "가", "一"];
+const FIRST: [&str; 9] = ["1", "①", "I", "i", "A", "가", "一", "갑", "甲"];
 
 /// Lets the next dialog start with the document's 번호 모양 and 줄표 넣기.
 pub(crate) fn offer_style(current: Option<(u8, bool)>) {
@@ -236,7 +238,7 @@ fn draw_page(window: HWND, item: &DRAWITEMSTRUCT, location: PageNumberLocation) 
             _ => DT_CENTER,
         };
         // The preview shows the chosen 번호 모양 and 줄표, and nothing for 쪽 번호 없음.
-        let first = FIRST[hd::combo_selection(window, SHAPE).unwrap_or(0).min(7)];
+        let first = FIRST[hd::combo_selection(window, SHAPE).unwrap_or(0).min(FIRST.len() - 1)];
         let shown = if checked(window, DASHES) { format!("- {first} -") } else { first.to_owned() };
         let mut text: Vec<u16> = shown.encode_utf16().collect();
         if !checked(window, NONE) {
@@ -268,7 +270,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         create_tips(window);
         let _ = unsafe { SetTimer(Some(window), TIP_TIMER, TIP_DELAY_MS, None) };
         let (shape, dashes) = STYLE_OFFER.get();
-        hd::fill_combo(window, SHAPE, &SHAPES, usize::from(shape.min(7)));
+        hd::fill_combo(window, SHAPE, &SHAPES, CODES.iter().position(|code| *code == shape).unwrap_or(0));
         if dashes {
             let _ = unsafe { CheckDlgButton(window, i32::from(DASHES), BST_CHECKED) };
         }
@@ -318,7 +320,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             accepted.set(true);
             let start = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemInt(window, i32::from(START), None, false) };
             EXTRA_CHOICE.set((checked(window, NONE), u16::try_from(start).unwrap_or(1).max(1)));
-            STYLE_CHOICE.set(Some((hd::combo_selection(window, SHAPE).unwrap_or(0).min(7) as u8, checked(window, DASHES))));
+            STYLE_CHOICE.set(Some((CODES[hd::combo_selection(window, SHAPE).unwrap_or(0).min(CODES.len() - 1)], checked(window, DASHES))));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }
         id if POSITIONS.iter().any(|(radio, _)| *radio == id) => {

@@ -4,8 +4,8 @@
 
 use super::*;
 
-/// The number shapes the engine draws: 1, ①, I, i, A, a, 가, 一.
-const ANY_SHAPES: u8 = 8;
+/// OWPML NumberType1 codes 0..=16, as Hangul 2024 stores 쪽 번호 모양 (12-22).
+const ANY_SHAPES: u8 = 17;
 
 /// The first page number of the body: its section and a copy of its control.
 fn first_number(document: &Document) -> Option<(usize, PageNumberPos)> {
@@ -149,14 +149,19 @@ mod tests {
             assert_eq!(reopened.inner.core.page_count(), 3, "{format:?}");
         }
         assert_eq!(document.set_any_page_number(anchor, 2, 0, true), Ok(true));
-        // 가,나,다 and 一,二,三 are kept too.
-        for shape in [6, 7] {
+        // 가,나,다, 一,二,三, 갑,을,병 and 甲,乙,丙 are kept too, with Hangul 2024's codes (12-22).
+        for shape in [8, 13, 15, 16] {
             assert_eq!(document.set_any_page_number(anchor, 2, shape, true), Ok(true));
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 let reopened = open_document(&document.encode(format).unwrap()).unwrap();
                 assert_eq!(reopened.any_page_number(), Ok(Some((2, shape, true))), "{format:?}");
             }
         }
-        assert_eq!(document.set_any_page_number(anchor, 1, 8, true), Err(EditDocumentError::InvalidRange));
+        assert_eq!(document.set_any_page_number(anchor, 1, 17, true), Err(EditDocumentError::InvalidRange));
+        // A document without a number takes one of the shapes after 1,2,3 straight away.
+        let mut fresh = new_document(NewDocument::default()).unwrap();
+        fresh.inner.core.insert_text_native(0, 0, 0, "하나").unwrap();
+        assert_eq!(fresh.set_any_page_number(anchor, 5, 15, true), Ok(true));
+        assert_eq!(fresh.any_page_number(), Ok(Some((5, 15, true))));
             }
 }

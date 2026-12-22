@@ -222,7 +222,8 @@ impl EngineDocument {
         if !(0..=2835).contains(&spacing) {
             return Err(InvalidRange);
         }
-        if self.table_cell_spacing(address)? == spacing {
+        let before = self.table_cell_spacing(address)?;
+        if before == spacing {
             return Ok(false);
         }
         let section = &self.core.document().sections[address.anchor.section];
@@ -239,6 +240,21 @@ impl EngineDocument {
         let edited = self.atomic_edit(|core| {
             core.set_table_properties_native(address.anchor.section, address.anchor.paragraph, address.control,
                 &format!(r#"{{"cellSpacing":{spacing}}}"#)).map_err(|_| EditFailed)?;
+            // The gaps add to the table's size, as Hangul 2024 stores it (12-23: 1 mm on a 3x3
+            // table adds four gaps each way, 41952 x 3846 to 43084 x 4978).
+            let Some(Control::Table(table)) = core.document_mut().sections[address.anchor.section].paragraphs
+                .get_mut(address.anchor.paragraph).and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            else { return Err(EditFailed) };
+            let grow = |size: u32, tracks: u16| {
+                let change = i64::from(spacing - before) * (i64::from(tracks) + 1);
+                u32::try_from(i64::from(size) + change).map_err(|_| EditFailed)
+            };
+            table.common.width = grow(table.common.width, table.col_count)?;
+            table.common.height = grow(table.common.height, table.row_count)?;
+            super::table_shape::store_common(table);
+            if table.raw_ctrl_seal.is_some() {
+                table.raw_ctrl_seal = Some(record_digest(&table.common));
+            }
             Ok(())
         });
         let verified = edited.and_then(|()| check(self)).and_then(|()| {

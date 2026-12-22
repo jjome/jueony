@@ -295,6 +295,12 @@ mod tests {
         let caret = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
         preview.set_cell_selection(caret, 0).unwrap();
         let (again, read) = preview.table_properties().unwrap();
+        // 셀 간격 adds its gaps to the size, as Hangul 2024 stores it (12-23): three of 141 each way
+        // on this 2x2 table.
+        let after = TableProperties {
+            size: after.size.map(|(width, height)| (jueony_editor_native::PageLength(width.0 + 3 * 141), jueony_editor_native::PageLength(height.0 + 3 * 141))),
+            ..after
+        };
         assert_eq!(read, after);
         assert_eq!(preview.apply_table_properties(again, read, read), Ok(false), "nothing to change");
         assert_eq!(preview.apply_table_properties(target, read, before), Err(DocumentError::StaleVersion), "an old target");

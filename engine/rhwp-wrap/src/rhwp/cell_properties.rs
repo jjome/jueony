@@ -979,7 +979,23 @@ impl EngineDocument {
                 CellsEdit::Look(look) => edit_look(&mut plan, &mut table, &cells, look, picture).map(|()| Vec::new())?,
                 CellsEdit::Shade(step) => edit_shade(&mut plan, &mut table, &cells, *step).map(|()| Vec::new())?,
                 CellsEdit::Settings(settings) => edit_settings(&mut plan, &mut table, &cells, settings)?,
-                CellsEdit::Margins(margins) => edit_margins(&mut table, *margins)?,
+                CellsEdit::Margins(margins) => {
+                    let reflow = edit_margins(&mut table, *margins)?;
+                    // A table as tall as its drawn rows stays so: Hangul 2024 (12-23) stores the new
+                    // height when 안 여백 makes the rows taller (3846 becomes 5124 for 1 and 1.5 mm).
+                    let section = at.table.anchor.section;
+                    let drawn = |table: &Table| core.measure_table_rows_native(section, table).map(|rows| rows.iter().sum::<u32>());
+                    if margins.inner.is_some() && drawn(live) == Some(live.common.height) {
+                        if let Some(height) = drawn(&table) {
+                            table.common.height = height;
+                            super::table_shape::store_common(&mut table);
+                            if table.raw_ctrl_seal.is_some() {
+                                table.raw_ctrl_seal = Some(record_digest(&table.common));
+                            }
+                        }
+                    }
+                    reflow
+                }
                 CellsEdit::Gallery(gallery) => edit_gallery(&mut plan, &mut table, gallery)?,
                 CellsEdit::BreakLine(wanted) => edit_break_line(&mut plan, &mut table, *wanted).map(|()| Vec::new())?,
             };

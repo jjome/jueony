@@ -19,9 +19,20 @@ impl EngineDocument {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
         // A caption under the table or 셀 간격 leaves its margins and padding as they are.
         let uncaptioned = || { let mut copy = table.clone(); copy.caption = None; copy.cell_spacing = 0; copy };
+        // Hangul 2024 keeps the gaps of 셀 간격 in the table's size (12-23); a table Jueony saved
+        // before did not. Either is read: the size without its gaps is the one the cells add up to.
+        let ungapped = || {
+            let mut copy = uncaptioned();
+            let gaps = |tracks: u16| u32::try_from(i64::from(table.cell_spacing) * (i64::from(tracks) + 1)).unwrap_or(0);
+            copy.common.width = copy.common.width.saturating_sub(gaps(table.col_count));
+            copy.common.height = copy.common.height.saturating_sub(gaps(table.row_count));
+            copy
+        };
         if table.cells.len() > 200
             || table.common.allow_overlap || !simple_table_anchor(&self.core, address)
-            || !(if table.caption.is_some() || table.cell_spacing != 0 { supports_simple_table_grid(&uncaptioned()) } else { supports_simple_table_grid(table) })
+            || !(if table.caption.is_some() || table.cell_spacing != 0 {
+                supports_simple_table_grid(&uncaptioned()) || (table.cell_spacing != 0 && supports_simple_table_grid(&ungapped()))
+            } else { supports_simple_table_grid(table) })
             || table.cells.iter().flat_map(|cell| &cell.paragraphs).any(|paragraph| {
                 paragraph.char_shapes.windows(2).any(|pair| pair[0].char_shape_id != pair[1].char_shape_id)
             })
@@ -119,6 +130,19 @@ impl EngineDocument {
         }
         let mut expected = table.clone();
         expected.padding = Padding { left, right, top, bottom };
+        // A table as tall as its drawn rows stays so: Hangul 2024 (12-23) stores the new height
+        // when the margins make the rows taller (3846 becomes 5124 for 1 mm and 1.5 mm).
+        let section = address.anchor.section;
+        let drawn = |table: &Table| self.core.measure_table_rows_native(section, table).map(|rows| rows.iter().sum::<u32>());
+        if drawn(table) == Some(table.common.height) {
+            if let Some(height) = drawn(&expected) {
+                expected.common.height = height;
+                super::table_shape::store_common(&mut expected);
+                if expected.raw_ctrl_seal.is_some() {
+                    expected.raw_ctrl_seal = Some(record_digest(&expected.common));
+                }
+            }
+        }
         let width_changed = horizontal != i32::from(old[0]) + i32::from(old[1]);
         let inherits: Vec<_> = table.cells.iter().map(|cell| !cell.apply_inner_margin).collect();
         let properties = serde_json::json!({
@@ -133,6 +157,7 @@ impl EngineDocument {
     ) -> Result<(), EditDocumentError> {
         use EditDocumentError::EditFailed;
         let expected_attr = expected.common.attr;
+        let (expected_height, expected_raw, expected_seal) = (expected.common.height, expected.raw_ctrl_data.clone(), expected.raw_ctrl_seal);
         let section_index = address.anchor.section;
         let paragraph = address.anchor.paragraph;
         let control = address.control;
@@ -147,6 +172,9 @@ impl EngineDocument {
                 let Control::Table(table) = &mut core.document_mut().sections[section_index].paragraphs[paragraph].controls[control]
                     else { return Err(EditFailed); };
                 table.common.attr = expected_attr;
+                table.common.height = expected_height;
+                table.raw_ctrl_data = expected_raw;
+                table.raw_ctrl_seal = expected_seal;
             }
             if let Some(stable) = &stable {
                 let table = body_table(core, address).ok_or(EditFailed)?;

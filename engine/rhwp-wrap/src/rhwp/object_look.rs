@@ -867,15 +867,9 @@ fn apply_look(control: &mut Control, old: &ObjectLook, look: &ObjectLook, fill_p
     common.description.clone_from(&look.description);
     let [left, right, top, bottom] = look.margin;
     common.margin = Padding { left, right, top, bottom };
-    if look.treat_as_char && !common.treat_as_char {
-        // An inline object stands at its place in the text: no offset, measured from the paragraph.
-        common.horz_rel_to = HorzRelTo::Para;
-        common.vert_rel_to = VertRelTo::Para;
-        common.horz_align = HorzAlign::Left;
-        common.vert_align = VertAlign::Top;
-        common.horizontal_offset = 0;
-        common.vertical_offset = 0;
-    }
+    // An inline object stands at its place in the text and its floating place is not used.
+    // Hangul 2024 (12-23) keeps that place (가로·세로 기준 and offsets) in the file, so 글자처럼
+    // 취급 taken off again puts the object back where it was.
     common.treat_as_char = look.treat_as_char;
     Ok(())
 }

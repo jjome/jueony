@@ -2214,6 +2214,18 @@ impl Jueony {
         self.host.type_before_char_overlap(version, at, text)
     }
 
+    /// Whether body paragraph `paragraph` begins with a table, where Hangul 2024 has a caret
+    /// place before the table as well as after it.
+    pub fn paragraph_starts_with_table(&self, version: DocumentVersion, paragraph: Paragraph) -> bool {
+        self.host.paragraph_starts_with_table(version, paragraph)
+    }
+
+    /// Typing with the caret in front of the table that begins `paragraph` (문서의 처음 of a
+    /// document that begins with a table): `text` goes before the table, as one undo step.
+    pub fn type_before_table(&mut self, version: DocumentVersion, paragraph: Paragraph, text: &str) -> Result<DocumentVersion, DocumentError> {
+        self.host.type_before_table(version, paragraph, text)
+    }
+
     /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph, as one undo
     /// step; gives the caret byte, still in front of it.
     pub fn type_before_story_char_overlap(

@@ -1731,6 +1731,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    /// Whether body paragraph `paragraph` begins with a table, with a caret place before it.
+    fn paragraph_starts_with_table(&self, _document: &Self::Document, _paragraph: Paragraph) -> bool {
+        false
+    }
+
+    /// Typing with the caret in front of the table that begins `paragraph`: `text` goes before it.
+    fn type_before_table(&self, _document: &mut Self::Document, _paragraph: Paragraph, _text: &str) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Typing in front of the 글자 겹치기 at caret byte `at` of a story paragraph; gives the caret
     /// byte, still in front of it.
     fn type_before_story_char_overlap(

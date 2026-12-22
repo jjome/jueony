@@ -491,6 +491,11 @@ impl Preview {
             TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 }
         };
         self.go_to_body_position(target).ok()?;
+        // A document that begins with a table begins before it, as in Hangul 2024 (12-22).
+        if !end && self.table_here() {
+            self.set_ruby_side(false);
+            return self.ruby_side_caret(0).or_else(|| self.editor.caret_rect(self.version, target).ok());
+        }
         self.editor.caret_rect(self.version, target).ok()
     }
 
@@ -1152,6 +1157,32 @@ mod tests {
         let read = preview.editor.cell_paragraph(preview.version, last);
         assert_eq!(read, Ok("38.5033"), "the cell reads with the field's value, as typing sees it");
         assert!(saved_section(&preview).contains("=AVG(LEFT)??%.2f,;;38.50"), "a field, not typed text");
+    }
+
+    /// Hangul 2024 (12-22): in a document that begins with a table, Ctrl+PageUp puts the caret
+    /// before the table, and text typed there goes above it in the table's paragraph.
+    #[test]
+    fn typing_at_the_start_of_a_document_that_begins_with_a_table_goes_before_it() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 2, columns: 2 }, None).unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let begins_with_table = preview.editor.paragraph_starts_with_table(preview.version, first);
+        assert!(preview.leave_table(), "out of the new table");
+        assert!(preview.move_body_document_edge(false).is_some());
+        assert!(begins_with_table, "a new table at the start begins its paragraph");
+        assert!(preview.table_here(), "the caret is at the start of the table's paragraph");
+        assert_eq!(preview.caret_ruby_side(), Some(false), "before the table");
+        assert!(preview.committed_unit(u16::from(b'X')));
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("X"));
+        assert!(!preview.editor.paragraph_starts_with_table(preview.version, first), "the text now comes first");
+        assert_eq!(preview.caret, TextPosition { paragraph: first, byte: 1 });
+        // Typing goes on in front of the table, and Backspace takes the text back.
+        assert!(preview.committed_unit(u16::from(b'Y')));
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("XY"));
+        assert!(preview.committed_unit(8));
+        assert_eq!(preview.editor.paragraph(preview.version, first), Ok("X"));
+        assert!(preview.editor.tables(preview.version, first).is_ok_and(|tables| tables.len() == 1), "the table stays");
     }
 
     /// A sum asked for at the end of a cell's text keeps every letter of that text (12-22: "80"

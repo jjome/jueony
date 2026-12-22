@@ -2622,6 +2622,17 @@ fn typable_paragraph<'a>(
     if table_first_paragraph(paragraph) && !has_unmapped_paragraph_metadata(paragraph) {
         return Ok(paragraph);
     }
+    // Text before a table in its paragraph (typed in front of it, as Hangul 2024 allows, or in a
+    // Hangul document) takes typing too, on either side of the table but not across it.
+    if let Some(table_at) = single_table_position(paragraph).filter(|_| !has_unmapped_paragraph_metadata(paragraph)) {
+        let scalar = |byte: usize| paragraph.text.get(..byte).map(|prefix| prefix.chars().count());
+        let (Some(start), Some(end)) = (scalar(bytes.start), scalar(bytes.end)) else {
+            return Err(EditDocumentError::InvalidRange);
+        };
+        if !(start < table_at && end > table_at) {
+            return Ok(paragraph);
+        }
+    }
     let only_fields = paragraph.controls.iter().all(|control| {
         // A 숨은 설명 takes no room on the line: text is typed beside it as beside a 글자 겹치기.
         matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::Equation(_)
@@ -2673,6 +2684,39 @@ fn inline_mark_count(paragraph: &Paragraph) -> (usize, usize) {
     (paragraph.controls.iter().filter(|control| matches!(control, Control::Field(_) | Control::Form(_) | Control::NewNumber(_) | Control::Ruby(_) | Control::CharOverlap(_) | Control::AutoNumber(_) | Control::Equation(_))).count(), paragraph.field_ranges.len())
 }
 
+impl EngineDocument {
+    /// Whether body paragraph `target` begins with a table (nothing but section settings before
+    /// it), where Hangul 2024 has a caret place on each side of the table.
+    pub(crate) fn paragraph_starts_with_table(&self, target: BodyParagraph) -> bool {
+        body_paragraph(&self.core, target).is_some_and(table_first_paragraph)
+    }
+
+    /// Text typed with the caret in front of the table that begins paragraph `target`: it goes
+    /// before the table in the same paragraph, as in Hangul 2024 (12-22: X typed at the start
+    /// of a document that begins with a table reads X, then the table). Typing after the table
+    /// stays a plain replacement at the paragraph's start.
+    pub(crate) fn type_before_table(&mut self, target: BodyParagraph, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        if text.is_empty() || text.chars().any(|ch| ch.is_control() && ch != '\t') {
+            return Err(InvalidRange);
+        }
+        let paragraph = body_paragraph(&self.core, target).ok_or(InvalidRange)?;
+        if !table_first_paragraph(paragraph) {
+            return Err(UnsupportedContent);
+        }
+        let expected = format!("{text}{}", paragraph.text);
+        let scalars = text.chars().count();
+        self.atomic_edit(|core| {
+            core.insert_text_at_caret_native(target.section, target.paragraph, 0, false, text).map_err(|_| EditFailed)?;
+            let paragraph = body_paragraph(core, target).ok_or(EditFailed)?;
+            let table_after_text = paragraph.controls.iter().zip(paragraph.control_text_positions())
+                .any(|(control, position)| matches!(control, Control::Table(_)) && position == scalars);
+            (paragraph.text == expected && table_after_text).then_some(()).ok_or(EditFailed)
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: Some(TextPosition { paragraph: target, byte: text.len() }) })
+    }
+}
+
 /// The paragraph a table sits in: one table before all of its text and no other content
 /// control. As in Hangul, the caret and typing go after the table there.
 fn table_first_paragraph(paragraph: &Paragraph) -> bool {
@@ -2681,6 +2725,20 @@ fn table_first_paragraph(paragraph: &Paragraph) -> bool {
         && paragraph.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Table(_)))
         && paragraph.controls.iter().zip(paragraph.control_text_positions())
             .all(|(control, position)| !matches!(control, Control::Table(_)) || position == 0)
+}
+
+/// Where the one table of a paragraph with no other content control and no fields stands, as a
+/// text position.
+fn single_table_position(paragraph: &Paragraph) -> Option<usize> {
+    if !paragraph.field_ranges.is_empty()
+        || !paragraph.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Table(_)))
+    {
+        return None;
+    }
+    let mut tables = paragraph.controls.iter().zip(paragraph.control_text_positions())
+        .filter(|(control, _)| matches!(control, Control::Table(_)));
+    let (_, position) = tables.next()?;
+    tables.next().is_none().then_some(position)
 }
 
 fn supports_body_text_edit(paragraph: &Paragraph) -> bool {

@@ -1823,6 +1823,29 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    /// Whether body paragraph `paragraph` begins with a table, with a caret place before it.
+    pub(crate) fn paragraph_starts_with_table(&self, document: &EngineDocument<E>, paragraph: crate::Paragraph) -> bool {
+        self.engine.paragraph_starts_with_table(&document.document, paragraph)
+    }
+
+    /// Typing with the caret in front of the table that begins `paragraph`, as one history entry.
+    pub(crate) fn type_before_table(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::Paragraph, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if text.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let before = document.version();
+        let (version, ()) = self.record_change(document, |engine, document| engine.type_before_table(document, paragraph, text))?;
+        document.describe_edit(before, vec![crate::TextChange::in_paragraph(
+            DocumentSourceLocation::Body(paragraph), 0..0, text.len(),
+        )]);
+        Ok(version)
+    }
+
     /// Typing in front of a story paragraph's 글자 겹치기 as one history entry; gives the caret byte.
     pub(crate) fn type_before_story_char_overlap(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: crate::StoryParagraph, at: usize, text: &str,

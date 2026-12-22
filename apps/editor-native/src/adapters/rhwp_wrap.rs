@@ -3820,6 +3820,14 @@ impl DocumentEngine for RhwpWrap {
         document.type_before_char_overlap(engine_position(at), text).map(|_| ()).map_err(edit_error)
     }
 
+    fn paragraph_starts_with_table(&self, document: &Document, paragraph: Paragraph) -> bool {
+        document.paragraph_starts_with_table(body_paragraph(paragraph))
+    }
+
+    fn type_before_table(&self, document: &mut Document, paragraph: Paragraph, text: &str) -> Result<(), DocumentError> {
+        document.type_before_table(body_paragraph(paragraph), text).map(|_| ()).map_err(edit_error)
+    }
+
     fn type_before_story_char_overlap(
         &self, document: &mut Document, paragraph: crate::StoryParagraph, at: usize, text: &str,
     ) -> Result<usize, DocumentError> {

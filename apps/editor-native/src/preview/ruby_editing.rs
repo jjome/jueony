@@ -68,7 +68,28 @@ impl Preview {
     /// with the caret still in front of it).
     fn ruby_beside_caret(&self) -> bool {
         // A cell's 각주/미주 mark too (12-17: the caret walks 0, 1, 9, 10 over `가[각주]나`).
-        self.ruby_here() || self.overlap_here() || self.note_here()
+        self.ruby_here() || self.overlap_here() || self.note_here() || self.table_here()
+    }
+
+    /// A plain body caret at the start of a paragraph that begins with a table, where Hangul
+    /// 2024 has a caret place before the table and one after it (12-22: 문서의 처음 of a document
+    /// that begins with a table is before it, and text typed there goes above the table).
+    pub(super) fn table_here(&self) -> bool {
+        self.body_caret_beside_controls() && self.caret.byte == 0
+            && self.selected_bytes().ok().flatten().is_none_or(|bytes| bytes.is_empty())
+            && self.editor.paragraph_starts_with_table(self.version, self.caret.paragraph)
+    }
+
+    /// The caret drawn before the table that begins the caret's paragraph (at the table's top
+    /// left) and after it (where the engine draws the caret).
+    fn table_caret_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        let after = self.editor.caret_rect(self.version, self.caret).ok()?;
+        let page = self.page()?;
+        let cells = page.table_cells.iter().filter(|region| region.table.anchor == self.caret.paragraph);
+        let (x, y) = cells.fold(None, |found: Option<(f64, f64)>, region| {
+            Some(found.map_or((region.bounds.x, region.bounds.y), |(x, y)| (x.min(region.bounds.x), y.min(region.bounds.y))))
+        })?;
+        Some((BodyCaretRect { page_index: page.index, x, y, height: after.height, turned: false }, after))
     }
 
     /// A plain body or cell caret with nothing selected right where a 글자 겹치기 is.
@@ -103,6 +124,9 @@ impl Preview {
 
     /// The caret drawn on each side of the 덧말 at the caret.
     fn ruby_sides(&self) -> Option<(BodyCaretRect, BodyCaretRect)> {
+        if !self.ruby_here() && !self.overlap_here() && !self.note_here() && self.table_here() {
+            return self.table_caret_sides();
+        }
         if !self.ruby_here() && self.note_here() {
             return self.cell_note_sides();
         }
@@ -230,6 +254,8 @@ impl Preview {
         // In front of a 글자 겹치기 the same (12-16: X typed there in 앞⑫뒤 gives 앞X⑫뒤).
         let typed = if self.ruby_here() {
             self.editor.type_before_ruby(self.version, caret, text)
+        } else if !self.overlap_here() && self.table_here() {
+            self.editor.type_before_table(self.version, caret.paragraph, text)
         } else {
             self.editor.type_before_char_overlap(self.version, caret, text)
         };

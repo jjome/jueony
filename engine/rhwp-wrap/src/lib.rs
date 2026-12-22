@@ -3661,6 +3661,18 @@ impl Document {
         self.inner.type_before_char_overlap(at, text)
     }
 
+    /// Whether body paragraph `paragraph` begins with a table, where Hangul 2024 has a caret
+    /// place before the table as well as after it.
+    pub fn paragraph_starts_with_table(&self, paragraph: BodyParagraph) -> bool {
+        self.inner.paragraph_starts_with_table(paragraph)
+    }
+
+    /// Typing with the caret in front of the table that begins `paragraph` (문서의 처음 of a
+    /// document that begins with a table): `text` goes before the table, as one edit.
+    pub fn type_before_table(&mut self, paragraph: BodyParagraph, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.type_before_table(paragraph, text)
+    }
+
     /// [`Self::type_before_char_overlap`] in a table cell, text box, 머리말/꼬리말 or 각주/미주
     /// paragraph, at caret byte `at`. Gives the caret byte, still in front of the 글자 겹치기.
     pub fn type_before_story_char_overlap(&mut self, paragraph: StoryParagraph, at: usize, text: &str) -> Result<usize, EditDocumentError> {

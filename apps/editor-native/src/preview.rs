@@ -4098,6 +4098,22 @@ impl Preview {
         if self.step_across_ruby(direction) {
             return;
         }
+        // At a paragraph's edge ← and → go on over the paragraph break, as in Hangul 2024 (12-22:
+        // ← at the start of the second paragraph puts the caret after the first one's last letter).
+        let no_block = self.selection.anchor().is_none_or(|anchor| anchor == self.caret);
+        let length = self.editor.paragraph(self.version, self.caret.paragraph).map(str::len).ok();
+        let forward = direction == Direction::Right;
+        if no_block && length.is_some_and(|length| self.caret.byte == if forward { length } else { 0 })
+            && let Some(paragraph) = self.adjacent_editable_body_paragraph(forward)
+            && let Ok(adjacent) = self.editor.paragraph(self.version, paragraph)
+        {
+            let target = TextPosition { paragraph, byte: if forward { 0 } else { adjacent.len() } };
+            if self.set_body_selection(target, target, true).is_some() {
+                self.clear_wrapped_line_end();
+                self.notice = None;
+                return;
+            }
+        }
         let moved = self.editor.paragraph(self.version, self.caret.paragraph)
             .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
                 .map_err(|_| DocumentError::InvalidRange));

@@ -1785,6 +1785,57 @@ mod tests {
         assert_eq!(preview.caret, at(1, last.len()));
     }
 
+    /// Hangul 2024 (12-22): ← at the start of a paragraph reached with Ctrl+↓ goes to the end of
+    /// the one before.
+    #[test]
+    fn left_after_ctrl_down_goes_back_over_the_paragraph_break() {
+        let mut preview = three_paragraphs();
+        assert!(preview.go_to_body_position(at(0, 0)).is_ok());
+        assert!(preview.move_body_adjacent_paragraph(true).is_some());
+        assert_eq!(preview.caret, at(1, 0));
+        preview.move_horizontal(Direction::Left, false);
+        assert_eq!(preview.caret, at(0, "가나다 라마바".len()));
+    }
+
+    /// Hangul 2024 (12-22): Ctrl+Shift+↓ takes the block on to the next paragraph's start, and
+    /// Ctrl+Shift+↑ inside a paragraph back to its own start.
+    #[test]
+    fn ctrl_shift_up_and_down_block_to_paragraph_starts() {
+        let mut preview = three_paragraphs();
+        let inside = at(0, "가나다 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_adjacent_paragraph(true).is_some());
+        assert_eq!((preview.selection.anchor(), preview.caret), (Some(inside), at(1, 0)));
+        let inside = at(1, "사아자 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_adjacent_paragraph(false).is_some());
+        assert_eq!((preview.selection.anchor(), preview.caret), (Some(inside), at(1, 0)));
+        // Typing over a block that ends at the next paragraph's start takes the break with it.
+        let inside = at(0, "가나다 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_adjacent_paragraph(true).is_some());
+        assert!(preview.committed_unit(u16::from(b'X')));
+        let text = |preview: &Preview, index| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).unwrap().to_owned();
+        assert_eq!(text(&preview, 0), "가나다 X사아자 차카타");
+        // The same from a paragraph of several lines.
+        let mut preview = Preview::new().unwrap();
+        let long = "가나다 ".repeat(26);
+        for (index, text) in [long.trim_end(), "second"].iter().enumerate() {
+            if index > 0 {
+                assert!(preview.committed_unit(13));
+            }
+            for character in text.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        let inside = at(0, "가나다 가나다 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_adjacent_paragraph(true).is_some());
+        assert_eq!((preview.selection.anchor(), preview.caret), (Some(inside), at(1, 0)));
+        assert!(preview.committed_unit(u16::from(b'X')));
+        assert_eq!(text(&preview, 0), "가나다 가나다 Xsecond");
+    }
+
     #[test]
     fn alt_y_deletes_to_the_line_end_and_typing_replaces_a_select_all() {
         let mut preview = three_paragraphs();

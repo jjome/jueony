@@ -283,6 +283,22 @@ impl Preview {
         Some(destination)
     }
 
+    /// 다음·이전 문단 처음까지 블록 설정 (Ctrl+Shift+↓/↑): the block reaches to where Ctrl+↓/↑
+    /// would take the caret, as in Hangul 2024 (12-22: from inside a paragraph Ctrl+Shift+↑ takes
+    /// back to its start, Ctrl+Shift+↓ on to the next paragraph's start).
+    pub(crate) fn extend_body_adjacent_paragraph(&mut self, down: bool) -> Option<BodyCaretRect> {
+        if !self.allows_body_word_extension() || self.has_ordered_object_selection() {
+            return None;
+        }
+        let paragraph = if !down && self.caret.byte > 0 { self.caret.paragraph } else { self.adjacent_editable_body_paragraph(down)? };
+        let target = TextPosition { paragraph, byte: 0 };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        let anchor = self.selection.anchor().unwrap_or(self.caret);
+        self.set_body_selection(target, anchor, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     pub(super) fn adjacent_editable_body_paragraph(&self, down: bool) -> Option<Paragraph> {
         let current = self.caret.paragraph;
         let index = if down { current.index.checked_add(1)? } else { current.index.checked_sub(1)? };

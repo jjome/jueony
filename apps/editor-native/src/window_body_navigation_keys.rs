@@ -98,7 +98,7 @@ impl WindowState {
             }
             return true;
         }
-        let extend_word = !alt && control && pressed(VK_SHIFT.0) && [VK_LEFT.0, VK_RIGHT.0].contains(&key);
+        let extend_word = !alt && control && pressed(VK_SHIFT.0) && [VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0].contains(&key);
         type Move = fn(&mut Preview, bool) -> Option<BodyCaretRect>;
         let (move_caret, forward): (Move, bool) = match (message.message, alt, control, pressed(VK_SHIFT.0), key) {
             (WM_SYSKEYDOWN, true, false, false, key) if key == VK_HOME.0 => (Preview::move_body_paragraph_edge, false),
@@ -109,6 +109,8 @@ impl WindowState {
             (WM_SYSKEYDOWN, true, false, true, key) if key == VK_RIGHT.0 => (Preview::move_body_word_across, true),
             (WM_KEYDOWN, false, true, false, key) if key == VK_LEFT.0 => (Preview::move_body_word, false),
             (WM_KEYDOWN, false, true, false, key) if key == VK_RIGHT.0 => (Preview::move_body_word, true),
+            (WM_KEYDOWN, false, true, true, key) if key == VK_UP.0 => (Preview::extend_body_adjacent_paragraph, false),
+            (WM_KEYDOWN, false, true, true, key) if key == VK_DOWN.0 => (Preview::extend_body_adjacent_paragraph, true),
             (WM_KEYDOWN, false, true, true, key) if key == VK_LEFT.0 => (Preview::extend_body_word, false),
             (WM_KEYDOWN, false, true, true, key) if key == VK_RIGHT.0 => (Preview::extend_body_word, true),
             _ => return false,

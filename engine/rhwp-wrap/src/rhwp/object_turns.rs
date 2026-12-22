@@ -114,6 +114,14 @@ fn set_rendering(attr: &mut ShapeComponentAttr, scale: Matrix, turn: Matrix) {
     set_rendering_from(attr, scale, turn, (0, 0));
 }
 
+/// `turn` about the middle of a box of `own` size, with six decimals of the turn as Hangul keeps.
+fn about_middle(turn: &Matrix, own: (u32, u32)) -> Matrix {
+    let six = |value: f64| (value * 1e6).round() / 1e6;
+    let (a, b, c, d) = (six(turn[0]), six(turn[1]), six(turn[3]), six(turn[4]));
+    let (cx, cy) = (f64::from(own.0) / 2.0, f64::from(own.1) / 2.0);
+    [a, b, cx - a * cx - b * cy, c, d, cy - c * cx - d * cy]
+}
+
 /// [`set_rendering`] with the shape's offset: Hangul 2024 (12-23) writes half of what a turned
 /// shape's frame grew by there (15000 x 10500 turned 90° gives -2250, 2250), moves by it in the
 /// translation matrix and takes it out of the turn, so the whole transform stays the same.
@@ -123,7 +131,13 @@ fn set_rendering_from(attr: &mut ShapeComponentAttr, scale: Matrix, turn: Matrix
     let turn = [snap(turn[0]), snap(turn[1]), turn[2], snap(turn[3]), snap(turn[4]), turn[5]];
     let (across, down) = (f64::from(offset.0), f64::from(offset.1));
     let moved = [1.0, 0.0, across, 0.0, 1.0, down];
-    let apart = [turn[0], turn[1], turn[2] - across, turn[3], turn[4], turn[5] - down];
+    let mut apart = [turn[0], turn[1], turn[2] - across, turn[3], turn[4], turn[5] - down];
+    if offset != (0, 0) {
+        // Hangul 2024 (12-23) keeps six decimals of the turn and turns about the middle of the
+        // shape's own box: 15000 x 10500 at 30° gives 0.866025, -0.5, 3629.8125, 0.5, 0.866025,
+        // -3046.63125.
+        apart = about_middle(&turn, (attr.current_width, attr.current_height));
+    }
     (attr.offset_x, attr.offset_y) = offset;
     let mut pairs = vec![(scale, apart)];
     pairs.resize(usize::from(attr.group_level) + 1, (IDENTITY, IDENTITY));
@@ -315,6 +329,9 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
     let mut own = size;
     let mut frame = size;
     let mut matrix = IDENTITY;
+    // The turned frame before rounding: Hangul 2024 (12-23) rounds its half, not half of the
+    // rounded frame (15000 x 10500 turned 30° gives the offset 1620, 3047).
+    let mut exact: Option<(f64, f64)> = None;
     if kind == ObjectKind::Line {
         if !turn.is_plain() {
             own = turn_line(shape, &turn, size);
@@ -326,6 +343,7 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
             let (turned, width, height) = turn.matrix(f64::from(size.0), f64::from(size.1));
             matrix = turned;
             frame = (width.round().max(1.0) as u32, height.round().max(1.0) as u32);
+            exact = Some((width, height));
         }
     }
     let attr = shape.shape_attr_mut();
@@ -337,12 +355,28 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
     attr.original_height_was_zero = false;
     attr.current_width_was_zero = false;
     attr.current_height_was_zero = false;
+    let (wide, high) = exact.unwrap_or((f64::from(frame.0), f64::from(frame.1)));
     attr.rotation_center = Point { x: (frame.0 / 2) as i32, y: (frame.1 / 2) as i32 };
-    let offset = if kind != ObjectKind::Line && attr.group_level == 0 && turn.rotation != 0 {
-        ((frame.0 as i32 - own.0 as i32) / 2, (frame.1 as i32 - own.1 as i32) / 2)
-    } else {
-        (0, 0)
-    };
+    let mut offset = (0, 0);
+    if kind != ObjectKind::Line && attr.group_level == 0 && turn.rotation != 0 {
+        if turn.skew == [0; 2] {
+            // Hangul 2024 (12-23): the corners of the shape's own box, turned about its middle with
+            // six decimals, are rounded one by one; the frame closes on them and the offset is
+            // how far the first of them lies before the box (200° gives 17686 x 14998, not the
+            // rounded 17686.6 x 14997.1).
+            let about = about_middle(&matrix, own);
+            let corners = [(0.0, 0.0), (f64::from(own.0), 0.0), (0.0, f64::from(own.1)), (f64::from(own.0), f64::from(own.1))]
+                .map(|(x, y)| map(&about, x, y));
+            let low = corners.iter().fold((f64::MAX, f64::MAX), |low, at| (low.0.min(at.0), low.1.min(at.1)));
+            let high = corners.iter().fold((f64::MIN, f64::MIN), |high, at| (high.0.max(at.0), high.1.max(at.1)));
+            let (low, high) = ((low.0.round() as i32, low.1.round() as i32), (high.0.round() as i32, high.1.round() as i32));
+            offset = (-low.0, -low.1);
+            frame = ((high.0 - low.0).max(1) as u32, (high.1 - low.1).max(1) as u32);
+            attr.rotation_center = Point { x: (own.0 / 2) as i32 + offset.0, y: (own.1 / 2) as i32 + offset.1 };
+        } else {
+            offset = (((wide - f64::from(own.0)) / 2.0).round() as i32, ((high - f64::from(own.1)) / 2.0).round() as i32);
+        }
+    }
     set_rendering_from(attr, IDENTITY, matrix, offset);
     if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
         text_box.max_width = own.0;

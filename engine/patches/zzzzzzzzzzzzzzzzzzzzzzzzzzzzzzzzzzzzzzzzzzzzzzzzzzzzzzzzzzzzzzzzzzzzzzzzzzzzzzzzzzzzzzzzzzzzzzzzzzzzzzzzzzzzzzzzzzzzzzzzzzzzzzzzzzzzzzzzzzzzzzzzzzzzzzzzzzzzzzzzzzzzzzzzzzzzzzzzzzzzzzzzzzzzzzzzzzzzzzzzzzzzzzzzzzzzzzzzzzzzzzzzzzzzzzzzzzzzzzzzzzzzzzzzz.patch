@@ -636,7 +636,7 @@ index 5332923..627c63b 100644
      }
  }
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..3d54e47 100644
+index 4aedada..c466ebb 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -699,3 +699,18 @@ index 4aedada..3d54e47 100644
              ("chartIDRef", chart_id_ref),
          ],
      )?;
+@@ -838,8 +839,13 @@ fn decode_raw_rendering(raw: &[u8]) -> Option<RenderMatrices> {
+ fn fmt_matrix_val(v: f64) -> String {
+     if v.fract() == 0.0 {
+         format!("{}", v as i64)
+-    } else {
++    } else if f64::from(v as f32) == v {
+         format!("{}", v as f32)
++    } else {
++        // [Jueony] 파일에서 읽지 않고 새로 계산한 값(f32 로 딱 떨어지지 않음)은 한글처럼
++        // 배정밀도 그대로 쓴다(예: -3046.63125).
++        let text = format!("{:.8}", v);
++        text.trim_end_matches('0').trim_end_matches('.').to_string()
+     }
+ }
+ 

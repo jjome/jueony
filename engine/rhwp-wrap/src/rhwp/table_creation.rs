@@ -54,6 +54,9 @@ impl EngineDocument {
         {
             return Err(InvalidTableSize.into());
         }
+        // Hangul 2024 (12-22) gives every column the width divided by their number, rounded down,
+        // and the table their sum: 41954 makes 3 × 13984 = 41952, 5 × 8390 and 7 × 5993.
+        let width = PageLength(width.0 - width.0 % u32::from(columns));
         let source = structurally_editable_paragraph(&self.core, at.paragraph)?;
         let scalar = source.text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
         let section_index = at.paragraph.section;
@@ -350,9 +353,11 @@ fn prepare_body(expected: &mut Section, at: TextPosition, scalar: usize) -> Resu
         control = source.controls.len();
         source.align_ctrl_data_records();
     } else {
-        table_index = index + usize::from(scalar != 0 || !source.controls.is_empty());
+        // The paragraph is cut at the caret and the table goes between the halves, as in
+        // Hangul 2024 (12-22): the start leaves an empty paragraph above, the end one below.
+        table_index = index + 1;
         control = 0;
-        if scalar != 0 {
+        {
             let offsets = source.char_offsets.iter().copied();
             if source.char_offsets.len() != source.text.chars().count()
                 || !source.char_offsets.is_sorted()
@@ -387,13 +392,16 @@ fn reply_matches(reply: &str, address: TableAddress) -> bool {
 fn matches_section(mut expected: Section, actual: &Section, placement: &BodyPlacement) -> bool {
     let mut previous = copy_section_model(actual);
     let table_index = placement.address.anchor.paragraph;
-    let extra_paragraphs = if placement.replaces_empty { 1 } else { 2 };
-    if previous.paragraphs.len() != expected.paragraphs.len() + extra_paragraphs
-        || previous.paragraphs.get(table_index + 1).is_none_or(|neighbor| !plain_empty(neighbor))
+    // A table in an empty paragraph gets an empty paragraph below; one between the halves of a
+    // cut paragraph adds only its own paragraph.
+    if previous.paragraphs.len() != expected.paragraphs.len() + 1
+        || (placement.replaces_empty && previous.paragraphs.get(table_index + 1).is_none_or(|neighbor| !plain_empty(neighbor)))
     {
         return false;
     }
-    previous.paragraphs.remove(table_index + 1);
+    if placement.replaces_empty {
+        previous.paragraphs.remove(table_index + 1);
+    }
     if placement.replaces_empty {
         let original = &expected.paragraphs[table_index];
         let host = &mut previous.paragraphs[table_index];
@@ -2417,7 +2425,7 @@ mod tests {
     }
 
     #[test]
-    fn sized_creation_keeps_exact_odd_width_and_existing_content_in_both_formats() {
+    fn sized_creation_makes_equal_columns_and_keeps_existing_content_in_both_formats() {
         let mut source = new_document(NewDocument::default()).unwrap();
         let core = &mut source.inner.core;
         core.insert_text_native(0, 0, 0, "앞🙂뒤😀").unwrap();
@@ -2434,11 +2442,11 @@ mod tests {
             let original_widths = body_table(&styled.inner.core, other_address).unwrap().get_column_widths();
             let receipt = styled.insert_table_with_width(at, 2, 2, CUSTOM).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
             let address = receipt.table;
-            assert_eq!(receipt.width, CUSTOM);
+            assert_eq!(receipt.width, PageLength(CUSTOM.0 - 1), "equal columns, as Hangul makes them");
             assert_eq!((receipt.rows, receipt.columns), (2, 2));
             assert_eq!(address.anchor.paragraph, 1);
             assert_eq!(styled.paragraph_text(FIRST).unwrap(), "앞🙂");
-            assert_widths(&styled, address, &[10_751, 10_750], 0);
+            assert_widths(&styled, address, &[10_750, 10_750], 0);
             assert_widths(&styled, other_address, &original_widths, 1);
             assert_eq!(styled.layout(PageRange(1..2)).unwrap(), other);
 
@@ -2447,9 +2455,10 @@ mod tests {
             assert!(body_table(&standard.inner.core, address).unwrap().common.width > CUSTOM.0);
 
             let mut reopened = open_document(&styled.encode(format).unwrap()).unwrap();
-            assert_widths(&reopened, address, &[10_751, 10_750], 0);
+            assert_widths(&reopened, address, &[10_750, 10_750], 0);
             assert_widths(&reopened, other_address, &original_widths, 1);
-            let following = BodyParagraph { section: 0, paragraph: 3 };
+            // The rest of the cut paragraph follows the table at once, as in Hangul 2024 (12-22).
+            let following = BodyParagraph { section: 0, paragraph: 2 };
             assert_eq!(reopened.paragraph_text(following).unwrap(), "뒤😀");
             let layout = reopened.layout(PageRange(0..1)).unwrap();
             let bold = layout.pages[0].text.iter().filter(|run| run.font_weight == FontWeight::Bold)
@@ -2458,7 +2467,7 @@ mod tests {
             let added = reopened.insert_table_column(address, 0, TableColumnSide::Right).unwrap();
             assert_eq!(added.inserted_column, 1);
             let output = open_document(&reopened.encode(format).unwrap()).unwrap();
-            assert_widths(&output, address, &[10_751, 10_751, 10_750], 0);
+            assert_widths(&output, address, &[10_750, 10_750, 10_750], 0);
             assert_widths(&output, other_address, &original_widths, 1);
         }
     }
@@ -2471,7 +2480,7 @@ mod tests {
             let at = TextPosition { paragraph: FIRST, byte: 0 };
             let receipt = opened.insert_table_with_width(at, 1, 2, CUSTOM).unwrap();
             assert_eq!(receipt.table.anchor, FIRST);
-            assert_widths(&opened, receipt.table, &[10_751, 10_750], 0);
+            assert_widths(&opened, receipt.table, &[10_750, 10_750], 0);
             let cell = CellParagraph { table: receipt.table, row: 0, column: 1, paragraph: 0 };
             assert_eq!(opened.cell_paragraph_text(cell).unwrap(), "");
         }
@@ -2494,7 +2503,7 @@ mod tests {
             let result = document.insert_table_with_width(at, 1, 2, width).unwrap();
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             assert_eq!(reopened.section_page_setup(0).unwrap(), landscape);
-            assert_widths(&reopened, result.table, &[27_501, 27_500], 0);
+            assert_widths(&reopened, result.table, &[27_500, 27_500], 0);
         }
     }
 

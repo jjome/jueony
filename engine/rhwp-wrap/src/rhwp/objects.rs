@@ -2062,7 +2062,8 @@ mod tests {
             assert_eq!(styles(&reopened), [0, bold, bold, bold, 0], "{format:?}");
             assert_eq!(reopened.body_caption_text(owner, 0), Ok(numbered.as_str()));
             assert_eq!(reopened.cell_paragraph_text(cell).unwrap(), "셀𐐷");
-            assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "본문🙂");
+            // A table made at the start of the text stands above it, as in Hangul 2024 (12-22).
+            assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: anchor.paragraph + 1 }).unwrap(), "본문🙂");
             assert_eq!(reopened.body_objects(anchor), doc.body_objects(anchor));
             doc.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(doc.encode(format).unwrap(), before);

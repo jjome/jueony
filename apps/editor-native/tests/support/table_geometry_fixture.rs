@@ -61,7 +61,8 @@ pub fn fill(editor: &mut Jueony, mut version: DocumentVersion, base: CellParagra
     version
 }
 
-/// The G047 product fixture: a 2×4 table 24002 wide whose columns 2–4 are 5000, 6200 and
+/// The G047 product fixture: a 2×4 table whose first column is 6000 wide (a new table has equal
+/// columns, as in Hangul 2024) and whose columns 2–4 are 5000, 6200 and
 /// 6802 wide, with a common height equal to its rows.
 pub fn unequal_columns() -> Vec<u8> {
     let mut editor = open();

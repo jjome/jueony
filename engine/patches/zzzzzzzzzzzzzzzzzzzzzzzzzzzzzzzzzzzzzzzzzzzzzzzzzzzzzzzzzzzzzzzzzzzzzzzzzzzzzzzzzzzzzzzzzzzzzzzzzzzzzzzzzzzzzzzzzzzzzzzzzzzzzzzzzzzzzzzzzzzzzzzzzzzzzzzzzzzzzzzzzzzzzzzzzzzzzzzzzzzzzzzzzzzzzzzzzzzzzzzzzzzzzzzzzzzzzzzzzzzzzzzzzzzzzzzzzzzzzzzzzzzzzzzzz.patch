@@ -34,6 +34,78 @@ index f5af78d..1a03674 100644
                  ..Default::default()
              }))
          };
+diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
+index 9b36222..b251c45 100644
+--- a/src/document_core/commands/object_ops/table.rs
++++ b/src/document_core/commands/object_ops/table.rs
+@@ -747,48 +747,35 @@ impl DocumentCore {
+ 
+             self.document.sections[section_idx].paragraphs[para_idx] = merged_para;
+             insert_para_idx = para_idx;
+-        } else if char_offset == 0 && para.controls.is_empty() {
+-            // 문단 맨 앞이면 바로 앞에 삽입
++        } else {
++            // Hangul 2024 (12-22): a paragraph with text is cut at the caret and the table goes
++            // between the halves, with nothing added: "ab|c" makes ab / 표 / c, the start an
++            // empty paragraph / 표 / abc, and the end abc / 표 / an empty paragraph.
++            did_split_for_table = true;
++            let new_para =
++                self.document.sections[section_idx].paragraphs[para_idx].split_at(char_offset);
+             self.document.sections[section_idx]
+                 .paragraphs
+-                .insert(para_idx, table_para);
+-            insert_para_idx = para_idx;
++                .insert(para_idx + 1, new_para);
++            self.document.sections[section_idx]
++                .paragraphs
++                .insert(para_idx + 1, table_para);
++            insert_para_idx = para_idx + 1;
+             table_control_idx = 0;
+-        } else {
+-            // 문단 중간이면 분할 후 삽입
+-            if char_offset > 0 && !para.text.is_empty() {
+-                did_split_for_table = true;
+-                let new_para =
+-                    self.document.sections[section_idx].paragraphs[para_idx].split_at(char_offset);
+-                self.document.sections[section_idx]
+-                    .paragraphs
+-                    .insert(para_idx + 1, new_para);
+-                // 표 문단은 분할된 뒤에 삽입
+-                self.document.sections[section_idx]
+-                    .paragraphs
+-                    .insert(para_idx + 1, table_para);
+-                insert_para_idx = para_idx + 1;
+-                table_control_idx = 0;
+-            } else {
+-                // char_offset == 0이지만 컨트롤이 있는 경우 → 뒤에 삽입
+-                self.document.sections[section_idx]
+-                    .paragraphs
+-                    .insert(para_idx + 1, table_para);
+-                insert_para_idx = para_idx + 1;
+-                table_control_idx = 0;
+-            }
+         }
+ 
+-        // 표 아래에 빈 문단 추가 (HWP 표준, 한컴 blank_h_saved.hwp 참조)
+-        self.document.sections[section_idx]
+-            .paragraphs
+-            .insert(insert_para_idx + 1, make_empty_neighbor_para());
++        // 빈 문단에 만든 표 아래에만 빈 문단을 둔다 (한컴 blank_h_saved.hwp 참조).
++        if !did_split_for_table {
++            self.document.sections[section_idx]
++                .paragraphs
++                .insert(insert_para_idx + 1, make_empty_neighbor_para());
++        }
+ 
+         // [Task #2299] 신규 문단들(표 host·이웃 빈 문단·분할 우측)의 placeholder
+         // vpos 를 흐름에 연결한다 — 방치하면 이후 편집의 vpos 재계산이 이를 저장
+         // 단/쪽 리셋으로 오인해 영구 고착시킨다. 분할 좌측(host)은 높이가 바뀌었을
+         // 수 있어 함께 reflow 한다.
+-        let fresh_end = insert_para_idx + 2 + usize::from(did_split_for_table);
++        let fresh_end = insert_para_idx + 2;
+         for i in para_idx..fresh_end.min(self.document.sections[section_idx].paragraphs.len()) {
+             self.reflow_paragraph(section_idx, i);
+         }
 diff --git a/src/document_core/commands/page_number_position.rs b/src/document_core/commands/page_number_position.rs
 index 2a1d51b..d92f506 100644
 --- a/src/document_core/commands/page_number_position.rs

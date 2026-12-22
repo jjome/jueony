@@ -247,7 +247,7 @@ fn g047_agent_equal_columns_from_router_to_one_undoable_apply() {
     check_agent_flow(&mut editor, case, |editor, version| {
         for row in 0..2 {
             // The band keeps its 18002 total and the first column is untouched.
-            assert_eq!(widths(editor, version, row), [6001, 6001, 6001, 6000]);
+            assert_eq!(widths(editor, version, row), [6000, 6001, 6001, 6000]);
             assert_eq!(editor.table_cell_size(version, CellParagraph { row, ..base }).unwrap().1, heights[usize::from(row)]);
         }
     });

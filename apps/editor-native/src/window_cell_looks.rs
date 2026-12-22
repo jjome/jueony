@@ -131,7 +131,16 @@ impl WindowState {
         }
         let Some(target) = self.preview.borrow().cells_target() else { return self.set_notice(hwnd, NO_CELLS) };
         if let Some(sides) = border_sides(command) {
-            let pen = if command == M::CellBorderNone { TableBorder::default() } else { CELL_PEN.get() };
+            // Hangul 2024 (12-22) toggles: a command whose edges are all drawn already takes them
+            // off, the neighbours' shared edges with them.
+            let drawn = command != M::CellBorderNone && {
+                let state = self.preview.borrow().cells_state(&target);
+                state.is_some_and(|state| {
+                    let present: Vec<_> = sides.iter().filter_map(|&side| state.look.lines[side]).collect();
+                    !present.is_empty() && present.iter().all(|line| line.kind != 0)
+                })
+            };
+            let pen = if command == M::CellBorderNone || drawn { TableBorder::default() } else { CELL_PEN.get() };
             let mut lines = [None; 6];
             for &side in sides {
                 lines[side] = Some(pen);
@@ -183,10 +192,11 @@ impl WindowState {
             }
             M::CellMarginDialog | M::TableInnerMarginDialog | M::TableMarginDialog => self.open_margins(hwnd, &target, command),
             _ => {
-                // The nine 셀 정렬 commands, row by row: 왼쪽, 가운데, 오른쪽.
+                // The nine 셀 정렬 commands, row by row: 왼쪽, 가운데, 오른쪽. Hangul 2024 (12-22) gives
+                // the left ones 양쪽 정렬.
                 let place = (command as u16).saturating_sub(M::CellAlignTopLeft as u16);
                 if place < 9 {
-                    let horizontal = Some([1, 3, 2][usize::from(place % 3)]);
+                    let horizontal = Some([0, 3, 2][usize::from(place % 3)]);
                     let vertical = Some((place / 3) as u8);
                     self.change_cells(hwnd, &target, &[settings(CellSettings { horizontal, vertical, ..CellSettings::default() })], "");
                 }

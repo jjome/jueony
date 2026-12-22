@@ -170,8 +170,10 @@ impl ShownFacts<'_> {
             | M::CellAlignMiddleRight | M::CellAlignBottomLeft | M::CellAlignBottomCentre | M::CellAlignBottomRight => {
                 // Row by row: 왼쪽, 가운데, 오른쪽.
                 let place = command as u16 - M::CellAlignTopLeft as u16;
-                let horizontal = [1_u8, 3, 2][usize::from(place % 3)];
-                self.cells(|state| state.settings.vertical == Some((place / 3) as u8) && state.settings.horizontal == Some(horizontal))
+                // The left ones put 양쪽 정렬, as Hangul 2024 does; 왼쪽 정렬 lights them too.
+                let horizontal = [0_u8, 3, 2][usize::from(place % 3)];
+                let lit = |now: u8| now == horizontal || (horizontal == 0 && now == 1);
+                self.cells(|state| state.settings.vertical == Some((place / 3) as u8) && state.settings.horizontal.is_some_and(lit))
             }
             M::CaptionTop | M::CaptionBottom | M::CaptionLeftTop | M::CaptionLeftMiddle | M::CaptionLeftBottom | M::CaptionRightTop
             | M::CaptionRightMiddle | M::CaptionRightBottom => self.caption() == Some((command as u16 - M::CaptionTop as u16) as u8),

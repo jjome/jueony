@@ -312,7 +312,8 @@ fn put_diagonal(fill: &mut BorderFill, wanted: CellDiagonal) -> Result<(), EditD
     line(wanted.line)?;
     fill.attr &= !DIAGONAL_BITS;
     fill.center_line = CenterLine::None;
-    fill.diagonal = DiagonalLine::default();
+    // Hangul 2024 (12-22) keeps a solid 0.1 mm black diagonal line in a fill that draws none.
+    fill.diagonal = DiagonalLine { diagonal_type: 1, width: 0, color: 0 };
     if (wanted.back_slash, wanted.slash, wanted.centre) == (0, 0, 0) || wanted.line.kind == 0 {
         return Ok(());
     }
@@ -564,9 +565,16 @@ fn edit_look(document: &mut EngineModel, table: &mut Table, cells: &[usize], loo
     Ok(())
 }
 
-/// 셀 음영: 면 색 moves a tenth of the way to black (비율 증가) or white (비율 감소).
+/// 셀 음영: 면 색 moves 5 % of white towards black (비율 증가) or white (비율 감소).
+/// Hangul 2024 (12-22) gives white #F2F2F2, #E5E5E5 and #D8D8D8 after one, two and three steps,
+/// #7F7F7F after ten, and #E5E5E5 again one step back from the third: 255 × (1 − 5 % × level),
+/// rounded down.
 fn shaded(face: [u8; 3], step: i8) -> [u8; 3] {
-    face.map(|part| (i32::from(part) - i32::from(step) * 26).clamp(0, 255) as u8)
+    face.map(|part| {
+        let level = ((255.0 - f64::from(part)) / 12.75).round() as i32;
+        let level = (level + i32::from(step)).clamp(0, 20);
+        (255 * (20 - level) / 20) as u8
+    })
 }
 
 fn edit_shade(document: &mut EngineModel, table: &mut Table, cells: &[usize], step: i8) -> Result<(), EditDocumentError> {
@@ -587,10 +595,14 @@ fn edit_shade(document: &mut EngineModel, table: &mut Table, cells: &[usize], st
 }
 
 fn align_paragraphs(document: &mut EngineModel, table: &mut Table, index: usize, alignment: Alignment) {
+    // Hangul 2024 (12-22): 왼쪽·가운데·오른쪽 정렬 also clear attr1 bit 7, the 한글 줄 나눔
+    // 기준 Hangul saves as breakNonLatinWord BREAK_WORD, as the paragraph alignment commands do.
+    let korean = matches!(alignment, Alignment::Left | Alignment::Center | Alignment::Right).then_some(0);
     for paragraph in &mut table.cells[index].paragraphs {
-        let current = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id)).map(|shape| shape.alignment);
-        if current != Some(alignment) {
-            let mods = ParaShapeMods { alignment: Some(alignment), ..ParaShapeMods::default() };
+        let current = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+            .map(|shape| (shape.alignment, (shape.attr1 >> 7) & 1));
+        if current.is_none_or(|(now, bit)| now != alignment || korean.is_some_and(|wanted| bit != wanted)) {
+            let mods = ParaShapeMods { alignment: Some(alignment), korean_break_unit: korean.map(|bit| bit as u8), ..ParaShapeMods::default() };
             paragraph.para_shape_id = document.find_or_create_para_shape(paragraph.para_shape_id, &mods);
         }
     }

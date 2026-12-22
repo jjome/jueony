@@ -90,7 +90,7 @@ index f0ff053..1e51b0d 100644
              font_name: "HYhwpEQ".to_string(),
              ..Default::default()
 diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
-index b5da2b3..9a9b023 100644
+index b5da2b3..5289d96 100644
 --- a/src/document_core/commands/object_ops/shape.rs
 +++ b/src/document_core/commands/object_ops/shape.rs
 @@ -105,6 +105,9 @@ impl DocumentCore {
@@ -146,7 +146,101 @@ index b5da2b3..9a9b023 100644
              }
              if let Some(v) = json_bool(props_json, "horzFlip") {
                  d.shape_attr.horz_flip = v;
-@@ -4250,3 +4257,17 @@ mod char_shape_inherit_tests {
+@@ -2352,6 +2359,9 @@ impl DocumentCore {
+             // 그룹 내 로컬 좌표 계산
+             let new_horz = at_x as u32;
+             let new_vert = at_y as u32;
++            // [Jueony] 한글 2024 실측(12-23): 묶인 자식의 본문 배치와 z 순서는 기본값으로 돌아간다.
++            child.common_mut().text_wrap = TextWrap::TopAndBottom;
++            child.common_mut().z_order = 0;
+             child.common_mut().horizontal_offset = new_horz;
+             child.common_mut().vertical_offset = new_vert;
+ 
+@@ -2438,6 +2448,13 @@ impl DocumentCore {
+ 
+         // 첫 번째 삽입 위치 (원래 개체 중 가장 앞에 있는 것)
+         let insert_target = *targets.iter().min().unwrap();
++        // [Jueony] 한글 2024 실측(12-23): 묶음은 첫 개체가 있던 글자 자리에 선다. 개체를 지우기
++        // 전에 그 자리를 잡아 둔다(지운 뒤에는 같은 번호의 컨트롤이 없어 문단 끝으로 밀렸다).
++        let insert_text_position = crate::document_core::helpers::find_control_text_positions(
++            &self.document.sections[section_idx].paragraphs[insert_target.0],
++        )
++        .get(insert_target.1)
++        .copied();
+ 
+         for &(pi, ci) in &sorted_targets {
+             let para = &mut self.document.sections[section_idx].paragraphs[pi];
+@@ -2523,7 +2540,10 @@ impl DocumentCore {
+             // 깨졌다(커서 이동/컨트롤 조회 시 위치 오탐).
+             let text_positions = crate::document_core::helpers::find_control_text_positions(para);
+             let text_len = para.text.chars().count();
+-            let safe_offset = text_positions.get(ctrl_insert).copied().unwrap_or(text_len);
++            let safe_offset = insert_text_position
++                .or_else(|| text_positions.get(ctrl_insert).copied())
++                .unwrap_or(text_len)
++                .min(text_len);
+ 
+             para.controls
+                 .insert(ctrl_insert, Control::Shape(Box::new(group_obj)));
+@@ -2687,11 +2707,14 @@ impl DocumentCore {
+         // [Jueony] 한글 2024 실측(12-14): 풀린 자식은 묶음의 z 순서 자리에서 담긴 순서대로
+         // 쌓인다(첫 자식이 맨 아래). 묶음보다 위에 있던 개체는 그만큼 위로 밀린다.
+         let group_z = group_shape.common.z_order;
++        let group_wrap = group_shape.common.text_wrap;
+         let child_count = group_shape.children.len() as i32;
+         // 자식들을 개별 컨트롤로 복원
+         let mut insert_idx = control_idx;
+         for mut child in group_shape.children {
+             child.common_mut().z_order = group_z + (insert_idx - control_idx) as i32;
++            // [Jueony] 한글 2024 실측(12-23): 풀린 자식은 묶음의 본문 배치를 물려받는다.
++            child.common_mut().text_wrap = group_wrap;
+             // [Jueony] 한글 2024 실측(12-14): 묶음 자식은 설명을 담지 않으므로(HWP 자식에는 자리가
+             // 없고 HWPX 자식에는 hp:shapeComment 를 쓰지 않는다) 풀린 개체는 새 개체의 설명을 받는다.
+             if child.common().description.is_empty() {
+@@ -2832,8 +2855,40 @@ impl DocumentCore {
+             }
+         }
+ 
+-        // [Jueony] 묶음 위에 있던 개체를 풀린 자식 수만큼 위로 민다.
+-        if child_count > 1 {
++        // [Jueony] 한글 2024 실측(12-23): 묶음 바로 아래 z 순서 자리가 비어 있으면(묶을 때 자식들이
++        // 쓰던 자리) 풀린 자식이 그 자리로 돌아가고 다른 개체는 그대로다.
++        let base = group_z - (child_count - 1);
++        let mut slots_free = child_count > 1 && base >= 0;
++        if slots_free {
++            for (pi, para) in self.document.sections[section_idx].paragraphs.iter().enumerate() {
++                for (ci, ctrl) in para.controls.iter().enumerate() {
++                    if pi == para_idx && ci >= control_idx && ci < control_idx + child_count as usize {
++                        continue;
++                    }
++                    let z = match ctrl {
++                        Control::Shape(s) => s.common().z_order,
++                        Control::Picture(p) => p.common.z_order,
++                        Control::Table(t) => t.common.z_order,
++                        _ => continue,
++                    };
++                    if z >= base && z < group_z {
++                        slots_free = false;
++                    }
++                }
++            }
++        }
++        if slots_free {
++            let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
++            for ctrl in para.controls.iter_mut().skip(control_idx).take(child_count as usize) {
++                match ctrl {
++                    Control::Shape(s) => s.common_mut().z_order -= child_count - 1,
++                    Control::Picture(p) => p.common.z_order -= child_count - 1,
++                    _ => {}
++                }
++            }
++        }
++        // [Jueony] 그렇지 않으면 묶음 위에 있던 개체를 풀린 자식 수만큼 위로 민다.
++        if child_count > 1 && !slots_free {
+             for (pi, para) in self.document.sections[section_idx].paragraphs.iter_mut().enumerate() {
+                 for (ci, ctrl) in para.controls.iter_mut().enumerate() {
+                     if pi == para_idx && ci >= control_idx && ci < control_idx + child_count as usize {
+@@ -4250,3 +4305,17 @@ mod char_shape_inherit_tests {
          );
      }
  }

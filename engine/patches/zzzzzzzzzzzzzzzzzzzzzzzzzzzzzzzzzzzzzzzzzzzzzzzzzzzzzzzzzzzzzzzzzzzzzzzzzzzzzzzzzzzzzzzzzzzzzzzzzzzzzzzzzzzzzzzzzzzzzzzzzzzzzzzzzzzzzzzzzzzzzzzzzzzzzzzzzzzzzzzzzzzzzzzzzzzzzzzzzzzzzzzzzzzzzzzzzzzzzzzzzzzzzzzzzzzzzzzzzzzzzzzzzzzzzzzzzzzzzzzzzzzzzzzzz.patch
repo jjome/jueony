@@ -636,7 +636,7 @@ index 5332923..627c63b 100644
      }
  }
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..c466ebb 100644
+index 4aedada..d17cec7 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -714,3 +714,20 @@ index 4aedada..c466ebb 100644
      }
  }
  
+@@ -1075,6 +1081,8 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+     let cy = grad.center_y.to_string();
+     let step = grad.blur.to_string();
+     let step_center = grad.step_center.to_string();
++    // [Jueony] 한글 2024 실측(12-23): step 과 stepCenter 사이에 색 개수(colorNum)를 쓴다.
++    let color_num = grad.colors.len().to_string();
+     let alpha = fill_alpha_str(fill.alpha);
+     start_tag_attrs(
+         w,
+@@ -1085,6 +1093,7 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+             ("centerX", &cx),
+             ("centerY", &cy),
+             ("step", &step),
++            ("colorNum", &color_num),
+             ("stepCenter", &step_center),
+             ("alpha", &alpha),
+         ],

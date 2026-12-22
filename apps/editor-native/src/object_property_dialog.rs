@@ -1027,6 +1027,11 @@ fn command(window: HWND, state: &State, id: u16, code: u16) -> bool {
                 *state.description.borrow_mut() = edited;
             }
         }
+        (id, 0) if FILL_KIND.contains(&id) => {
+            // The four 채우기 choices stand apart in the layout, so Windows does not keep them as
+            // one group: choosing one takes the others off here.
+            choose_radio(window, &FILL_KIND, FILL_KIND.iter().position(|kind| *kind == id).unwrap_or(0));
+        }
         (id, 0) if id == CORNER_KIND[1] => {
             // 둥근 모양 is 20% in Hangul 2024 (12-23); a rate typed before is kept.
             if matches!(text(window, CORNER).trim(), "" | "0" | "50") {

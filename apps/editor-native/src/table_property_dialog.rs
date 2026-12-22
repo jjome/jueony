@@ -996,8 +996,15 @@ fn read_lengths(window: HWND, ids: [u16; 4], current: Option<[i16; 4]>) -> Resul
         return Ok(None);
     }
     let mut lengths = [0_i16; 4];
-    for (slot, id) in lengths.iter_mut().zip(ids) {
-        *slot = mm_units(&text(window, id)).ok_or(id)?;
+    for (index, (slot, id)) in lengths.iter_mut().zip(ids).enumerate() {
+        // A field left as shown keeps the exact length; the text rounds it to 0.01 mm
+        // (141 shows as 0.50 and would come back as 142).
+        let typed = text(window, id);
+        let shown = current.map(|current| current[index]).filter(|&length| mm_text(length) == typed.trim().trim_end_matches("mm").trim());
+        *slot = match shown {
+            Some(length) => length,
+            None => mm_units(&typed).ok_or(id)?,
+        };
     }
     Ok(Some(lengths))
 }
@@ -1050,7 +1057,12 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
     let repeat = unsafe { IsDlgButtonChecked(window, i32::from(REPEAT)) } == BST_CHECKED.0;
     let page_break = choices.page_break.get();
     // A title row to repeat: the table's own, or its first row when it has none.
-    let header_rows = current.pagination.map_or(0, |pagination| if repeat { pagination.header_rows.max(1) } else { pagination.header_rows });
+    // 제목 줄 자동 반복 newly ticked makes the first row a title row. A table that already repeats
+    // with no title row (Hangul 2024 makes them so, 12-22) keeps none: leaving the box alone
+    // must not change the table.
+    let header_rows = current.pagination.map_or(0, |pagination| {
+        if repeat && !pagination.repeat_header { pagination.header_rows.max(1) } else { pagination.header_rows }
+    });
     let coloured = unsafe { IsDlgButtonChecked(window, i32::from(FILL_COLOUR)) } == BST_CHECKED.0;
     // 그림 replaces a colour or gradation: a cell holds one fill.
     let picture = if unsafe { IsDlgButtonChecked(window, i32::from(PICTURE_ON)) } == BST_CHECKED.0 {

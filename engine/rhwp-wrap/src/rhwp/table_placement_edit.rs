@@ -475,6 +475,19 @@ impl EngineDocument {
             let flags = if size_protect { flags | SIZE_PROTECT_BIT } else { flags & !SIZE_PROTECT_BIT };
             if locked { flags | LOCKED_BIT } else { flags & !LOCKED_BIT }
         };
+        // 크기 고정 newly set freezes the rows as drawn: Hangul 2024 (12-22) stores every cell of a
+        // table whose rows fit their text (cells 282, rows drawn 1282) with its drawn height.
+        if size_protect && !table.common.size_protect
+            && table.cells.iter().all(|cell| (cell.row_span, cell.col_span) == (1, 1))
+        {
+            if let Some(drawn) = self.core.measure_table_rows_native(address.anchor.section, table) {
+                for cell in &mut table.cells {
+                    if let Some(&height) = drawn.get(usize::from(cell.row)) {
+                        cell.height = cell.height.max(height);
+                    }
+                }
+            }
+        }
         table.common.size_protect = size_protect;
         table.common.locked = locked;
         table.attr = set(table.attr);

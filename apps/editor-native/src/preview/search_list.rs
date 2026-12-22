@@ -630,9 +630,20 @@ impl Preview {
 
     /// 개체 보호하기 on the selected object. True when it was not protected before.
     pub(crate) fn protect_focused_object(&mut self) -> Result<bool, DocumentError> {
-        let object = self.focused_object().ok_or(DocumentError::InvalidRange)?;
+        // The object in focus, or every object chosen the way the other object commands take
+        // them (다음 개체, a click, a box): Hangul protects what is chosen.
+        let objects = match self.focused_object() {
+            Some(object) => vec![object],
+            None => self.chosen_owners(),
+        };
+        if objects.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
         let version = self.version;
-        let updated = self.editor.set_object_lock(version, Some(object), true)?;
+        let mut updated = version;
+        for object in objects {
+            updated = self.editor.set_object_lock(updated, Some(object), true)?;
+        }
         if updated != version {
             self.refresh_formatted_body(updated);
         }

@@ -89,6 +89,81 @@ index f0ff053..1e51b0d 100644
              version_info: "Equation Version 60".to_string(),
              font_name: "HYhwpEQ".to_string(),
              ..Default::default()
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index b5da2b3..9a9b023 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -105,6 +105,9 @@ impl DocumentCore {
+         }
+ 
+         let default_max_width = shape.common().width;
++        // [Jueony] 한글 2024 는 그리기 개체(사각형 등)의 캡션을 번호 없이 빈 문단으로 만든다
++        // (12-23 실측). "그림 1" 은 그림·OLE·차트의 캡션에만 붙는다.
++        let numbered = matches!(shape, ShapeObject::Picture(_) | ShapeObject::Ole(_) | ShapeObject::Chart(_));
+         let mut created = false;
+         {
+             let caption_slot = Self::shape_caption_mut(shape);
+@@ -119,15 +122,17 @@ impl DocumentCore {
+                     ..Default::default()
+                 };
+                 let mut para = Paragraph::new_empty();
+-                // 한컴 그림/OLE 캡션은 AutoNumber 앞에 "그림" 접두어를 함께 표시한다.
+-                para.text = "그림  ".to_string();
+-                para.char_count = 13;
+-                para.char_count_msb = true;
+-                para.control_mask = 1u32 << 0x12;
+-                para.char_offsets = vec![0, 1, 2, 11];
+-                para.controls
+-                    .push(crate::model::control::Control::AutoNumber(auto_number));
+-                para.ctrl_data_records.push(None);
++                if numbered {
++                    // 한컴 그림/OLE 캡션은 AutoNumber 앞에 "그림" 접두어를 함께 표시한다.
++                    para.text = "그림  ".to_string();
++                    para.char_count = 13;
++                    para.char_count_msb = true;
++                    para.control_mask = 1u32 << 0x12;
++                    para.char_offsets = vec![0, 1, 2, 11];
++                    para.controls
++                        .push(crate::model::control::Control::AutoNumber(auto_number));
++                    para.ctrl_data_records.push(None);
++                }
+                 caption.paragraphs.push(para);
+                 *caption_slot = Some(caption);
+                 created = true;
+@@ -443,6 +448,7 @@ impl DocumentCore {
+             // 회전/기울임
+             if let Some(v) = json_i32(props_json, "rotationAngle") {
+                 d.shape_attr.rotation_angle = v as i16;
++                set_rotation_offset(&mut d.shape_attr);
+             }
+             // 대칭(flip)
+             if let Some(v) = json_bool(props_json, "horzFlip") {
+@@ -1007,6 +1013,7 @@ impl DocumentCore {
+             }
+             if let Some(v) = json_i32(props_json, "rotationAngle") {
+                 d.shape_attr.rotation_angle = v as i16;
++                set_rotation_offset(&mut d.shape_attr);
+             }
+             if let Some(v) = json_bool(props_json, "horzFlip") {
+                 d.shape_attr.horz_flip = v;
+@@ -4250,3 +4257,17 @@ mod char_shape_inherit_tests {
+         );
+     }
+ }
++
++/// [Jueony] 한글 2024 는 개체를 돌리면 돌린 뒤의 테두리 상자와 원래 크기의 차이 절반을 오프셋에
++/// 적는다 (12-23 실측: 15000x10500 을 90도 돌리면 x -2250, y 2250). 이동 행렬과 회전 행렬이
++/// 이 값에서 나오므로 한글과 같은 두 단계 표현이 된다. 묶음 안 개체는 그대로 둔다.
++fn set_rotation_offset(attr: &mut crate::model::shape::ShapeComponentAttr) {
++    let (width, height) = (attr.current_width as f64, attr.current_height as f64);
++    if attr.group_level != 0 || width <= 0.0 || height <= 0.0 {
++        return;
++    }
++    let theta = (attr.rotation_angle as f64).to_radians();
++    let (sin, cos) = (theta.sin().abs(), theta.cos().abs());
++    attr.offset_x = ((width * cos + height * sin - width) / 2.0).round() as i32;
++    attr.offset_y = ((width * sin + height * cos - height) / 2.0).round() as i32;
++}
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
 index 9b36222..b251c45 100644
 --- a/src/document_core/commands/object_ops/table.rs
@@ -424,6 +499,23 @@ index bd16171..c38b35b 100644
  /// 원 문자 변환 (① ~ ⑳, 이후 숫자)
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index 6b53e87..88d9e64 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -2857,8 +2857,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
+     }
+ 
+     let theta = (attr.rotation_angle as f64).to_radians();
+-    let cos = theta.cos();
+-    let sin = theta.sin();
++    // [Jueony] 직각 회전의 cos·sin 은 0 과 ±1 로 적는다 (6.1e-17 이 아니라 0, 한글과 같게).
++    let snap = |value: f64| if value.abs() < 1e-12 { 0.0 } else if (value.abs() - 1.0).abs() < 1e-12 { value.signum() } else { value };
++    let cos = snap(theta.cos());
++    let sin = snap(theta.sin());
+     let (tx, ty) = shape_rotation_positive_correction(attr);
+ 
+     [
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
 index 5332923..627c63b 100644
 --- a/src/serializer/hwpx/section.rs
@@ -450,7 +542,7 @@ index 5332923..627c63b 100644
      }
  }
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..ecd3f75 100644
+index 4aedada..3d54e47 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -462,7 +554,22 @@ index 4aedada..ecd3f75 100644
              ("href", sa.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &instid),
-@@ -231,7 +231,7 @@ pub fn write_line<W: Write>(
+@@ -114,11 +114,12 @@ pub fn write_rect<W: Write>(
+     write_sz(w, c)?;
+     write_pos(w, c)?;
+     write_out_margin(w, c)?;
+-    // 캡션 (#1403) — OWPML AbstractShapeObjectType 순서: outMargin 과 shapeComment 사이
++    // [Jueony] 한글 2024 는 사각형에 캡션을 달면 shapeComment 다음에 caption 을 쓴다
++    // (12-23 실측: outMargin → shapeComment → caption).
++    write_shape_comment(w, c)?;
+     if let Some(cap) = &rect.drawing.caption {
+         write_caption(w, cap, ctx)?;
+     }
+-    write_shape_comment(w, c)?;
+ 
+     end_tag(w, tag)?;
+     Ok(())
+@@ -231,7 +232,7 @@ pub fn write_line<W: Write>(
          ("textFlow", text_flow_str(c.text_flow)),
          // [#2840] lock(개체 잠금) — IR 보존 값 방출.
          ("lock", bool01(c.locked)),
@@ -471,7 +578,7 @@ index 4aedada..ecd3f75 100644
          ("href", sa.href.as_deref().unwrap_or("")),
          ("groupLevel", &group_level),
          ("instid", &instid),
-@@ -357,7 +357,7 @@ pub fn write_container_open<W: Write>(
+@@ -357,7 +358,7 @@ pub fn write_container_open<W: Write>(
              ("textFlow", tf),
              // [#2840] lock(개체 잠금) — IR 보존 값 방출.
              ("lock", bool01(common.locked)),
@@ -480,7 +587,7 @@ index 4aedada..ecd3f75 100644
              ("href", sa.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &id_str),
-@@ -451,7 +451,7 @@ pub(crate) fn write_ole<W: Write>(
+@@ -451,7 +452,7 @@ pub(crate) fn write_ole<W: Write>(
              ("textFlow", tf),
              // [#2840] lock(개체 잠금) — IR 보존 값 방출.
              ("lock", bool01(c.locked)),
@@ -489,7 +596,7 @@ index 4aedada..ecd3f75 100644
              ("href", ole.drawing.shape_attr.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &instid_str),
-@@ -559,7 +559,7 @@ fn write_chart_element<W: Write>(
+@@ -559,7 +560,7 @@ fn write_chart_element<W: Write>(
              ("textWrap", text_wrap_str(c.text_wrap)),
              ("textFlow", text_flow_str(c.text_flow)),
              ("lock", bool01(c.locked)),

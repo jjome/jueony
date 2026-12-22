@@ -100,9 +100,9 @@ fn margin_sides(margin: &Padding) -> (u32, u32) {
 }
 
 /// `renderingInfo` bytes: the translation, then for each level a scale and a rotation matrix.
-fn rendering_bytes(pairs: &[(Matrix, Matrix)]) -> Vec<u8> {
+fn rendering_bytes(moved: &Matrix, pairs: &[(Matrix, Matrix)]) -> Vec<u8> {
     let mut bytes = (pairs.len() as u16).to_le_bytes().to_vec();
-    let matrices = std::iter::once(&IDENTITY).chain(pairs.iter().flat_map(|(scale, turn)| [scale, turn]));
+    let matrices = std::iter::once(moved).chain(pairs.iter().flat_map(|(scale, turn)| [scale, turn]));
     for value in matrices.flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
@@ -111,9 +111,23 @@ fn rendering_bytes(pairs: &[(Matrix, Matrix)]) -> Vec<u8> {
 
 /// Stores `turn × scale` as an object's rendering matrix.
 fn set_rendering(attr: &mut ShapeComponentAttr, scale: Matrix, turn: Matrix) {
-    let mut pairs = vec![(scale, turn)];
+    set_rendering_from(attr, scale, turn, (0, 0));
+}
+
+/// [`set_rendering`] with the shape's offset: Hangul 2024 (12-23) writes half of what a turned
+/// shape's frame grew by there (15000 x 10500 turned 90° gives -2250, 2250), moves by it in the
+/// translation matrix and takes it out of the turn, so the whole transform stays the same.
+fn set_rendering_from(attr: &mut ShapeComponentAttr, scale: Matrix, turn: Matrix, offset: (i32, i32)) {
+    // A right-angle turn is written with 0 and ±1, not 6.1e-17.
+    let snap = |value: f64| if value.abs() < 1e-12 { 0.0 } else if (value.abs() - 1.0).abs() < 1e-12 { value.signum() } else { value };
+    let turn = [snap(turn[0]), snap(turn[1]), turn[2], snap(turn[3]), snap(turn[4]), turn[5]];
+    let (across, down) = (f64::from(offset.0), f64::from(offset.1));
+    let moved = [1.0, 0.0, across, 0.0, 1.0, down];
+    let apart = [turn[0], turn[1], turn[2] - across, turn[3], turn[4], turn[5] - down];
+    (attr.offset_x, attr.offset_y) = offset;
+    let mut pairs = vec![(scale, apart)];
     pairs.resize(usize::from(attr.group_level) + 1, (IDENTITY, IDENTITY));
-    attr.raw_rendering = rendering_bytes(&pairs);
+    attr.raw_rendering = rendering_bytes(&moved, &pairs);
     let whole = compose(&turn, &scale);
     [attr.render_sx, attr.render_b, attr.render_tx, attr.render_c, attr.render_sy, attr.render_ty] = whole;
 }
@@ -324,7 +338,12 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
     attr.current_width_was_zero = false;
     attr.current_height_was_zero = false;
     attr.rotation_center = Point { x: (frame.0 / 2) as i32, y: (frame.1 / 2) as i32 };
-    set_rendering(attr, IDENTITY, matrix);
+    let offset = if kind != ObjectKind::Line && attr.group_level == 0 && turn.rotation != 0 {
+        ((frame.0 as i32 - own.0 as i32) / 2, (frame.1 as i32 - own.1 as i32) / 2)
+    } else {
+        (0, 0)
+    };
+    set_rendering_from(attr, IDENTITY, matrix, offset);
     if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
         text_box.max_width = own.0;
     }

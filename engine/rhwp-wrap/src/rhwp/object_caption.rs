@@ -277,9 +277,13 @@ impl EngineDocument {
         let target = &mut staged.sections[section];
         let control = held_control(target.paragraphs.get_mut(paragraph).ok_or(InvalidRange)?, &owner.path()).ok_or(InvalidRange)?;
         let (word, number_type) = number_kind(control).ok_or(UnsupportedContent)?;
+        // A drawn shape's caption starts empty: Hangul 2024 (12-23) numbers the captions of
+        // tables, pictures and equations, not those of rectangles and other drawing objects.
+        let drawn = matches!(&*control, Control::Shape(shape) if !matches!(shape.as_ref(),
+            ::rhwp::model::shape::ShapeObject::Picture(_) | ::rhwp::model::shape::ShapeObject::Ole(_) | ::rhwp::model::shape::ShapeObject::Chart(_)));
         {
             let (common, caption) = caption_slot_mut(control).ok_or(InvalidRange)?;
-            let unnumbered = numbering_kind(common) == ObjectNumberingType::None;
+            let unnumbered = drawn || numbering_kind(common) == ObjectNumberingType::None;
             let span = common.width + if wanted.is_some_and(|wanted| wanted.wide) {
                 u32::try_from(i32::from(common.margin.left) + i32::from(common.margin.right)).unwrap_or(0)
             } else {

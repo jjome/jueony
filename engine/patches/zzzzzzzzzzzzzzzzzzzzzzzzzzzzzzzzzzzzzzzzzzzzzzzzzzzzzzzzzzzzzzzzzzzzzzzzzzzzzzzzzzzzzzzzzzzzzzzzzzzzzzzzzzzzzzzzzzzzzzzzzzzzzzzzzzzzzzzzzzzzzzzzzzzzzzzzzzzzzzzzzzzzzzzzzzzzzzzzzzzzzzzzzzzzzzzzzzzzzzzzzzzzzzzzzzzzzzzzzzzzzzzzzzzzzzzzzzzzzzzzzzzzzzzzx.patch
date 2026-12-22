@@ -140,7 +140,7 @@ index 6c7003f..675114b 100644
      let before = |para: &Paragraph| styles.para_styles.get(para.para_shape_id as usize).map_or(0, |style| px_to_hwpunit(style.spacing_before, dpi));
      let first_of = |para: &Paragraph| para.line_segs.first().map(|line| line.vertical_pos);
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 5550b8f..f82c4b6 100644
+index 5550b8f..f138b73 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
 @@ -4628,6 +4628,7 @@ mod shape_layout;
@@ -151,12 +151,13 @@ index 5550b8f..f82c4b6 100644
  mod text_measurement;
  mod utils;
  
-@@ -4650,6 +4651,8 @@ pub(crate) use text_measurement::{
+@@ -4650,6 +4651,9 @@ pub(crate) use text_measurement::{
  // 직접 검증한다 — pub 노출.
  pub use text_measurement::forces_halfwidth_cjk_quote;
  pub use text_measurement::{EmbeddedTextMeasurer, TextMeasurer};
 +// [Jueony] 호스트가 메트릭 DB 에 없는 글자를 화면 글꼴로 재어 넣는 고리.
 +pub use text_measurement::{GlyphMeasurer, GLYPH_MEASURER};
++pub use hangul_rare_letter_widths::hcr_batang_em;
  // [Task #826] map_pua_bullet_char 는 통합 테스트 (tests/issue_826.rs) 에서 직접 검증
  // (PUA substitution 매핑 정합) — pub 노출.
  pub(crate) use border_rendering::{
@@ -399,7 +400,7 @@ index c87e796..377843c 100644
  
 diff --git a/src/renderer/layout/hangul_rare_letter_widths.rs b/src/renderer/layout/hangul_rare_letter_widths.rs
 new file mode 100644
-index 0000000..656396c
+index 0000000..e2abfdc
 --- /dev/null
 +++ b/src/renderer/layout/hangul_rare_letter_widths.rs
 @@ -0,0 +1,372 @@
@@ -757,7 +758,7 @@ index 0000000..656396c
 +];
 +
 +/// The advance in em Hangul gives  in regular 함초롬바탕, where measured.
-+pub(crate) fn hcr_batang_em(c: char) -> Option<f64> {
++pub fn hcr_batang_em(c: char) -> Option<f64> {
 +    HCR_BATANG_MEASURED
 +        .binary_search_by_key(&(c as u32), |&(code, _)| code)
 +        .ok()

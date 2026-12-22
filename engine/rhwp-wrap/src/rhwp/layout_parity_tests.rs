@@ -107,3 +107,15 @@ fn layout_parity() {
     std::fs::write(&report, format!("{head}\n{}\n", lines.join("\n"))).unwrap();
     println!("{head}");
 }
+
+/// The advances Hangul 2024 gives letters 함초롬바탕 lacks (measured 12-22): the Cyrillic
+/// extensions as wide as 가, U+0100 wider than the font's own 0.706, and none for letters the
+/// engine's own tables hold.
+#[test]
+fn rare_letters_of_hcr_batang_take_hangul_widths() {
+    use ::rhwp::renderer::layout::hcr_batang_em;
+    assert_eq!(hcr_batang_em('\u{A640}'), Some(1.0));
+    assert!(hcr_batang_em('\u{0100}').is_some_and(|em| em > 0.706 && em < 0.76));
+    assert_eq!(hcr_batang_em('A'), None);
+    assert_eq!(hcr_batang_em('가'), None);
+}

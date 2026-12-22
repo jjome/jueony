@@ -1154,6 +1154,26 @@ mod tests {
         assert!(saved_section(&preview).contains("=AVG(LEFT)??%.2f,;;38.50"), "a field, not typed text");
     }
 
+    /// A sum asked for at the end of a cell's text keeps every letter of that text (12-22: "80"
+    /// lost its 0).
+    #[test]
+    fn a_cell_aggregate_after_a_cells_text_keeps_the_text() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, jueony_editor_native::TableDimensions { rows: 1, columns: 3 }, None).unwrap();
+        for (index, text) in ["600", "7", "80"].iter().enumerate() {
+            if index > 0 {
+                preview.move_table_cell(false);
+            }
+            for character in text.chars() {
+                assert!(preview.insert_character(character));
+            }
+        }
+        assert_eq!(preview.insert_cell_aggregate(CellAggregate::Sum, true), Ok("607".to_owned()));
+        let cell = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!(preview.editor.cell_paragraph(preview.version, cell), Ok("80607"));
+    }
+
     /// The saved HWPX section of the preview's document.
     fn saved_section(preview: &Preview) -> String {
         section_xml(preview.editor.encode_document(preview.version, jueony_editor_native::DocumentFormat::Hwpx).unwrap())

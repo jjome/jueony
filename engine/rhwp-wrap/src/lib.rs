@@ -2825,6 +2825,20 @@ pub fn new_document_with_defaults(
     paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
 ) -> Result<Document, CreateDocumentError> {
     let mut document = new_document(NewDocument::default())?;
+    // What the application opens as a new document takes Hangul 2024's own page; the bare blank
+    // above stays as the engine makes it. Hangul's new document also has #C0C0C0 as the shadow
+    // colour of its character shapes and textDir="LTR" on its paragraph shapes: both are left as
+    // the engine has them, because the strict checks behind the font menu, paste, numbering and
+    // style copies refuse shapes that differ there, and neither shows on screen.
+    // Hangul 2024's own new document (12-23) is 59528 x 84186 with a 5668 top margin; the blank the
+    // engine starts from is a hair off (84189, 5669).
+    if let Ok(mut setup) = document.section_page_setup(0) {
+        if setup.paper_height == PageLength(84189) && setup.margins.top == PageLength(5669) {
+            setup.paper_height = PageLength(84186);
+            setup.margins.top = PageLength(5668);
+            document.set_section_page_setup(0, setup).map_err(|_| CreateDocumentError)?;
+        }
+    }
     if let Some(paper) = paper {
         document.set_section_page_setup(0, paper).map_err(|_| CreateDocumentError)?;
     }

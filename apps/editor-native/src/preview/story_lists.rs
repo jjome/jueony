@@ -103,7 +103,9 @@ impl Preview {
                     .filter(|inner| inner.kind == StoryKind::Caption && inner.place.steps.len() == depth + 1
                         && inner.place.steps[..depth] == info.place.steps[..] && inner.place.steps[depth].0 == control.slot)
                     .map(|inner| one_line(&inner.text)).filter(|text| !text.is_empty()).collect();
-                let text = if caption.is_empty() { format!("{} {}", labels[0], lines.len() + 1) } else { caption.join(" ") };
+                // Hangul 2024 (12-23) lists an object without a caption as its kind and number with a
+                // space after them ("표 1 ").
+                let text = if caption.is_empty() { format!("{} {} ", labels[0], lines.len() + 1) } else { caption.join(" ") };
                 let paragraph = Paragraph { section: info.place.section, index: info.place.root };
                 let at = TextPosition { paragraph, byte: if info.kind == StoryKind::Body { control.byte } else { 0 } };
                 let link = branch.iter().find(|place| place.position == at).and_then(|place| place.target.as_ref())
@@ -326,13 +328,15 @@ impl Preview {
 /// `lines` with the pages `now` gives the same titles; `now` may hold more lines (a list put in as
 /// text can be gathered itself).
 /// 문자열로 넣기 as Hangul 2024 sets it (12-23): each chosen list under its own heading line
-/// (`<제목 차례>`, `<표 차례>`, …) in the 차례 제목 style, with an empty line between the lists.
+/// (`<제목 차례>`, `<표 차례>`, …) in the 차례 제목 style, with an empty line before each of 표,
+/// 그림 and 수식 차례.
 /// Level 255 is a heading and 254 an empty line for the engine.
 fn headed(lines: Vec<StoryLine>, counts: [usize; 4], chosen: [bool; 4]) -> Vec<StoryLine> {
     let mut lines = lines.into_iter();
     let mut out = Vec::new();
     for (kind, name) in ["<제목 차례>", "<표 차례>", "<그림 차례>", "<수식 차례>"].into_iter().enumerate().filter(|(kind, _)| chosen[*kind]) {
-        if !out.is_empty() {
+        // An empty line stands before every 표, 그림 and 수식 차례 heading, the first one too.
+        if kind > 0 {
             out.push(StoryLine { text: String::new(), level: 254, link: None });
         }
         out.push(StoryLine { text: name.to_owned(), level: 255, link: None });

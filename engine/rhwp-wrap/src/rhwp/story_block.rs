@@ -143,7 +143,7 @@ pub(super) fn insert_block(
     let field = field.map(|field| field_control(field, field_id));
     let mut new = build_lines(core, &paragraph, base, field, lines, tabs, &[], field_id + 1)?;
     let mut first = paragraph.clone();
-    if empty && lines[0].level != 255 {
+    if empty && lines[0].level < 254 {
         // The first line goes into the empty paragraph the caret stands in; a heading starts
         // below it, as in Hangul.
         let line = new.remove(0);

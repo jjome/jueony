@@ -394,6 +394,8 @@ fn colour_ref([r, g, b]: [u8; 3]) -> COLORREF {
 fn pen(window: HWND, state: &State) -> PageBorderLine {
     let kind = hd::combo_selection(window, KIND).map_or(1, |index| index.min(11) as u8);
     let width = hd::combo_selection(window, WIDTH).map_or(0, |index| index.min(15) as u8);
+    // Hangul 2024 (12-23) draws 원형 점선 no thinner than 0.2 mm.
+    let width = if kind == 7 { width.max(3) } else { width };
     PageBorderLine { kind, width, color: state.colour.get() }
 }
 
@@ -420,8 +422,8 @@ fn toggle_sides(window: HWND, state: &State, which: &[usize]) {
     repaint(window, &[SIDES]);
 }
 
-/// With 선 모양 바로 적용 ticked, a new 종류, 굵기 or 색 goes onto every side drawn already, or onto
-/// all four when none is; 없음 takes them all off.
+/// With 선 모양 바로 적용 ticked, a new 종류, 굵기 or 색 goes onto every side drawn already; 없음 takes
+/// them all off. With no side drawn nothing is drawn, as in Hangul 2024 (12-23): the side buttons do that.
 fn pen_changed(window: HWND, state: &State) {
     if state.filling.get() {
         return;
@@ -429,11 +431,10 @@ fn pen_changed(window: HWND, state: &State) {
     if checked(window, AT_ONCE) {
         let pen = pen(window, state);
         with_entry(state, |entry| {
-            let any = entry.lines.iter().any(|line| line.kind != 0);
             for line in &mut entry.lines {
                 if pen.kind == 0 {
                     *line = PageBorderLine::default();
-                } else if line.kind != 0 || !any {
+                } else if line.kind != 0 {
                     *line = pen;
                 }
             }

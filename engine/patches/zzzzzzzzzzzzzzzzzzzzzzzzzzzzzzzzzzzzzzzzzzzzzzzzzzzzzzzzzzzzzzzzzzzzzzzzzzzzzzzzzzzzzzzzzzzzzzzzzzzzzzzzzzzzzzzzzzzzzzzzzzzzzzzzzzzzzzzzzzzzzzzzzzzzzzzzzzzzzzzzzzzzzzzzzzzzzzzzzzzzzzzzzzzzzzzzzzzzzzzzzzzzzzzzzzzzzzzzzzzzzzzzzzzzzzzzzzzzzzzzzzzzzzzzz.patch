@@ -1,3 +1,16 @@
+diff --git a/src/document_core/commands/agent_basic_bullet.rs b/src/document_core/commands/agent_basic_bullet.rs
+index 5f6c9eb..4040aa3 100644
+--- a/src/document_core/commands/agent_basic_bullet.rs
++++ b/src/document_core/commands/agent_basic_bullet.rs
+@@ -9,7 +9,7 @@ impl DocumentCore{
+         if !v.as_object().is_some_and(|o|o.len()==2&&o.keys().all(|k|["token","character"].contains(&k.as_str()))){return Err(fail("Invalid basic bullet fields"));}
+         let source:serde_json::Value=serde_json::from_str(&self.get_agent_paragraph_list_native(s,p)).map_err(|_|fail("Invalid paragraph list source"))?;
+         if source["editable"]!=true||v["token"].as_str()!=source["token"].as_str(){return Err(fail("본문 원문·서식·번호 정의가 바뀌었거나 읽기 전용입니다."));}
+-        let character=v["character"].as_str().filter(|c|["●","○","■","□","◆","◇","▶","▷","\u{f06c}"].contains(c)).ok_or_else(||fail("지원하는 기본 문자 글머리표를 선택하세요."))?.chars().next().unwrap();
++        let character=v["character"].as_str().filter(|c|["\u{f06c}","\u{f09f}","\u{f06e}","\u{f0a7}","\u{f075}","\u{f077}","\u{25b6}","\u{25ef}","\u{25a1}","\u{25c7}","\u{25b7}","\u{f0a4}","\u{f0fe}","\u{f0fc}","\u{f0ab}","\u{f076}","\u{f046}","\u{274d}","●","○","■","◆","★","☆"].contains(c)).ok_or_else(||fail("지원하는 기본 문자 글머리표를 선택하세요."))?.chars().next().unwrap();
+         let info=&self.document.doc_info;if info.bullets.len()>=200||info.char_shapes.is_empty(){return Err(fail("글머리표 정의 한도 또는 글자 모양 원본을 확인하세요."));}
+         let ps=&info.para_shapes[self.document.sections[s].paragraphs[p].para_shape_id as usize];
+         if ps.head_type==crate::model::style::HeadType::Bullet&&info.bullets.get(ps.numbering_id as usize-1).is_some_and(|b|b.bullet_char==character){return Err(fail("글머리표의 변경 내용이 없습니다."));}
 diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
 index f5af78d..54bfc01 100644
 --- a/src/document_core/commands/header_footer_ops.rs
@@ -452,6 +465,21 @@ index de17b6e..67953e7 100644
      )->Result<PageRenderTree,HwpError>{
          use crate::model::style::HeadType;
          use crate::renderer::layout::resolve_numbering_id;
+diff --git a/src/model/style.rs b/src/model/style.rs
+index 255ae49..2495eea 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -609,7 +609,9 @@ impl Bullet {
+     /// 문자 글머리표 `character` 의 새 정의. 한글 기본 글머리표는 한글이 저장하는 그대로,
+     /// 다른 기본 문자는 종전 정의(글자 모양 0)를 쓴다.
+     pub fn basic(character: char) -> Self {
+-        let char_shape_id = if character == Self::HANGUL_DEFAULT_CHAR { u32::MAX } else { 0 };
++        // [Jueony] 한글 2024 의 글머리표 모양 목록에 있는 것은 모두 글자 모양 없이 저장된다(12-23 실측).
++        const HANGUL_LIST: [char; 18] = ['\u{F06C}', '\u{F09F}', '\u{F06E}', '\u{F0A7}', '\u{F075}', '\u{F077}', '\u{25B6}', '\u{25EF}', '\u{25A1}', '\u{25C7}', '\u{25B7}', '\u{F0A4}', '\u{F0FE}', '\u{F0FC}', '\u{F0AB}', '\u{F076}', '\u{F046}', '\u{274D}'];
++        let char_shape_id = if HANGUL_LIST.contains(&character) { u32::MAX } else { 0 };
+         Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
+     }
+ 
 diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
 index df859a5..567044e 100644
 --- a/src/parser/hwpx/header.rs

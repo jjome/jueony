@@ -27,7 +27,12 @@ enum AppendedParagraphResource {
     BorderFill(Box<BorderFill>),
 }
 
-const BASIC_BULLET_CHARACTERS: [char; 8] = ['●', '○', '■', '□', '◆', '◇', '▶', '▷'];
+/// The bullets of Hangul 2024's 글머리표 모양 list, in its order (read 12-23 from the documents Hangul
+/// saved after each one was chosen in its own dialog), then the plain shapes Jueony offered before.
+const BASIC_BULLET_CHARACTERS: [char; 24] = [
+    '\u{F06C}', '\u{F09F}', '\u{F06E}', '\u{F0A7}', '\u{F075}', '\u{F077}', '\u{25B6}', '\u{25EF}', '\u{25A1}', '\u{25C7}', '\u{25B7}', '\u{F0A4}', '\u{F0FE}', '\u{F0FC}', '\u{F0AB}', '\u{F076}', '\u{F046}', '\u{274D}',
+    '●', '○', '■', '◆', '★', '☆',
+];
 /// 문단 테두리 연결 and 문단 여백 무시 in a paragraph shape's first attribute.
 const PARAGRAPH_BORDER_CONNECT: u32 = 1 << 28;
 const PARAGRAPH_BORDER_IGNORE_MARGIN: u32 = 1 << 29;

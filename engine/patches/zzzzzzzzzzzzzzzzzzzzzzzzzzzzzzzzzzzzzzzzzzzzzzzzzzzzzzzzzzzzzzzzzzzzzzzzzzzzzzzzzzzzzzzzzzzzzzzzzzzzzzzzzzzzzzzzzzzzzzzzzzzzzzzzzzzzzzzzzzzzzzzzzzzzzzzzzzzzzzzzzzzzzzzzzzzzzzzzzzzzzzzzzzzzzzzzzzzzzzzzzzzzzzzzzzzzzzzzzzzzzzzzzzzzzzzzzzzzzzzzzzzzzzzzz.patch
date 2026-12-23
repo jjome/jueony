@@ -73,10 +73,10 @@ index f5af78d..54bfc01 100644
  
          // 재페이지네이션 (머리말/꼬리말이 추가되면 페이지 레이아웃에 영향)
 diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
-index f0ff053..04fbe9b 100644
+index f0ff053..b272756 100644
 --- a/src/document_core/commands/object_ops/equation.rs
 +++ b/src/document_core/commands/object_ops/equation.rs
-@@ -684,9 +684,14 @@ impl DocumentCore {
+@@ -684,9 +684,16 @@ impl DocumentCore {
              script: script.to_string(),
              font_size,
              color,
@@ -84,8 +84,10 @@ index f0ff053..04fbe9b 100644
 +            // [Jueony] 한글 2024 는 수식마다 기준선 비율을 저장한다 (a+b 86, 분수 69, 적분 62).
 +            // 고정값 85 대신 이 수식의 조판 기준선을 쓴다. 한글의 글자 기준선(86 %)에 맞추려 6 을
 +            // 더한다: a+b 86, 분수 66.
-+            baseline: ((crate::renderer::equation::intrinsic_baseline_ratio(script, font_size) * 100.0).round() as i32 + 6)
-+                .clamp(40, 95) as i16,
++            baseline: crate::renderer::equation::hancom_baseline_percent(script).unwrap_or_else(|| {
++                ((crate::renderer::equation::intrinsic_baseline_ratio(script, font_size) * 100.0).round() as i32 + 6)
++                    .clamp(40, 95) as i16
++            }),
              version_info: "Equation Version 60".to_string(),
 -            font_name: "HYhwpEQ".to_string(),
 +            // [Jueony] 한글 2024 는 새 수식의 글꼴을 HancomEQN 으로 쓴다(12-23).
@@ -612,71 +614,155 @@ index acae605..29a1625 100644
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
-index 0000000..269f578
+index 0000000..3f2a8d7
 --- /dev/null
 +++ b/src/renderer/equation/hancom_size.rs
-@@ -0,0 +1,77 @@
-+//! [Jueony] 한글 2024 가 새 수식에 적는 크기 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
+@@ -0,0 +1,191 @@
++//! [Jueony] 한글 2024 가 새 수식에 적는 크기와 기준선 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
 +//!
-+//! 영문자·숫자·`+ - ×`·괄호로 된 한 줄과, 그런 줄 둘로 된 분수만 다룬다. 그 밖의 수식은
-+//! `None` 을 돌려 주어 기존 조판 크기를 쓴다.
++//! 영문자·숫자·그리스 문자·`+ - × ÷ ± · = < > ≤ ≥ ≠`·괄호로 된 한 줄, 거기에 붙는 위·아래
++//! 첨자와 제곱근, 그리고 그런 줄 둘로 된 분수만 다룬다. 그 밖의 수식은 `None` 을 돌려 주어
++//! 기존 조판 크기를 쓴다.
 +
 +use super::ast::EqNode;
 +
-+/// 한 줄 수식의 높이.
-+const LINE: u32 = 975;
-+/// 이항 연산자 글리프 폭과 양쪽 여백.
-+const OPERATOR: u32 = 825;
-+const OPERATOR_PAD: u32 = 140;
++/// 한 줄의 기준선 위·아래 (1/10 HWPUNIT): 높이 975, 기준선 86 %.
++const UP: u32 = 8385;
++const DOWN: u32 = 1365;
++/// 위 첨자·아래 첨자·제곱근이 줄에 더하는 높이: 1163, 1177, 1123.
++const SUPER_UP: u32 = 1880;
++const SUB_DOWN: u32 = 2020;
++const ROOT_UP: u32 = 1480;
++/// 제곱근 기호의 폭.
++const ROOT: u32 = 845;
++/// 분수의 기준선 위·아래 (높이 2250, 기준선 66 %)와 좌우 여백.
++const FRACTION_UP: u32 = 14750;
++const FRACTION_DOWN: u32 = 7750;
++const FRACTION_PAD: u32 = 500;
 +/// 괄호 글리프 폭. 앞에 무언가 있는 여는 괄호와 닫는 괄호 뒤에는 70 이 붙는다:
-+/// `(a)` 1345, `f(x)` 2090.
++/// `(a)` 1345, `f(x)` 2090. 닫는 괄호나 연산 기호 바로 뒤의 여는 괄호에는 붙지 않는다: `(x+1)(x-1)` 6100.
 +const PAREN: u32 = 375;
 +const PAREN_PAD: u32 = 70;
++
++#[derive(Clone, Copy)]
++struct Extent {
++    width: u32,
++    up: u32,
++    down: u32,
++}
 +
 +fn letter(ch: char) -> Option<u32> {
 +    Some(match ch {
 +        'l' => 300,
 +        'i' | 't' | 'I' => 375,
-+        'b' | 'c' | 'e' | 'g' | 'j' | 'o' | 'q' | 'r' | 's' | 'v' | 'z' | 'J' => 450,
-+        'a' | 'h' | 'k' | 'p' | 'y' => 525,
-+        'd' | 'f' | 'n' | 'u' | 'x' | 'S' | 'Z' => 600,
-+        'C' | 'E' | 'F' | 'L' | 'P' => 675,
-+        'w' | 'B' | 'D' | 'G' | 'O' | 'Q' | 'R' | 'U' | 'X' | 'Y' => 750,
-+        'm' | 'A' | 'H' | 'K' | 'N' | 'T' | 'V' => 825,
++        'b' | 'c' | 'e' | 'g' | 'j' | 'o' | 'q' | 'r' | 's' | 'v' | 'z' | 'J' | 'δ' | 'ε' => 450,
++        'a' | 'h' | 'k' | 'p' | 'y' | 'γ' | 'θ' | 'λ' | 'σ' => 525,
++        'd' | 'f' | 'n' | 'u' | 'x' | 'S' | 'Z' | 'α' | 'β' | 'μ' | 'π' => 600,
++        'C' | 'E' | 'F' | 'L' | 'P' | 'ω' | 'Γ' => 675,
++        'w' | 'B' | 'D' | 'G' | 'O' | 'Q' | 'R' | 'U' | 'X' | 'Y' | 'Δ' | 'Ω' => 750,
++        'm' | 'A' | 'H' | 'K' | 'N' | 'T' | 'V' | 'Σ' => 825,
 +        'M' => 975,
-+        'W' => 1050,
++        'W' | '∞' => 1050,
 +        _ => return None,
 +    })
 +}
 +
-+/// 한 줄의 폭. `first` 는 줄에서 아직 아무것도 놓이지 않았는지.
-+fn row_width(node: &EqNode, first: &mut bool) -> Option<u32> {
-+    let width = match node {
++/// 연산·관계 기호가 양쪽 여백까지 차지하는 폭.
++fn operator(symbol: &str) -> Option<u32> {
++    Some(match symbol {
++        "+" | "-" | "−" | "×" | "÷" => 1105,
++        "·" => 1050,
++        "=" => 1245,
++        "<" | ">" => 1320,
++        "≠" => 1330,
++        "±" => 1350,
++        "≤" | "≥" => 1470,
++        _ => return None,
++    })
++}
++
++fn letters(text: &str) -> Option<u32> {
++    text.chars().map(letter).sum()
++}
++
++/// 첨자의 폭: 줄 폭의 2/3 를 75 단위로 올린다 (`b` 300, `2` 375, `ab` 675, `12` 750).
++fn script_width(node: &EqNode) -> Option<u32> {
++    let plain = row(node, &mut true).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
++    Some((plain.width * 2).div_ceil(3).div_ceil(75) * 75)
++}
++
++/// 첨자를 받는 몸통. 대문자로 끝나는 몸통은 위 첨자 앞에 간격이 더 붙어(`M^2` 1500) 다루지 않는다.
++fn script_base(node: &EqNode, first: &mut bool, raised: bool) -> Option<Extent> {
++    let capital = match node {
++        EqNode::Text(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
++        EqNode::MathSymbol(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
++        _ => false,
++    };
++    if raised && capital {
++        return None;
++    }
++    row(node, first).filter(|extent| extent.width > 0)
++}
++
++/// 한 줄 (또는 그 조각)의 폭과 높이. `first` 는 줄에서 아직 아무것도 놓이지 않았는지.
++fn row(node: &EqNode, first: &mut bool) -> Option<Extent> {
++    let plain = |width: u32| Extent { width, up: UP, down: DOWN };
++    let extent = match node {
 +        EqNode::Row(children) => {
-+            let mut total = 0;
++            let mut total = Extent { width: 0, up: UP, down: DOWN };
 +            for child in children {
-+                total += row_width(child, first)?;
++                let piece = row(child, first)?;
++                total.width += piece.width;
++                total.up = total.up.max(piece.up);
++                total.down = total.down.max(piece.down);
 +            }
 +            return Some(total);
 +        }
-+        EqNode::Empty => return Some(0),
-+        EqNode::Text(text) => text.chars().map(letter).sum::<Option<u32>>()?,
-+        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => 525 * text.chars().count() as u32,
++        EqNode::Empty => return Some(plain(0)),
++        EqNode::Text(text) => plain(letters(text)?),
++        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => plain(525 * text.chars().count() as u32),
 +        EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) => match symbol.as_str() {
-+            "+" | "-" | "−" | "×" => OPERATOR + 2 * OPERATOR_PAD,
-+            "(" => PAREN + if *first { 0 } else { PAREN_PAD },
-+            ")" => PAREN + PAREN_PAD,
-+            _ => return None,
++            "(" => plain(PAREN + if *first { 0 } else { PAREN_PAD }),
++            ")" => {
++                *first = true;
++                return Some(plain(PAREN + PAREN_PAD));
++            }
++            other => match operator(other) {
++                // 연산 기호 바로 뒤의 여는 괄호에도 간격이 붙지 않는다: `a+(b)` 2900.
++                Some(width) => {
++                    *first = true;
++                    return Some(plain(width));
++                }
++                None => plain(letters(other).filter(|_| other.chars().count() == 1)?),
++            },
 +        },
++        EqNode::Paren { left, right, body } if left == "(" && right == ")" => {
++            let open = PAREN + if *first { 0 } else { PAREN_PAD };
++            *first = false;
++            let inner = row(body, first)?;
++            *first = true;
++            return Some(Extent { width: open + inner.width + PAREN + PAREN_PAD, up: inner.up, down: inner.down });
++        }
++        EqNode::Superscript { base, sup } => {
++            let body = script_base(base, first, true)?;
++            Extent { width: body.width + script_width(sup)?, up: body.up + SUPER_UP, down: body.down }
++        }
++        EqNode::Subscript { base, sub } => {
++            let body = script_base(base, first, false)?;
++            Extent { width: body.width + script_width(sub)?, up: body.up, down: body.down + SUB_DOWN }
++        }
++        EqNode::SubSup { base, sub, sup } => {
++            let body = script_base(base, first, true)?;
++            let width = body.width + script_width(sub)?.max(script_width(sup)?);
++            Extent { width, up: body.up + SUPER_UP, down: body.down + SUB_DOWN }
++        }
 +        _ => return None,
 +    };
 +    *first = false;
-+    Some(width)
++    Some(extent)
 +}
 +
-+/// 한글 2024 가 적는 (폭, 높이). 다루지 않는 수식은 `None`.
-+pub(super) fn simple_size(ast: &EqNode, base_unit: u32) -> Option<(u32, u32)> {
-+    let scale = |value: u32| ((u64::from(value) * u64::from(base_unit) + 500) / 1000) as u32;
++fn extent(ast: &EqNode) -> Option<Extent> {
 +    let fraction = match ast {
 +        EqNode::Fraction { numer, denom } => Some((numer, denom)),
 +        EqNode::Row(children) => match children.as_slice() {
@@ -686,12 +772,42 @@ index 0000000..269f578
 +        _ => None,
 +    };
 +    if let Some((numer, denom)) = fraction {
-+        let top = row_width(numer, &mut true).filter(|width| *width > 0)?;
-+        let bottom = row_width(denom, &mut true).filter(|width| *width > 0)?;
-+        return Some((scale(top.max(bottom) + 500), scale(2250)));
++        // 분자가 위 첨자로 높아지면 분수도 그만큼 높아진다 (`{x^2} over {y}` 2438, 69 %).
++        let top = row(numer, &mut true).filter(|extent| extent.width > 0 && extent.down == DOWN)?;
++        let bottom = row(denom, &mut true).filter(|extent| extent.width > 0 && extent.up == UP && extent.down == DOWN)?;
++        return Some(Extent {
++            width: top.width.max(bottom.width) + FRACTION_PAD,
++            up: FRACTION_UP + (top.up - UP),
++            down: FRACTION_DOWN,
++        });
 +    }
-+    let width = row_width(ast, &mut true).filter(|width| *width > 0)?;
-+    Some((scale(width), scale(LINE)))
++    // 제곱근은 수식 전체일 때만 안다: 뒤에 무언가 오면 간격과 높이가 달라진다 (`sqrt{x}+1` 2935×1125).
++    let root = match ast {
++        EqNode::Sqrt { index: None, body } => Some(body),
++        EqNode::Row(children) => match children.as_slice() {
++            [EqNode::Sqrt { index: None, body }] => Some(body),
++            _ => None,
++        },
++        _ => None,
++    };
++    if let Some(body) = root {
++        let inner = row(body, &mut true).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
++        return Some(Extent { width: inner.width + ROOT, up: inner.up + ROOT_UP, down: inner.down });
++    }
++    row(ast, &mut true).filter(|extent| extent.width > 0)
++}
++
++/// 한글 2024 가 적는 (폭, 높이). 다루지 않는 수식은 `None`.
++pub(super) fn simple_size(ast: &EqNode, base_unit: u32) -> Option<(u32, u32)> {
++    let scale = |value: u64| ((value * u64::from(base_unit) + 500) / 1000) as u32;
++    let found = extent(ast)?;
++    Some((scale(u64::from(found.width)), scale(u64::from((found.up + found.down + 5) / 10))))
++}
++
++/// 한글 2024 가 적는 기준선 (높이에 대한 %, 올림). 다루지 않는 수식은 `None`.
++pub(super) fn simple_baseline(ast: &EqNode) -> Option<i16> {
++    let found = extent(ast)?;
++    Some((found.up * 100).div_ceil(found.up + found.down) as i16)
 +}
 diff --git a/src/renderer/equation/layout.rs b/src/renderer/equation/layout.rs
 index 29f1a60..ec26643 100644
@@ -708,7 +824,7 @@ index 29f1a60..ec26643 100644
      }
  
 diff --git a/src/renderer/equation/mod.rs b/src/renderer/equation/mod.rs
-index 62e606d..b653771 100644
+index 62e606d..16e6ae4 100644
 --- a/src/renderer/equation/mod.rs
 +++ b/src/renderer/equation/mod.rs
 @@ -11,6 +11,7 @@ pub mod ast;
@@ -730,10 +846,16 @@ index 62e606d..b653771 100644
      let layout = layout::EqLayout::new(font_size_px).layout(&ast);
      (
          super::px_to_hwpunit(layout.width, super::DEFAULT_DPI).max(1) as u32,
-@@ -51,12 +56,21 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
+@@ -51,12 +56,27 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
      )
  }
  
++/// [Jueony] 한글 2024 가 이 수식에 적는 기준선(%)을 아는 경우 그 값.
++pub fn hancom_baseline_percent(script: &str) -> Option<i16> {
++    let ast = parser::EqParser::new(tokenizer::tokenize(script)).parse();
++    hancom_size::simple_baseline(&ast)
++}
++
 +/// [Jueony] 수식 기준선이 상자 높이에서 차지하는 비율(%): 위에서 기준선까지 / 높이.
 +/// 한글 2024 는 a+b 86, x^2 89, 분수 69 처럼 수식마다 다른 값을 저장한다 (12-22 실측).
 +pub fn intrinsic_baseline_ratio(script: &str, font_size: u32) -> f64 {
@@ -753,6 +875,26 @@ index 62e606d..b653771 100644
          && equation
              .script
              .chars()
+diff --git a/src/renderer/equation/symbols.rs b/src/renderer/equation/symbols.rs
+index 595ea2a..e5bd1a9 100644
+--- a/src/renderer/equation/symbols.rs
++++ b/src/renderer/equation/symbols.rs
+@@ -605,6 +605,15 @@ pub fn lookup_symbol(cmd: &str) -> Option<&'static str> {
+         }
+     }
+ 
++    // [Jueony] 한글 2024 는 모두 대문자로 쓴 그리스 문자 이름(GAMMA, SIGMA)을 대문자로 읽는다
++    // (12-23 실측: 폭이 Γ·Δ·Σ·Ω 의 것이다).
++    if cmd.len() > 1 && cmd.chars().all(|ch| ch.is_ascii_uppercase()) {
++        let title = format!("{}{}", &cmd[..1], cmd[1..].to_ascii_lowercase());
++        if let Some(s) = GREEK_UPPER.get(title.as_str()) {
++            return Some(s);
++        }
++    }
++
+     None
+ }
+ 
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
 index 39f9246..1e610c9 100644
 --- a/src/renderer/layout/table_layout.rs

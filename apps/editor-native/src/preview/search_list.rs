@@ -1598,6 +1598,21 @@ impl Preview {
         (!text.trim().is_empty()).then_some(text)
     }
 
+    /// The lines of every cell of the tables on the shown page: kind, width, colour for each side.
+    pub(crate) fn table_cell_lines(&self) -> crate::render::TableLines {
+        let Some(page) = self.page() else { return Vec::new() };
+        let mut tables: Vec<jueony_editor_native::TableAddress> = Vec::new();
+        for cell in page.table_cells.iter().chain(&page.merged_cells) {
+            if !tables.contains(&cell.table) {
+                tables.push(cell.table);
+            }
+        }
+        tables.into_iter().flat_map(|table| {
+            self.editor.table_cell_lines(self.version, table).ok().flatten().unwrap_or_default()
+                .into_iter().map(move |(row, column, lines)| (table, row, column, lines))
+        }).collect()
+    }
+
     /// Tables on the shown page ruled in a colour other than black (a 원고지).
     pub(crate) fn table_line_colors(&self) -> Vec<(jueony_editor_native::TableAddress, [u8; 3])> {
         let Some(page) = self.page() else { return Vec::new() };

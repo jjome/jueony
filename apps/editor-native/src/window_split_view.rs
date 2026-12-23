@@ -457,6 +457,7 @@ impl WindowState {
             change_marks: if chrome { self.tracked_change_marks(hwnd, preview) } else { Default::default() },
             cell_edges: if chrome { preview.cell_edge_styles() } else { Vec::new() },
             table_colors: preview.table_line_colors(),
+            table_lines: if chrome { preview.table_cell_lines() } else { Vec::new() },
         });
         page.document = Some(document);
         let page = Rc::new(page);

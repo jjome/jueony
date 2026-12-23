@@ -3736,6 +3736,10 @@ impl DocumentEngine for RhwpWrap {
         document.table_cell_edges(engine_table(table))
     }
 
+    fn table_cell_lines(&self, document: &Document, table: TableAddress) -> Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>> {
+        document.table_cell_lines(engine_table(table))
+    }
+
     fn table_line_color(&self, document: &Document, table: TableAddress) -> Option<[u8; 3]> {
         document.table_line_color(engine_table(table))
     }

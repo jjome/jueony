@@ -1648,6 +1648,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_edges(&document.document, table)
     }
 
+    pub(crate) fn table_cell_lines(&self, document: &EngineDocument<E>, table: TableAddress) -> Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>> {
+        self.engine.table_cell_lines(&document.document, table)
+    }
+
     pub(crate) fn table_line_color(&self, document: &EngineDocument<E>, table: TableAddress) -> Option<[u8; 3]> {
         self.engine.table_line_color(&document.document, table)
     }

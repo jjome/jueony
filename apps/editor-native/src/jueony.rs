@@ -1651,6 +1651,12 @@ impl Jueony {
     }
 
     /// The colour of a body table's cell lines, when it is not black.
+    /// Each cell's (row, column, [left, right, top, bottom]) lines of a body table: kind, width in
+    /// hundredths of a millimetre, colour.
+    pub fn table_cell_lines(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>>, DocumentError> {
+        self.host.table_cell_lines(version, table)
+    }
+
     pub fn table_line_color(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
         self.host.table_line_color(version, table)
     }

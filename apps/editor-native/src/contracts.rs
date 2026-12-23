@@ -1466,6 +1466,12 @@ pub(crate) trait DocumentEngine {
     }
 
     /// The colour of a body table's cell lines, when it is not black.
+    /// Each cell's (row, column, [left, right, top, bottom]) lines: kind, width in hundredths of a
+    /// millimetre, colour.
+    fn table_cell_lines(&self, _document: &Self::Document, _table: TableAddress) -> Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>> {
+        None
+    }
+
     fn table_line_color(&self, _document: &Self::Document, _table: TableAddress) -> Option<[u8; 3]> {
         None
     }

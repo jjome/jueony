@@ -2358,6 +2358,30 @@ impl EngineDocument {
         }).collect())
     }
 
+    /// Each cell's (row, column, [left, right, top, bottom]) lines of a body table: the line kind as
+    /// Hangul numbers it (0 none, 1 실선, 2 파선, 3 점선, … 8 이중선, 9, 10, 11), its width in
+    /// hundredths of a millimetre and its colour.
+    pub(crate) fn table_cell_lines(&self, address: TableAddress) -> Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>> {
+        const WIDTHS: [u16; 16] = [10, 12, 15, 20, 25, 30, 40, 50, 60, 70, 100, 150, 200, 300, 400, 500];
+        use ::rhwp::model::style::BorderLineType as Kind;
+        let table = body_table(&self.core, address)?;
+        let fills = &self.core.document().doc_info.border_fills;
+        Some(table.cells.iter().map(|cell| {
+            let lines = usize::from(cell.border_fill_id).checked_sub(1).and_then(|index| fills.get(index)).map_or(
+                [(0, 0, [0; 3]); 4],
+                |fill| fill.borders.map(|line| {
+                    let kind = match line.line_type {
+                        Kind::None => 0, Kind::Solid => 1, Kind::Dash => 2, Kind::Dot => 3, Kind::DashDot => 4, Kind::DashDotDot => 5,
+                        Kind::LongDash => 6, Kind::Circle => 7, Kind::Double => 8, Kind::ThinThickDouble => 9, Kind::ThickThinDouble => 10,
+                        Kind::ThinThickThinTriple => 11, _ => 1,
+                    };
+                    (kind, WIDTHS[usize::from(line.width).min(15)], page_background::rgb(line.color))
+                }),
+            );
+            (cell.row, cell.col, lines)
+        }).collect())
+    }
+
     /// The colour of a body table's drawn cell lines when it is not black (a 원고지 is ruled in red or green).
     pub(crate) fn table_line_color(&self, address: TableAddress) -> Option<[u8; 3]> {
         let table = body_table(&self.core, address)?;

@@ -177,6 +177,7 @@ impl WindowState {
                 renderer.set_body_gutter(self.chrome_body_gutter(&preview));
                 renderer.set_cell_edges(if self.chrome_attached() { preview.cell_edge_styles() } else { Vec::new() });
                 crate::render::set_table_line_colors(preview.table_line_colors());
+                crate::render::set_table_cell_lines(if self.chrome_attached() { preview.table_cell_lines() } else { Vec::new() });
                 renderer.set_change_marks(if self.chrome_attached() { self.tracked_change_marks(hwnd, &preview) } else { Default::default() });
                 renderer.set_control_marks(if self.chrome_attached() && crate::hangul_chrome::view_flag("조판 부호") {
                     preview.control_mark_positions()

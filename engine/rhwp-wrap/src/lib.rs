@@ -4763,6 +4763,12 @@ impl Document {
         self.inner.table_cell_edges(table)
     }
 
+    /// Each cell's (row, column, [left, right, top, bottom]) lines of a body table: kind (0 none,
+    /// 1 실선, 2 파선, 3 점선, … 8 이중선 …), width in hundredths of a millimetre, colour.
+    pub fn table_cell_lines(&self, table: TableAddress) -> Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>> {
+        self.inner.table_cell_lines(table)
+    }
+
     /// The colour of a body table's cell lines, when it is not black.
     pub fn table_line_color(&self, table: TableAddress) -> Option<[u8; 3]> {
         self.inner.table_line_color(table)

@@ -1379,8 +1379,30 @@ impl Surface {
                         if let Some([r, g, b]) = ruled {
                             self.paper.SetColor(&rgb(r, g, b));
                         }
-                        for (drawn, (from, to)) in edges.into_iter().zip(sides) {
-                            if drawn {
+                        let styled = table_cell_line(cell.table, cell.row, cell.column);
+                        for (side, (drawn, (from, to))) in edges.into_iter().zip(sides).enumerate() {
+                            if let (true, Some((kind, hundredths, [r, g, b]))) = (drawn, styled.map(|lines| lines[side])) {
+                                // The line as the cell stores it: its kind, its width and its colour.
+                                let width = (f32::from(hundredths) / 100.0 * 96.0 / 25.4 * page.zoom).max(1.0);
+                                let length = (to.0 - from.0).abs().max((to.1 - from.1).abs());
+                                let upright = (to.0 - from.0).abs() < (to.1 - from.1).abs();
+                                self.paper.SetColor(&rgb(r, g, b));
+                                for (offset, thickness) in line_rails(kind, width) {
+                                    for (start, end) in line_strokes(kind, width, length) {
+                                        let (a, b) = if upright {
+                                            ((from.0 + offset, from.1 + start), (from.0 + offset, from.1 + end))
+                                        } else {
+                                            ((from.0 + start, from.1 + offset), (from.0 + end, from.1 + offset))
+                                        };
+                                        self.target.DrawLine(
+                                            windows_numerics::Vector2 { X: a.0, Y: a.1 }, windows_numerics::Vector2 { X: b.0, Y: b.1 },
+                                            &self.paper, thickness, None::<&ID2D1StrokeStyle>,
+                                        );
+                                    }
+                                }
+                                let [r, g, b] = ruled.unwrap_or([255, 255, 255]);
+                                self.paper.SetColor(&rgb(r, g, b));
+                            } else if drawn {
                                 self.target.DrawLine(
                                     windows_numerics::Vector2 { X: from.0, Y: from.1 },
                                     windows_numerics::Vector2 { X: to.0, Y: to.1 },
@@ -2050,6 +2072,57 @@ pub(crate) struct Split {
     pub(crate) mode: u8,
 }
 
+/// A table cell's four lines (left, right, top, bottom): kind as Hangul numbers it, width in
+/// hundredths of a millimetre, colour.
+pub(crate) type TableLines = Vec<(jueony_editor_native::TableAddress, u16, u16, [(u8, u16, [u8; 3]); 4])>;
+
+/// The lines of the shown tables' cells, set before each paint.
+pub fn set_table_cell_lines(lines: TableLines) {
+    TABLE_LINES.with(|cell| *cell.borrow_mut() = lines);
+}
+
+fn table_cell_line(table: jueony_editor_native::TableAddress, row: u16, column: u16) -> Option<[(u8, u16, [u8; 3]); 4]> {
+    TABLE_LINES.with(|cell| cell.borrow().iter().find(|(address, r, c, _)| *address == table && *r == row && *c == column).map(|(_, _, _, lines)| *lines))
+}
+
+/// The stretches of a line of `length` pixels a line kind draws, as (start, end) pairs, as Hangul
+/// 2024 draws them (12-23): 파선 (2, HWPX `DOT`) in long strokes and 점선 (3, HWPX `DASH`) in short
+/// squares.
+fn line_strokes(kind: u8, width: f32, length: f32) -> Vec<(f32, f32)> {
+    let pattern: &[f32] = match kind {
+        2 => &[7.0, 4.0],
+        3 => &[1.5, 1.5],
+        4 => &[7.0, 3.0, 1.5, 3.0],
+        5 => &[7.0, 3.0, 1.5, 3.0, 1.5, 3.0],
+        6 => &[12.0, 4.0],
+        7 => &[1.0, 1.0],
+        _ => return vec![(0.0, length)],
+    };
+    let unit = width.max(1.0);
+    let (mut at, mut index, mut strokes) = (0.0_f32, 0, Vec::new());
+    while at < length {
+        let step = pattern[index % pattern.len()] * unit;
+        if index % 2 == 0 {
+            strokes.push((at, (at + step).min(length)));
+        }
+        at += step;
+        index += 1;
+    }
+    strokes
+}
+
+/// The lines a kind is made of across its width, as (offset from the middle, thickness) in pixels.
+fn line_rails(kind: u8, width: f32) -> Vec<(f32, f32)> {
+    let whole = width.max(1.0);
+    match kind {
+        8 => { let rail = (whole / 3.0).max(1.0); let gap = (whole - rail).max(2.0) / 2.0; vec![(-gap, rail), (gap, rail)] }
+        9 => { let thin = (whole / 5.0).max(1.0); let thick = (whole * 0.5).max(1.5); vec![(-(whole - thin) / 2.0, thin), ((whole - thick) / 2.0, thick)] }
+        10 => { let thin = (whole / 5.0).max(1.0); let thick = (whole * 0.5).max(1.5); vec![(-(whole - thick) / 2.0, thick), ((whole - thin) / 2.0, thin)] }
+        11 => { let thin = (whole / 7.0).max(1.0); let thick = (whole * 0.4).max(1.5); vec![(-(whole - thin) / 2.0, thin), (0.0, thick), ((whole - thin) / 2.0, thin)] }
+        _ => vec![(0.0, whole)],
+    }
+}
+
 /// Line colours of tables ruled in a colour other than black (a 원고지), set before each paint.
 pub fn set_table_line_colors(colors: Vec<(jueony_editor_native::TableAddress, [u8; 3])>) {
     TABLE_COLORS.with(|cell| *cell.borrow_mut() = colors);
@@ -2061,6 +2134,7 @@ fn table_line_color(table: jueony_editor_native::TableAddress) -> Option<[u8; 3]
 
 thread_local! {
     static TABLE_COLORS: std::cell::RefCell<Vec<(jueony_editor_native::TableAddress, [u8; 3])>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static TABLE_LINES: std::cell::RefCell<TableLines> = const { std::cell::RefCell::new(Vec::new()) };
     static SPLIT: std::cell::Cell<Split> = const { std::cell::Cell::new(Split { mode: 0 }) };
 }
 

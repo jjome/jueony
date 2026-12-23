@@ -24,6 +24,7 @@ pub(crate) struct TilePage {
     pub(crate) change_marks: crate::preview::ChangeMarks,
     pub(crate) cell_edges: Vec<(TableAddress, u16, u16, [bool; 4])>,
     pub(crate) table_colors: Vec<(TableAddress, [u8; 3])>,
+    pub(crate) table_lines: super::TableLines,
 }
 
 /// One page to paint and where its pane is, in client pixels.
@@ -72,6 +73,7 @@ impl Surface {
         &mut self, formats: &mut TextFormats, status_format: &IDWriteTextFormat, set: &TileSet, passes: usize,
     ) -> Result<()> {
         let colours = TABLE_COLORS.with(|cell| cell.borrow().clone());
+        let lines = super::TABLE_LINES.with(|cell| cell.borrow().clone());
         let mut result = Ok(());
         for (index, tile) in set.tiles.iter().enumerate() {
             let page = &*tile.page;
@@ -89,6 +91,7 @@ impl Surface {
             self.change_marks.clone_from(&page.change_marks);
             self.cell_edges.clone_from(&page.cell_edges);
             set_table_line_colors(page.table_colors.clone());
+            super::set_table_cell_lines(page.table_lines.clone());
             self.pass = Pass { height: Some(tile.height), own_sheet: Some(page.sheet), dividers: Vec::new() };
             let frame = Frame {
                 view: tile.view, sheet: tile.cell_sheet, document_page: Some(document), notice: None, focused: false,
@@ -118,6 +121,7 @@ impl Surface {
         }
         self.tile_pictures.retain(|(kept, _, _)| set.tiles.iter().any(|tile| tile.page.document.as_ref().is_some_and(|page| page.index == *kept)));
         set_table_line_colors(colours);
+        super::set_table_cell_lines(lines);
         result
     }
 }

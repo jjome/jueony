@@ -1500,6 +1500,10 @@ impl Host {
         Ok(self.editing.table_cell_edges(self.current_document(version)?, table))
     }
 
+    pub(crate) fn table_cell_lines(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<Vec<(u16, u16, [(u8, u16, [u8; 3]); 4])>>, DocumentError> {
+        Ok(self.editing.table_cell_lines(self.current_document(version)?, table))
+    }
+
     pub(crate) fn table_line_color(&self, version: DocumentVersion, table: TableAddress) -> Result<Option<[u8; 3]>, DocumentError> {
         Ok(self.editing.table_line_color(self.current_document(version)?, table))
     }

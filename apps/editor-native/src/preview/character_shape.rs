@@ -148,7 +148,8 @@ impl Preview {
             fonts: self.editor.body_font_ids_at(self.version, at)?,
             bold: format.weight == FontWeight::Bold,
             italic: format.slant == FontSlant::Italic,
-            underline: self.editor.body_underline_at(self.version, at)? == BodyUnderline::Single,
+            // A line of another shape, colour or place is still an underline (위치 shows it).
+            underline: self.editor.body_underline_at(self.version, at)? != BodyUnderline::Off,
             strike: self.editor.body_strike_at(self.version, at)?.unwrap_or(false),
             script: self.editor.body_script_at(self.version, at)?,
             color: [color[0], color[1], color[2]],
@@ -278,9 +279,18 @@ impl Preview {
         if version != self.version {
             self.refresh_formatted_body(version);
         }
-        // What the one-paragraph edits refuse goes through the edit every story uses.
         let body = |byte| TextPosition { paragraph: range.paragraph, byte };
         let whole = FormatTarget::Body { start: body(range.bytes.start), end: body(range.bytes.end) };
+        // 밑줄 위치: the effects edit keeps each run's line where it is, so a move above or below the
+        // text goes through the edit that looks at every run's own line.
+        if let (Some(old), Some(now)) = (before.effects, after.effects) {
+            if after.underline && old.underline_top != now.underline_top {
+                let other = jueony_editor_native::BodyCharacterEffects { underline_top: !now.underline_top, ..now };
+                let moved = CharacterChange { effects: Some((other, now)), ..Default::default() };
+                failed |= self.apply_format(&FormatRequest::characters(whole.clone(), moved)).is_err();
+            }
+        }
+        // What the one-paragraph edits refuse goes through the edit every story uses.
         if failed && self.apply_format(&FormatRequest::characters(whole, change_between(before, after))).is_err() {
             self.show_notice("일부 글자 모양은 이 문서에 적용할 수 없습니다.");
         }

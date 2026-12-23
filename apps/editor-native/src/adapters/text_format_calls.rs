@@ -32,7 +32,7 @@ fn engine_metrics(metrics: crate::BodyCharacterMetrics) -> rhwp_wrap::BodyCharac
 fn engine_effects(effects: crate::BodyCharacterEffects) -> rhwp_wrap::BodyCharacterEffects {
     rhwp_wrap::BodyCharacterEffects {
         outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
-        shadow_color: effects.shadow_color, underline_shape: effects.underline_shape, underline_color: effects.underline_color,
+        shadow_color: effects.shadow_color, underline_top: effects.underline_top, underline_shape: effects.underline_shape, underline_color: effects.underline_color,
         strike_shape: effects.strike_shape, strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning,
         emboss: effects.emboss, engrave: effects.engrave,
     }
@@ -147,7 +147,7 @@ impl RhwpWrap {
             },
             effects: crate::BodyCharacterEffects {
                 outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
-                shadow_color: effects.shadow_color, underline_shape: effects.underline_shape, underline_color: effects.underline_color,
+                shadow_color: effects.shadow_color, underline_top: effects.underline_top, underline_shape: effects.underline_shape, underline_color: effects.underline_color,
                 strike_shape: effects.strike_shape, strike_color: effects.strike_color, emphasis: effects.emphasis,
                 kerning: effects.kerning, emboss: effects.emboss, engrave: effects.engrave,
             },

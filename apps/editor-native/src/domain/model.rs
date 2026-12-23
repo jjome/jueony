@@ -2052,6 +2052,8 @@ pub struct BodyCharacterEffects {
     pub shadow_x: i8,
     pub shadow_y: i8,
     pub shadow_color: [u8; 3],
+    /// Whether the underline runs above the text (밑줄 위치 위쪽); it counts only while there is one.
+    pub underline_top: bool,
     pub underline_shape: u8,
     pub underline_color: [u8; 3],
     pub strike_shape: u8,

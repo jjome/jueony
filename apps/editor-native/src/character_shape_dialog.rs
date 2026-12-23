@@ -322,12 +322,21 @@ fn fill_fonts(window: HWND, state: &State) {
     hd::fill_combo(window, FONT, &names, selected);
 }
 
+/// The 밑줄 위치 entry of a shape: 없음, 아래쪽 or 위쪽.
+fn under_position(shape: &CharacterShape) -> usize {
+    match (shape.underline, shape.effects.is_some_and(|effects| effects.underline_top)) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+    }
+}
+
 fn show_toggles(window: HWND, shape: &CharacterShape) {
     hd::set_pressed(window, BOLD, shape.bold);
     hd::set_pressed(window, ITALIC, shape.italic);
     hd::set_pressed(window, UNDERLINE, shape.underline);
     hd::set_pressed(window, STRIKE, shape.strike);
-    select(window, UNDER_POSITION, usize::from(shape.underline));
+    select(window, UNDER_POSITION, under_position(shape));
     hd::set_pressed(window, SUPER, shape.script == BodyScript::Superscript);
     hd::set_pressed(window, SUB, shape.script == BodyScript::Subscript);
     for id in [COLOR, SHADE, PREVIEW] {
@@ -355,7 +364,7 @@ fn show_effects(window: HWND, shape: &CharacterShape) {
     let _ = unsafe {
         windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(SHADOW_KIND), i32::from(SHADOW_KIND + 2), i32::from(kind))
     };
-    select(window, UNDER_POSITION, usize::from(shape.underline));
+    select(window, UNDER_POSITION, under_position(shape));
     select(window, UNDER_SHAPE, usize::from(effects.underline_shape.min(12)));
     select(window, STRIKE_SHAPE, usize::from(effects.strike_shape.min(12)));
     select(window, OUTLINE_KIND, usize::from(effects.outline.min(6)));
@@ -491,7 +500,7 @@ fn pick_decoration_colour(window: HWND, state: &State, id: u16) {
 }
 
 fn initialize_effects(window: HWND, state: &State) {
-    hd::fill_combo(window, UNDER_POSITION, &["없음", "아래쪽"], 0);
+    hd::fill_combo(window, UNDER_POSITION, &["없음", "아래쪽", "위쪽"], 0);
     hd::fill_combo(window, UNDER_SHAPE, &LINE_SHAPES, 0);
     hd::fill_combo(window, STRIKE_SHAPE, &LINE_SHAPES, 0);
     hd::fill_combo(window, OUTLINE_KIND, &OUTLINES, 0);
@@ -638,6 +647,7 @@ pub(crate) fn preset_values(shape: &CharacterShape, fonts: &[Vec<(u16, String)>]
         presets::put(&mut values, "shadow_x", effects.shadow_x);
         presets::put(&mut values, "shadow_y", effects.shadow_y);
         presets::put(&mut values, "shadow_color", colour_text(effects.shadow_color));
+        presets::put(&mut values, "underline_top", effects.underline_top);
         presets::put(&mut values, "underline_shape", effects.underline_shape);
         presets::put(&mut values, "underline_color", colour_text(effects.underline_color));
         presets::put(&mut values, "strike_shape", effects.strike_shape);
@@ -699,6 +709,7 @@ pub(crate) fn preset_shape(values: &presets::Values, now: &CharacterShape, fonts
         effects.shadow_x = offset("shadow_x", effects.shadow_x);
         effects.shadow_y = offset("shadow_y", effects.shadow_y);
         effects.shadow_color = colour("shadow_color", effects.shadow_color);
+        effects.underline_top = flag("underline_top", effects.underline_top);
         effects.underline_shape = step("underline_shape", 12, effects.underline_shape);
         effects.underline_color = colour("underline_color", effects.underline_color);
         effects.strike_shape = step("strike_shape", 12, effects.strike_shape);
@@ -1087,7 +1098,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             {
                 let mut shape = state.shape.borrow_mut();
                 if id == UNDER_POSITION {
-                    shape.underline = chosen == 1;
+                    shape.underline = chosen != 0;
+                    if let Some(effects) = shape.effects.as_mut() {
+                        effects.underline_top = chosen == 2;
+                    }
                 } else if let Some(effects) = shape.effects.as_mut() {
                     match id {
                         UNDER_SHAPE => effects.underline_shape = chosen.min(12) as u8,
@@ -1119,7 +1133,7 @@ mod tests {
             size: 1000, fonts: [0; 7], bold: false, italic: false, underline: false, strike: false, script: BodyScript::Normal,
             color: [0, 0, 0], metrics: BodyCharacterMetrics::default(),
             effects: Some(BodyCharacterEffects {
-                outline: 0, shadow: 0, shadow_x: 10, shadow_y: 10, shadow_color: [178, 178, 178], underline_shape: 0,
+                outline: 0, shadow: 0, shadow_x: 10, shadow_y: 10, shadow_color: [178, 178, 178], underline_top: false, underline_shape: 0,
                 underline_color: [0, 0, 0], strike_shape: 0, strike_color: [0, 0, 0], emphasis: 0, kerning: false, emboss: false,
                 engrave: false,
             }),
@@ -1134,7 +1148,7 @@ mod tests {
             script: BodyScript::Superscript, color: [200, 16, 46],
             metrics: BodyCharacterMetrics { ratios: [90, 100, 110, 50, 200, 100, 95], spacings: [-5, 0, 3, -50, 50, 0, 1], relative_sizes: [100, 90, 250, 10, 100, 100, 100], offsets: [0, -100, 100, 5, 0, 0, -3] },
             effects: Some(BodyCharacterEffects {
-                outline: 3, shadow: 2, shadow_x: -20, shadow_y: 35, shadow_color: [10, 20, 30], underline_shape: 7,
+                outline: 3, shadow: 2, shadow_x: -20, shadow_y: 35, shadow_color: [10, 20, 30], underline_top: false, underline_shape: 7,
                 underline_color: [0, 0, 255], strike_shape: 2, strike_color: [1, 2, 3], emphasis: 4, kerning: true, emboss: true,
                 engrave: false,
             }),

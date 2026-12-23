@@ -287,6 +287,11 @@ impl CharacterChange {
             mods.kerning = changed(before.kerning, after.kerning);
             mods.emboss = changed(before.emboss, after.emboss);
             mods.engrave = changed(before.engrave, after.engrave);
+            // 밑줄 위치: a line that is there, or is being put on, moves above or below the text.
+            let lined = self.underline.unwrap_or(own.underline_type != UnderlineType::None);
+            if lined && (before.underline_top != after.underline_top || (after.underline_top && self.underline == Some(true))) {
+                mods.underline_type = Some(if after.underline_top { UnderlineType::Top } else { UnderlineType::Bottom });
+            }
         }
         mods
     }

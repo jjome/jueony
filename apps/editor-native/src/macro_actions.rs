@@ -304,6 +304,10 @@ pub(crate) fn character_shape(items: &Values, now: &CharacterShape, fonts: &[Vec
             change(&mut values, key, on);
         }
     }
+    // Hangul 2024: UnderlineType 1 is 아래쪽 and 3 is 위쪽.
+    if let Some(kind) = number(items, "UnderlineType") {
+        change(&mut values, "underline_top", kind == 3);
+    }
     for (item, key) in [
         ("UnderlineShape", "underline_shape"), ("StrikeOutShape", "strike_shape"), ("OutLineType", "outline"), ("ShadowType", "shadow"),
         ("ShadowOffsetX", "shadow_x"), ("ShadowOffsetY", "shadow_y"), ("DiacSymMark", "emphasis"),

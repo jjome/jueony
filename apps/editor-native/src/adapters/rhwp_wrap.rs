@@ -5755,7 +5755,7 @@ impl DocumentEngine for RhwpWrap {
     fn body_character_effects_at(&self, document: &Document, at: TextPosition) -> Result<crate::BodyCharacterEffects, DocumentError> {
         document.body_character_effects_at(engine_position(at)).map_err(character_query_error).map(|effects| crate::BodyCharacterEffects {
             outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
-            shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
+            shadow_color: effects.shadow_color, underline_top: effects.underline_top, underline_shape: effects.underline_shape,
             underline_color: effects.underline_color, strike_shape: effects.strike_shape,
             strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning, emboss: effects.emboss, engrave: effects.engrave,
         })
@@ -5765,7 +5765,7 @@ impl DocumentEngine for RhwpWrap {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
         let effects = rhwp_wrap::BodyCharacterEffects {
             outline: effects.outline, shadow: effects.shadow, shadow_x: effects.shadow_x, shadow_y: effects.shadow_y,
-            shadow_color: effects.shadow_color, underline_shape: effects.underline_shape,
+            shadow_color: effects.shadow_color, underline_top: effects.underline_top, underline_shape: effects.underline_shape,
             underline_color: effects.underline_color, strike_shape: effects.strike_shape,
             strike_color: effects.strike_color, emphasis: effects.emphasis, kerning: effects.kerning, emboss: effects.emboss, engrave: effects.engrave,
         };

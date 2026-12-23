@@ -42,6 +42,7 @@ pub(super) fn read_effects(shape: &CharShape) -> BodyCharacterEffects {
         shadow_x: shape.shadow_offset_x,
         shadow_y: shape.shadow_offset_y,
         shadow_color: rgb(shape.shadow_color),
+        underline_top: shape.underline_type == ::rhwp::model::style::UnderlineType::Top,
         underline_shape: shape.underline_shape,
         underline_color: rgb(shape.underline_color),
         strike_shape: shape.strike_shape,
@@ -374,7 +375,7 @@ mod tests {
         let original = document.body_character_effects_at(at(0)).unwrap();
         let wanted = BodyCharacterEffects {
             outline: 1, shadow: 2, shadow_x: 15, shadow_y: -20, shadow_color: [10, 20, 30],
-            underline_shape: 3, underline_color: [200, 0, 0], strike_shape: 2, strike_color: [0, 0, 200],
+            underline_top: false, underline_shape: 3, underline_color: [200, 0, 0], strike_shape: 2, strike_color: [0, 0, 200],
             emphasis: 1, kerning: true, emboss: true, engrave: false,
         };
         let range = TextRange { paragraph: first, bytes: 3..9 };

@@ -73,10 +73,10 @@ index f5af78d..54bfc01 100644
  
          // 재페이지네이션 (머리말/꼬리말이 추가되면 페이지 레이아웃에 영향)
 diff --git a/src/document_core/commands/object_ops/equation.rs b/src/document_core/commands/object_ops/equation.rs
-index f0ff053..1e51b0d 100644
+index f0ff053..04fbe9b 100644
 --- a/src/document_core/commands/object_ops/equation.rs
 +++ b/src/document_core/commands/object_ops/equation.rs
-@@ -684,7 +684,11 @@ impl DocumentCore {
+@@ -684,9 +684,14 @@ impl DocumentCore {
              script: script.to_string(),
              font_size,
              color,
@@ -87,8 +87,12 @@ index f0ff053..1e51b0d 100644
 +            baseline: ((crate::renderer::equation::intrinsic_baseline_ratio(script, font_size) * 100.0).round() as i32 + 6)
 +                .clamp(40, 95) as i16,
              version_info: "Equation Version 60".to_string(),
-             font_name: "HYhwpEQ".to_string(),
+-            font_name: "HYhwpEQ".to_string(),
++            // [Jueony] 한글 2024 는 새 수식의 글꼴을 HancomEQN 으로 쓴다(12-23).
++            font_name: "HancomEQN".to_string(),
              ..Default::default()
+         })
+     }
 diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
 index b5da2b3..5289d96 100644
 --- a/src/document_core/commands/object_ops/shape.rs
@@ -606,11 +610,25 @@ index acae605..29a1625 100644
              // [#5716] groupLevel — 종전 미파싱으로 그룹 멤버 OLE 의 중첩 레벨이
              // 왕복 시 0 으로 유실됐다(직렬화기 하드코딩도 같은 이슈에서 제거).
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
+diff --git a/src/renderer/equation/layout.rs b/src/renderer/equation/layout.rs
+index 29f1a60..ec26643 100644
+--- a/src/renderer/equation/layout.rs
++++ b/src/renderer/equation/layout.rs
+@@ -210,7 +210,8 @@ impl EqLayout {
+         Self {
+             font_size: super::super::hwpunit_to_px(equation.font_size.max(1) as i32, dpi),
+             dpi,
+-            hancom_cjk_advance: equation.font_name.eq_ignore_ascii_case("HYhwpEQ"),
++            hancom_cjk_advance: equation.font_name.eq_ignore_ascii_case("HYhwpEQ")
++                || equation.font_name.eq_ignore_ascii_case("HancomEQN"),
+         }
+     }
+ 
 diff --git a/src/renderer/equation/mod.rs b/src/renderer/equation/mod.rs
-index 62e606d..0ff8a16 100644
+index 62e606d..7c8385d 100644
 --- a/src/renderer/equation/mod.rs
 +++ b/src/renderer/equation/mod.rs
-@@ -51,6 +51,15 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
+@@ -51,12 +51,21 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
      )
  }
  
@@ -626,6 +644,13 @@ index 62e606d..0ff8a16 100644
  /// 수학 글꼴 HYhwpEQ에는 한글 cmap이 없으므로 한글은 본문 대체 글꼴로 그린다.
  /// 보호된 크기와 한글 대체가 없는 수식은 저장 상자 계약을 유지한다.
  /// 대체 경로는 폭·높이·기준선을 같은 AST에서 얻어 측정과 paint가 함께 소비한다.
+ pub(crate) fn flow_metrics_hwp(equation: &crate::model::control::Equation) -> (u32, u32, i32) {
+     if !equation.common.size_protect
+-        && equation.font_name.eq_ignore_ascii_case("HYhwpEQ")
++        && (equation.font_name.eq_ignore_ascii_case("HYhwpEQ") || equation.font_name.eq_ignore_ascii_case("HancomEQN"))
+         && equation
+             .script
+             .chars()
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
 index 39f9246..1e610c9 100644
 --- a/src/renderer/layout/table_layout.rs
@@ -7216,7 +7241,7 @@ index 09824ff..389680a 100644
          .iter()
          .position(|name| *name == token)
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..627c63b 100644
+index 5332923..a4688ce 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
 @@ -3247,8 +3247,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
@@ -7240,6 +7265,20 @@ index 5332923..627c63b 100644
          _ => "DIGIT",
      }
  }
+@@ -3917,9 +3927,12 @@ fn render_equation(eq: &Equation) -> String {
+     // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
+     // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
+     let allow_overlap = if c.allow_overlap { "1" } else { "0" };
++    // [Jueony] 한글 2024 실측(12-23): 수식은 sz(protect 포함), pos, outMargin, shapeComment, script
++    // 순서로 쓴다.
++    let size_protect = u8::from(c.size_protect);
+ 
+     format!(
+-        r#"<hp:equation id="{id}" zOrder="{z_order}" numberingType="EQUATION" textWrap="{}" textFlow="{}" lock="{lock}" dropcapstyle="None" version="{version}" baseLine="{baseline}" textColor="{text_color}" baseUnit="{base_unit}" lineMode="{line_mode}" font="{font}"><hp:script>{script}</hp:script><hp:sz width="{width}" widthRelTo="{width_rel_to}" height="{height}" heightRelTo="{height_rel_to}"/><hp:pos treatAsChar="{treat}" affectLSpacing="0" flowWithText="{flow_with_text}" allowOverlap="{allow_overlap}" holdAnchorAndSO="{hold}" vertRelTo="{}" horzRelTo="{}" vertAlign="{}" horzAlign="{}" vertOffset="{vert_offset}" horzOffset="{horz_offset}"/><hp:outMargin left="{margin_left}" right="{margin_right}" top="{margin_top}" bottom="{margin_bottom}"/>{shape_comment}</hp:equation>"#,
++        r#"<hp:equation id="{id}" zOrder="{z_order}" numberingType="EQUATION" textWrap="{}" textFlow="{}" lock="{lock}" dropcapstyle="None" version="{version}" baseLine="{baseline}" textColor="{text_color}" baseUnit="{base_unit}" lineMode="{line_mode}" font="{font}"><hp:sz width="{width}" widthRelTo="{width_rel_to}" height="{height}" heightRelTo="{height_rel_to}" protect="{size_protect}"/><hp:pos treatAsChar="{treat}" affectLSpacing="0" flowWithText="{flow_with_text}" allowOverlap="{allow_overlap}" holdAnchorAndSO="{hold}" vertRelTo="{}" horzRelTo="{}" vertAlign="{}" horzAlign="{}" vertOffset="{vert_offset}" horzOffset="{horz_offset}"/><hp:outMargin left="{margin_left}" right="{margin_right}" top="{margin_top}" bottom="{margin_bottom}"/>{shape_comment}<hp:script>{script}</hp:script></hp:equation>"#,
+         text_wrap_to_hwpx(c.text_wrap),
+         text_flow_to_hwpx(c.text_flow),
+         vert_rel_to_hwpx(c.vert_rel_to),
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
 index 4aedada..d17cec7 100644
 --- a/src/serializer/hwpx/shape.rs

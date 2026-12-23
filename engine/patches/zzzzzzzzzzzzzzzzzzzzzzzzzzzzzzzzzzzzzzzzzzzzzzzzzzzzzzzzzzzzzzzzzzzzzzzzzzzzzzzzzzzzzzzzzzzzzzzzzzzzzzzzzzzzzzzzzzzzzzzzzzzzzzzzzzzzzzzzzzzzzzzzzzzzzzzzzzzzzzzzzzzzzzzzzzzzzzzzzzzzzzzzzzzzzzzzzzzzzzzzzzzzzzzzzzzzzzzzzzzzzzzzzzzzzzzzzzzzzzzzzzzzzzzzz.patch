@@ -614,10 +614,10 @@ index acae605..29a1625 100644
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
-index 0000000..3f2a8d7
+index 0000000..05a95ce
 --- /dev/null
 +++ b/src/renderer/equation/hancom_size.rs
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,241 @@
 +//! [Jueony] 한글 2024 가 새 수식에 적는 크기와 기준선 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
 +//!
 +//! 영문자·숫자·그리스 문자·`+ - × ÷ ± · = < > ≤ ≥ ≠`·괄호로 된 한 줄, 거기에 붙는 위·아래
@@ -643,6 +643,17 @@ index 0000000..3f2a8d7
 +/// `(a)` 1345, `f(x)` 2090. 닫는 괄호나 연산 기호 바로 뒤의 여는 괄호에는 붙지 않는다: `(x+1)(x-1)` 6100.
 +const PAREN: u32 = 375;
 +const PAREN_PAD: u32 = 70;
++
++/// 줄에서 바로 앞에 놓인 조각.
++#[derive(Clone, Copy, PartialEq)]
++enum Before {
++    /// 아무것도 없거나, 뒤의 여는 괄호에 간격을 주지 않는 것 (연산 기호, 닫는 괄호).
++    Bare,
++    /// 글자나 숫자: 뒤의 여는 괄호 앞에 70 이 붙는다.
++    Glyph,
++    /// 첨자가 붙은 조각: 뒤의 연산 기호 왼쪽 여백이 3/7 만큼 는다 (`x^2 +1` 2665, `x^2 =4` 2835).
++    Script,
++}
 +
 +#[derive(Clone, Copy)]
 +struct Extent {
@@ -685,14 +696,43 @@ index 0000000..3f2a8d7
 +    text.chars().map(letter).sum()
 +}
 +
-+/// 첨자의 폭: 줄 폭의 2/3 를 75 단위로 올린다 (`b` 300, `2` 375, `ab` 675, `12` 750).
++/// 첨자 안 글자 하나의 폭: 줄에서의 폭의 2/3 를 75 단위로 반올림한다
++/// (`b` 300, `2` 375, `i` 225, `12` 750, `ab` 675).
++fn script_glyph(width: u32) -> u32 {
++    (width * 2 / 3 + 37) / 75 * 75
++}
++
++/// 첨자의 폭. 첨자 안의 연산 기호는 재어 본 것만 안다: `x^2+1` 2146, `x^2=4` 2230,
++/// `x^-1` 1673 (맨 앞의 − 는 698).
 +fn script_width(node: &EqNode) -> Option<u32> {
-+    let plain = row(node, &mut true).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
-+    Some((plain.width * 2).div_ceil(3).div_ceil(75) * 75)
++    fn piece(node: &EqNode, lead: &mut bool) -> Option<u32> {
++        let width = match node {
++            EqNode::Row(children) => {
++                let mut total = 0;
++                for child in children {
++                    total += piece(child, lead)?;
++                }
++                return Some(total);
++            }
++            EqNode::Text(text) => text.chars().map(|ch| letter(ch).map(script_glyph)).sum::<Option<u32>>()?,
++            EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => script_glyph(525) * text.chars().count() as u32,
++            EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) => match symbol.as_str() {
++                "-" | "−" if *lead => 698,
++                "+" | "-" | "−" => 796,
++                "=" | "<" => 880,
++                other if other.chars().count() == 1 => script_glyph(letters(other)?),
++                _ => return None,
++            },
++            _ => return None,
++        };
++        *lead = false;
++        Some(width)
++    }
++    piece(node, &mut true).filter(|width| *width > 0)
 +}
 +
 +/// 첨자를 받는 몸통. 대문자로 끝나는 몸통은 위 첨자 앞에 간격이 더 붙어(`M^2` 1500) 다루지 않는다.
-+fn script_base(node: &EqNode, first: &mut bool, raised: bool) -> Option<Extent> {
++fn script_base(node: &EqNode, before: &mut Before, raised: bool) -> Option<Extent> {
 +    let capital = match node {
 +        EqNode::Text(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
 +        EqNode::MathSymbol(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
@@ -701,17 +741,17 @@ index 0000000..3f2a8d7
 +    if raised && capital {
 +        return None;
 +    }
-+    row(node, first).filter(|extent| extent.width > 0)
++    row(node, before).filter(|extent| extent.width > 0)
 +}
 +
-+/// 한 줄 (또는 그 조각)의 폭과 높이. `first` 는 줄에서 아직 아무것도 놓이지 않았는지.
-+fn row(node: &EqNode, first: &mut bool) -> Option<Extent> {
++/// 한 줄 (또는 그 조각)의 폭과 높이. `before` 는 바로 앞에 놓인 조각.
++fn row(node: &EqNode, before: &mut Before) -> Option<Extent> {
 +    let plain = |width: u32| Extent { width, up: UP, down: DOWN };
 +    let extent = match node {
 +        EqNode::Row(children) => {
 +            let mut total = Extent { width: 0, up: UP, down: DOWN };
 +            for child in children {
-+                let piece = row(child, first)?;
++                let piece = row(child, before)?;
 +                total.width += piece.width;
 +                total.up = total.up.max(piece.up);
 +                total.down = total.down.max(piece.down);
@@ -722,43 +762,53 @@ index 0000000..3f2a8d7
 +        EqNode::Text(text) => plain(letters(text)?),
 +        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => plain(525 * text.chars().count() as u32),
 +        EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) => match symbol.as_str() {
-+            "(" => plain(PAREN + if *first { 0 } else { PAREN_PAD }),
++            "(" => plain(PAREN + if *before == Before::Glyph { PAREN_PAD } else { 0 }),
 +            ")" => {
-+                *first = true;
++                *before = Before::Bare;
 +                return Some(plain(PAREN + PAREN_PAD));
 +            }
 +            other => match operator(other) {
 +                // 연산 기호 바로 뒤의 여는 괄호에도 간격이 붙지 않는다: `a+(b)` 2900.
 +                Some(width) => {
-+                    *first = true;
-+                    return Some(plain(width));
++                    let after_script = *before == Before::Script;
++                    *before = Before::Bare;
++                    // 여백은 (폭 − 글리프 825) / 2 이고, 그 3/7 이 더 붙는다. 재어 본 기호만 안다.
++                    let more = match (after_script, other) {
++                        (false, _) => 0,
++                        (true, "+" | "-" | "−" | "×" | "÷" | "=") => (width - 825) / 2 * 3 / 7,
++                        (true, _) => return None,
++                    };
++                    return Some(plain(width + more));
 +                }
 +                None => plain(letters(other).filter(|_| other.chars().count() == 1)?),
 +            },
 +        },
 +        EqNode::Paren { left, right, body } if left == "(" && right == ")" => {
-+            let open = PAREN + if *first { 0 } else { PAREN_PAD };
-+            *first = false;
-+            let inner = row(body, first)?;
-+            *first = true;
++            let open = PAREN + if *before == Before::Glyph { PAREN_PAD } else { 0 };
++            *before = Before::Bare;
++            let inner = row(body, before)?;
++            *before = Before::Bare;
 +            return Some(Extent { width: open + inner.width + PAREN + PAREN_PAD, up: inner.up, down: inner.down });
 +        }
 +        EqNode::Superscript { base, sup } => {
-+            let body = script_base(base, first, true)?;
++            let body = script_base(base, before, true)?;
 +            Extent { width: body.width + script_width(sup)?, up: body.up + SUPER_UP, down: body.down }
 +        }
 +        EqNode::Subscript { base, sub } => {
-+            let body = script_base(base, first, false)?;
++            let body = script_base(base, before, false)?;
 +            Extent { width: body.width + script_width(sub)?, up: body.up, down: body.down + SUB_DOWN }
 +        }
 +        EqNode::SubSup { base, sub, sup } => {
-+            let body = script_base(base, first, true)?;
++            let body = script_base(base, before, true)?;
 +            let width = body.width + script_width(sub)?.max(script_width(sup)?);
 +            Extent { width, up: body.up + SUPER_UP, down: body.down + SUB_DOWN }
 +        }
 +        _ => return None,
 +    };
-+    *first = false;
++    *before = match node {
++        EqNode::Superscript { .. } | EqNode::Subscript { .. } | EqNode::SubSup { .. } => Before::Script,
++        _ => Before::Glyph,
++    };
 +    Some(extent)
 +}
 +
@@ -773,8 +823,8 @@ index 0000000..3f2a8d7
 +    };
 +    if let Some((numer, denom)) = fraction {
 +        // 분자가 위 첨자로 높아지면 분수도 그만큼 높아진다 (`{x^2} over {y}` 2438, 69 %).
-+        let top = row(numer, &mut true).filter(|extent| extent.width > 0 && extent.down == DOWN)?;
-+        let bottom = row(denom, &mut true).filter(|extent| extent.width > 0 && extent.up == UP && extent.down == DOWN)?;
++        let top = row(numer, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.down == DOWN)?;
++        let bottom = row(denom, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.up == UP && extent.down == DOWN)?;
 +        return Some(Extent {
 +            width: top.width.max(bottom.width) + FRACTION_PAD,
 +            up: FRACTION_UP + (top.up - UP),
@@ -791,10 +841,10 @@ index 0000000..3f2a8d7
 +        _ => None,
 +    };
 +    if let Some(body) = root {
-+        let inner = row(body, &mut true).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
++        let inner = row(body, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
 +        return Some(Extent { width: inner.width + ROOT, up: inner.up + ROOT_UP, down: inner.down });
 +    }
-+    row(ast, &mut true).filter(|extent| extent.width > 0)
++    row(ast, &mut Before::Bare).filter(|extent| extent.width > 0)
 +}
 +
 +/// 한글 2024 가 적는 (폭, 높이). 다루지 않는 수식은 `None`.
@@ -875,6 +925,75 @@ index 62e606d..16e6ae4 100644
          && equation
              .script
              .chars()
+diff --git a/src/renderer/equation/parser.rs b/src/renderer/equation/parser.rs
+index fd0e0a6..f16526b 100644
+--- a/src/renderer/equation/parser.rs
++++ b/src/renderer/equation/parser.rs
+@@ -760,6 +760,50 @@ impl EqParser {
+         EqNode::Row(items).simplify()
+     }
+ 
++    /// [Jueony] 한글 2024 실측(12-23): 중괄호 없이 쓴 첨자는 다음 빈칸까지 이어진다.
++    /// `x^2+1` 은 x 의 위 첨자가 `2+1` 이고(2146×1163), `x^2 +1`·`x^{2}+1` 은 첨자가 `2` 뿐이다
++    /// (2665×1163). `x^2y` 1350, `x^2=4` 2230, `x_1+1` 2146 도 같다. 다만 아직 쓰지 않은 반대쪽
++    /// 첨자 기호는 몸통에 붙는다: `x_1^2` 는 아래 1·위 2 (975×1365). 이미 쓴 쪽이 다시 나오면
++    /// 첨자 안의 마지막 조각에 붙는다: `a^2b^2` 는 a 의 위 첨자가 `2b^2` (1425×1309).
++    fn parse_tight_operand(&mut self, other: TokenType, other_free: bool) -> EqNode {
++        let grouped = !self.at_end() && self.current_type() == TokenType::LBrace;
++        let first = self.parse_single_or_group();
++        if grouped {
++            return first;
++        }
++        let mut items = vec![first];
++        while !self.at_end() {
++            let (ty, tight, value) = {
++                let token = &self.tokens[self.pos];
++                (token.ty, !token.space_before, token.value.clone())
++            };
++            if !tight {
++                break;
++            }
++            match ty {
++                TokenType::Subscript | TokenType::Superscript => {
++                    if ty == other && other_free {
++                        break;
++                    }
++                    let before = self.pos;
++                    let last = items.pop().unwrap_or(EqNode::Empty);
++                    let scripted = self.try_parse_scripts(last);
++                    items.push(scripted);
++                    if self.pos == before {
++                        break;
++                    }
++                }
++                TokenType::Number => items.push(self.parse_element()),
++                TokenType::Symbol if !matches!(value.as_str(), "," | ";") => items.push(self.parse_element()),
++                TokenType::Command if value.chars().count() == 1 || lookup_symbol(&value).is_some() => {
++                    items.push(self.parse_element())
++                }
++                _ => break,
++            }
++        }
++        EqNode::Row(items).simplify()
++    }
++
+     /// 첨자(subscript/superscript) 파싱 시도
+     /// 한컴 수식에서 함수/기호 뒤에 Thin 공백(`)이 오고 첨자가 따라오는 패턴이 일반적이므로,
+     /// Thin 공백 뒤에 첨자가 있으면 공백을 건너뛰고 첨자를 파싱한다.
+@@ -794,11 +838,11 @@ impl EqParser {
+             let ty = self.current_type();
+             if ty == TokenType::Subscript && !has_sub {
+                 self.pos += 1;
+-                sub = Some(self.parse_script_operand());
++                sub = Some(self.parse_tight_operand(TokenType::Superscript, !has_sup));
+                 has_sub = true;
+             } else if ty == TokenType::Superscript && !has_sup {
+                 self.pos += 1;
+-                sup = Some(self.parse_single_or_group());
++                sup = Some(self.parse_tight_operand(TokenType::Subscript, !has_sub));
+                 has_sup = true;
+             } else {
+                 break;
 diff --git a/src/renderer/equation/symbols.rs b/src/renderer/equation/symbols.rs
 index 595ea2a..e5bd1a9 100644
 --- a/src/renderer/equation/symbols.rs

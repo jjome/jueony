@@ -610,6 +610,89 @@ index acae605..29a1625 100644
              // [#5716] groupLevel — 종전 미파싱으로 그룹 멤버 OLE 의 중첩 레벨이
              // 왕복 시 0 으로 유실됐다(직렬화기 하드코딩도 같은 이슈에서 제거).
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
+diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
+new file mode 100644
+index 0000000..269f578
+--- /dev/null
++++ b/src/renderer/equation/hancom_size.rs
+@@ -0,0 +1,77 @@
++//! [Jueony] 한글 2024 가 새 수식에 적는 크기 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
++//!
++//! 영문자·숫자·`+ - ×`·괄호로 된 한 줄과, 그런 줄 둘로 된 분수만 다룬다. 그 밖의 수식은
++//! `None` 을 돌려 주어 기존 조판 크기를 쓴다.
++
++use super::ast::EqNode;
++
++/// 한 줄 수식의 높이.
++const LINE: u32 = 975;
++/// 이항 연산자 글리프 폭과 양쪽 여백.
++const OPERATOR: u32 = 825;
++const OPERATOR_PAD: u32 = 140;
++/// 괄호 글리프 폭. 앞에 무언가 있는 여는 괄호와 닫는 괄호 뒤에는 70 이 붙는다:
++/// `(a)` 1345, `f(x)` 2090.
++const PAREN: u32 = 375;
++const PAREN_PAD: u32 = 70;
++
++fn letter(ch: char) -> Option<u32> {
++    Some(match ch {
++        'l' => 300,
++        'i' | 't' | 'I' => 375,
++        'b' | 'c' | 'e' | 'g' | 'j' | 'o' | 'q' | 'r' | 's' | 'v' | 'z' | 'J' => 450,
++        'a' | 'h' | 'k' | 'p' | 'y' => 525,
++        'd' | 'f' | 'n' | 'u' | 'x' | 'S' | 'Z' => 600,
++        'C' | 'E' | 'F' | 'L' | 'P' => 675,
++        'w' | 'B' | 'D' | 'G' | 'O' | 'Q' | 'R' | 'U' | 'X' | 'Y' => 750,
++        'm' | 'A' | 'H' | 'K' | 'N' | 'T' | 'V' => 825,
++        'M' => 975,
++        'W' => 1050,
++        _ => return None,
++    })
++}
++
++/// 한 줄의 폭. `first` 는 줄에서 아직 아무것도 놓이지 않았는지.
++fn row_width(node: &EqNode, first: &mut bool) -> Option<u32> {
++    let width = match node {
++        EqNode::Row(children) => {
++            let mut total = 0;
++            for child in children {
++                total += row_width(child, first)?;
++            }
++            return Some(total);
++        }
++        EqNode::Empty => return Some(0),
++        EqNode::Text(text) => text.chars().map(letter).sum::<Option<u32>>()?,
++        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => 525 * text.chars().count() as u32,
++        EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) => match symbol.as_str() {
++            "+" | "-" | "−" | "×" => OPERATOR + 2 * OPERATOR_PAD,
++            "(" => PAREN + if *first { 0 } else { PAREN_PAD },
++            ")" => PAREN + PAREN_PAD,
++            _ => return None,
++        },
++        _ => return None,
++    };
++    *first = false;
++    Some(width)
++}
++
++/// 한글 2024 가 적는 (폭, 높이). 다루지 않는 수식은 `None`.
++pub(super) fn simple_size(ast: &EqNode, base_unit: u32) -> Option<(u32, u32)> {
++    let scale = |value: u32| ((u64::from(value) * u64::from(base_unit) + 500) / 1000) as u32;
++    let fraction = match ast {
++        EqNode::Fraction { numer, denom } => Some((numer, denom)),
++        EqNode::Row(children) => match children.as_slice() {
++            [EqNode::Fraction { numer, denom }] => Some((numer, denom)),
++            _ => None,
++        },
++        _ => None,
++    };
++    if let Some((numer, denom)) = fraction {
++        let top = row_width(numer, &mut true).filter(|width| *width > 0)?;
++        let bottom = row_width(denom, &mut true).filter(|width| *width > 0)?;
++        return Some((scale(top.max(bottom) + 500), scale(2250)));
++    }
++    let width = row_width(ast, &mut true).filter(|width| *width > 0)?;
++    Some((scale(width), scale(LINE)))
++}
 diff --git a/src/renderer/equation/layout.rs b/src/renderer/equation/layout.rs
 index 29f1a60..ec26643 100644
 --- a/src/renderer/equation/layout.rs
@@ -625,10 +708,29 @@ index 29f1a60..ec26643 100644
      }
  
 diff --git a/src/renderer/equation/mod.rs b/src/renderer/equation/mod.rs
-index 62e606d..7c8385d 100644
+index 62e606d..b653771 100644
 --- a/src/renderer/equation/mod.rs
 +++ b/src/renderer/equation/mod.rs
-@@ -51,12 +51,21 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
+@@ -11,6 +11,7 @@ pub mod ast;
+ #[cfg(target_arch = "wasm32")]
+ pub mod canvas_render;
+ pub(crate) mod dispatch;
++mod hancom_size;
+ pub mod layout;
+ pub(crate) mod legacy_hwpeq;
+ pub mod parser;
+@@ -44,6 +45,10 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
+     let font_size_px = super::hwpunit_to_px(font_size.max(1) as i32, super::DEFAULT_DPI);
+     let tokens = tokenizer::tokenize(script);
+     let ast = parser::EqParser::new(tokens).parse();
++    // [Jueony] 한글 2024 가 적는 크기를 아는 수식은 그 크기를 쓴다.
++    if let Some(size) = hancom_size::simple_size(&ast, font_size.max(1)) {
++        return size;
++    }
+     let layout = layout::EqLayout::new(font_size_px).layout(&ast);
+     (
+         super::px_to_hwpunit(layout.width, super::DEFAULT_DPI).max(1) as u32,
+@@ -51,12 +56,21 @@ pub fn intrinsic_size_hwp(script: &str, font_size: u32) -> (u32, u32) {
      )
  }
  

@@ -413,6 +413,28 @@ impl EngineDocument {
                 }
             }
         }
+        // 셀 나누기 on one cell of such a table, as Hangul 2024 stores it (12-23): every other cell keeps
+        // the small height; the pieces keep it too when only columns were made, and when rows were
+        // made the first row of pieces takes the height the row was drawn at and the rows below 0.
+        if let TableOp::Split { first, last, rows, .. } = op {
+            let pieces = shape.chosen_cells();
+            let drawn = self.core.measure_table_rows_native(section, table);
+            if let (true, Some(height), Some(((top, left), (bottom, right))), Some(drawn)) = (first == last, fitted_height(table), pieces, drawn) {
+                let mut kept = next.clone();
+                for cell in &mut kept.cells {
+                    let piece = (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.col);
+                    cell.height = match (piece, *rows > 1) {
+                        (true, true) if cell.row == top => drawn.get(usize::from(top)).copied().unwrap_or(height),
+                        (true, true) => 0,
+                        _ => height,
+                    };
+                }
+                let measured = self.core.measure_table_rows_native(section, &next);
+                if measured.is_some() && self.core.measure_table_rows_native(section, &kept) == measured {
+                    next = kept;
+                }
+            }
+        }
         // Hangul 2024 (12-22) turns a table's sizes with it: 줄/칸 뒤집기 and the 90도 turns give
         // the new columns the stored heights of the old rows and the new rows the drawn widths of
         // the old columns, then mirror them as the cells are, and the frame holds what is drawn.

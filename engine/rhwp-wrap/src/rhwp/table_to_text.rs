@@ -55,12 +55,20 @@ impl EngineDocument {
         let document = self.core.document();
         let section = &document.sections[anchor.section];
         let owner = body_paragraph(&self.core, anchor).ok_or(InvalidRange)?;
+        // Hangul's own new table is 글자처럼 취급; where it stands does not matter once it is text.
+        let simple = if table.common.treat_as_char {
+            let mut floating = table.clone();
+            floating.common.treat_as_char = false;
+            supports_simple_table(&floating)
+        } else {
+            supports_simple_table(table)
+        };
         if !simple_table_anchor(&self.core, address) || address.control + 1 != owner.controls.len()
             || owner.numbering_restart.is_some()
             || owner.ctrl_data_records.get(address.control).is_some_and(Option::is_some)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
             || table.row_count == 0 || table.col_count == 0
-            || !supports_simple_table(table) || !table.common.description.is_empty() || !table.common.raw_extra.is_empty()
+            || !simple || !table.common.description.is_empty() || !table.common.raw_extra.is_empty()
             || table.common.prevent_page_break != 0 || table.raw_table_record_extra.iter().any(|byte| *byte != 0)
         {
             return Err(UnsupportedContent);

@@ -614,10 +614,10 @@ index acae605..29a1625 100644
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
-index 0000000..05a95ce
+index 0000000..d5981c7
 --- /dev/null
 +++ b/src/renderer/equation/hancom_size.rs
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,314 @@
 +//! [Jueony] 한글 2024 가 새 수식에 적는 크기와 기준선 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
 +//!
 +//! 영문자·숫자·그리스 문자·`+ - × ÷ ± · = < > ≤ ≥ ≠`·괄호로 된 한 줄, 거기에 붙는 위·아래
@@ -653,6 +653,8 @@ index 0000000..05a95ce
 +    Glyph,
 +    /// 첨자가 붙은 조각: 뒤의 연산 기호 왼쪽 여백이 3/7 만큼 는다 (`x^2 +1` 2665, `x^2 =4` 2835).
 +    Script,
++    /// 제곱근이나 분수: 뒤의 연산 기호가 왼쪽 여백을 잃는다 (`sqrt{x} +1` 2935, `{a} over {b} +c` 2440).
++    Tall,
 +}
 +
 +#[derive(Clone, Copy)]
@@ -731,17 +733,50 @@ index 0000000..05a95ce
 +    piece(node, &mut true).filter(|width| *width > 0)
 +}
 +
-+/// 첨자를 받는 몸통. 대문자로 끝나는 몸통은 위 첨자 앞에 간격이 더 붙어(`M^2` 1500) 다루지 않는다.
++/// 첨자를 받는 몸통. 영문 대문자로 끝나는 몸통은 위 첨자 앞에 150 이 붙는다 (`M^2` 1500, `A^2` 1350,
++/// `I^2` 900); 그리스 대문자는 재지 않아 다루지 않는다.
 +fn script_base(node: &EqNode, before: &mut Before, raised: bool) -> Option<Extent> {
-+    let capital = match node {
-+        EqNode::Text(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
-+        EqNode::MathSymbol(text) => text.chars().last().is_some_and(|ch| ch.is_uppercase()),
-+        _ => false,
++    let gap = match node {
++        EqNode::Text(text) if raised && text.chars().last().is_some_and(|ch| ch.is_ascii_uppercase()) => 150,
++        EqNode::MathSymbol(text) if raised && text.chars().last().is_some_and(|ch| ch.is_uppercase()) => return None,
++        _ => 0,
 +    };
-+    if raised && capital {
-+        return None;
++    let mut body = row(node, before).filter(|extent| extent.width > 0)?;
++    body.width += gap;
++    Some(body)
++}
++
++/// 함수 이름(로만체)의 폭.
++fn function(name: &str) -> Option<u32> {
++    Some(match name {
++        "ln" => 900,
++        "sin" => 1350,
++        "log" => 1425,
++        "cos" | "tan" => 1500,
++        "exp" | "min" => 1800,
++        "max" => 2100,
++        _ => return None,
++    })
++}
++
++/// 분수 조각: 넓은 쪽 + 500, 적어도 1000 (`a {b} over {c}` 1525). 분자가 위 첨자로 높아지면 그만큼
++/// 높아진다 (`{x^2} over {y}` 2438, 69 %).
++fn fraction(numer: &EqNode, denom: &EqNode) -> Option<Extent> {
++    let top = row(numer, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.down == DOWN)?;
++    let bottom = row(denom, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.up == UP && extent.down == DOWN)?;
++    Some(Extent {
++        width: (top.width.max(bottom.width) + FRACTION_PAD).max(1000),
++        up: FRACTION_UP + (top.up - UP),
++        down: FRACTION_DOWN,
++    })
++}
++
++/// 합·적분·극한의 위아래 한계.
++fn limit(node: &Option<Box<EqNode>>) -> Option<Option<u32>> {
++    match node {
++        None => Some(None),
++        Some(inner) => script_width(inner).map(Some),
 +    }
-+    row(node, before).filter(|extent| extent.width > 0)
 +}
 +
 +/// 한 줄 (또는 그 조각)의 폭과 높이. `before` 는 바로 앞에 놓인 조각.
@@ -761,6 +796,17 @@ index 0000000..05a95ce
 +        EqNode::Empty => return Some(plain(0)),
 +        EqNode::Text(text) => plain(letters(text)?),
 +        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => plain(525 * text.chars().count() as u32),
++        // 적분 기호는 보통 기호에 첨자가 붙는 꼴로 읽힌다: 1110×1911 (66 %); 한계 둘이 붙으면 위 한계
++        // 폭만큼 넓어지고 2586 (62 %).
++        EqNode::MathSymbol(symbol) if symbol == "∫" => Extent { width: 1110, up: 12600, down: 6510 },
++        EqNode::SubSup { base, sub, sup } if matches!(base.as_ref(), EqNode::MathSymbol(symbol) if symbol == "∫") => {
++            let (below, above) = (script_width(sub)?, script_width(sup)?);
++            if below > above + 75 {
++                return None;
++            }
++            *before = Before::Glyph;
++            return Some(Extent { width: 1110 + above, up: 15975, down: 9885 });
++        }
 +        EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) => match symbol.as_str() {
 +            "(" => plain(PAREN + if *before == Before::Glyph { PAREN_PAD } else { 0 }),
 +            ")" => {
@@ -770,8 +816,14 @@ index 0000000..05a95ce
 +            other => match operator(other) {
 +                // 연산 기호 바로 뒤의 여는 괄호에도 간격이 붙지 않는다: `a+(b)` 2900.
 +                Some(width) => {
-+                    let after_script = *before == Before::Script;
++                    let (after_script, after_tall) = (*before == Before::Script, *before == Before::Tall);
 +                    *before = Before::Bare;
++                    if after_tall {
++                        return match other {
++                            "+" | "-" | "−" | "×" | "÷" | "=" => Some(plain(width - (width - 825) / 2)),
++                            _ => None,
++                        };
++                    }
 +                    // 여백은 (폭 − 글리프 825) / 2 이고, 그 3/7 이 더 붙는다. 재어 본 기호만 안다.
 +                    let more = match (after_script, other) {
 +                        (false, _) => 0,
@@ -790,6 +842,33 @@ index 0000000..05a95ce
 +            *before = Before::Bare;
 +            return Some(Extent { width: open + inner.width + PAREN + PAREN_PAD, up: inner.up, down: inner.down });
 +        }
++        EqNode::Function(name) => plain(function(name)?),
++        // 줄 안의 제곱근은 수식 전체일 때보다 2 높다 (1125).
++        EqNode::Sqrt { index: None, body } => {
++            let inner = row(body, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
++            Extent { width: inner.width + ROOT, up: inner.up + 1500, down: inner.down }
++        }
++        EqNode::Fraction { numer, denom } => fraction(numer, denom)?,
++        // 합: 폭 1275 (한계가 더 넓으면 그 폭), 높이 1350 에 한계마다 675 (`sum_{i=1}^{n}` 1480×2700, 63 %).
++        EqNode::BigOp { symbol, sub, sup } if symbol == "∑" => {
++            let (below, above) = (limit(sub)?, limit(sup)?);
++            Extent {
++                width: 1275.max(below.unwrap_or(0)).max(above.unwrap_or(0)),
++                up: 10260 + if above.is_some() { 6750 } else { 0 },
++                down: 3240 + if below.is_some() { 6750 } else { 0 },
++            }
++        }
++        // 적분: 1110×1911 (66 %); 한계 둘이 붙으면 위 한계 폭만큼 넓어지고 2586 (62 %).
++        EqNode::BigOp { symbol, sub, sup } if symbol == "∫" => match (limit(sub)?, limit(sup)?) {
++            (None, None) => Extent { width: 1110, up: 12600, down: 6510 },
++            (Some(below), Some(above)) if below <= above + 75 => Extent { width: 1110 + above, up: 15975, down: 9885 },
++            _ => return None,
++        },
++        // lim: 1800×1200 (80 %); 아래 한계가 붙으면 1875 (51 %).
++        EqNode::Limit { is_upper: false, sub } => {
++            let below = limit(sub)?;
++            Extent { width: 1800.max(below.unwrap_or(0)), up: 9500, down: 2500 + if below.is_some() { 6750 } else { 0 } }
++        }
 +        EqNode::Superscript { base, sup } => {
 +            let body = script_base(base, before, true)?;
 +            Extent { width: body.width + script_width(sup)?, up: body.up + SUPER_UP, down: body.down }
@@ -807,6 +886,7 @@ index 0000000..05a95ce
 +    };
 +    *before = match node {
 +        EqNode::Superscript { .. } | EqNode::Subscript { .. } | EqNode::SubSup { .. } => Before::Script,
++        EqNode::Sqrt { .. } | EqNode::Fraction { .. } => Before::Tall,
 +        _ => Before::Glyph,
 +    };
 +    Some(extent)
@@ -822,16 +902,9 @@ index 0000000..05a95ce
 +        _ => None,
 +    };
 +    if let Some((numer, denom)) = fraction {
-+        // 분자가 위 첨자로 높아지면 분수도 그만큼 높아진다 (`{x^2} over {y}` 2438, 69 %).
-+        let top = row(numer, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.down == DOWN)?;
-+        let bottom = row(denom, &mut Before::Bare).filter(|extent| extent.width > 0 && extent.up == UP && extent.down == DOWN)?;
-+        return Some(Extent {
-+            width: top.width.max(bottom.width) + FRACTION_PAD,
-+            up: FRACTION_UP + (top.up - UP),
-+            down: FRACTION_DOWN,
-+        });
++        return self::fraction(numer, denom);
 +    }
-+    // 제곱근은 수식 전체일 때만 안다: 뒤에 무언가 오면 간격과 높이가 달라진다 (`sqrt{x}+1` 2935×1125).
++    // 수식 전체가 제곱근 하나이면 높이가 1123 이다 (줄 안에서는 1125).
 +    let root = match ast {
 +        EqNode::Sqrt { index: None, body } => Some(body),
 +        EqNode::Row(children) => match children.as_slice() {
@@ -926,10 +999,10 @@ index 62e606d..16e6ae4 100644
              .script
              .chars()
 diff --git a/src/renderer/equation/parser.rs b/src/renderer/equation/parser.rs
-index fd0e0a6..f16526b 100644
+index fd0e0a6..4051a5c 100644
 --- a/src/renderer/equation/parser.rs
 +++ b/src/renderer/equation/parser.rs
-@@ -760,6 +760,50 @@ impl EqParser {
+@@ -760,6 +760,62 @@ impl EqParser {
          EqNode::Row(items).simplify()
      }
  
@@ -940,7 +1013,19 @@ index fd0e0a6..f16526b 100644
 +    /// 첨자 안의 마지막 조각에 붙는다: `a^2b^2` 는 a 의 위 첨자가 `2b^2` (1425×1309).
 +    fn parse_tight_operand(&mut self, other: TokenType, other_free: bool) -> EqNode {
 +        let grouped = !self.at_end() && self.current_type() == TokenType::LBrace;
-+        let first = self.parse_single_or_group();
++        // 글자 하나는 그대로 첨자의 첫 조각이다. 명령으로 넘기면 뒤따르는 반대쪽 첨자 기호를
++        // 그 글자가 가져가 `x_a^b`·`int_a^b` 가 아래 a·위 b 로 읽히지 않는다 (`int_a^b` 1410×2586).
++        let letter = !self.at_end()
++            && self.current_type() == TokenType::Command
++            && self.current_value().chars().count() == 1
++            && lookup_symbol(self.current_value()).is_none();
++        let first = if letter {
++            let value = self.current_value().to_string();
++            self.pos += 1;
++            EqNode::Text(value)
++        } else {
++            self.parse_single_or_group()
++        };
 +        if grouped {
 +            return first;
 +        }
@@ -980,7 +1065,7 @@ index fd0e0a6..f16526b 100644
      /// 첨자(subscript/superscript) 파싱 시도
      /// 한컴 수식에서 함수/기호 뒤에 Thin 공백(`)이 오고 첨자가 따라오는 패턴이 일반적이므로,
      /// Thin 공백 뒤에 첨자가 있으면 공백을 건너뛰고 첨자를 파싱한다.
-@@ -794,11 +838,11 @@ impl EqParser {
+@@ -794,11 +850,11 @@ impl EqParser {
              let ty = self.current_type();
              if ty == TokenType::Subscript && !has_sub {
                  self.pos += 1;

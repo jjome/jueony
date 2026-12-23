@@ -614,10 +614,10 @@ index acae605..29a1625 100644
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
-index 0000000..d5981c7
+index 0000000..f85f10a
 --- /dev/null
 +++ b/src/renderer/equation/hancom_size.rs
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,428 @@
 +//! [Jueony] 한글 2024 가 새 수식에 적는 크기와 기준선 (12-23 실측, BaseUnit 1000 기준 HWPUNIT).
 +//!
 +//! 영문자·숫자·그리스 문자·`+ - × ÷ ± · = < > ≤ ≥ ≠`·괄호로 된 한 줄, 거기에 붙는 위·아래
@@ -668,14 +668,14 @@ index 0000000..d5981c7
 +    Some(match ch {
 +        'l' => 300,
 +        'i' | 't' | 'I' => 375,
-+        'b' | 'c' | 'e' | 'g' | 'j' | 'o' | 'q' | 'r' | 's' | 'v' | 'z' | 'J' | 'δ' | 'ε' => 450,
-+        'a' | 'h' | 'k' | 'p' | 'y' | 'γ' | 'θ' | 'λ' | 'σ' => 525,
-+        'd' | 'f' | 'n' | 'u' | 'x' | 'S' | 'Z' | 'α' | 'β' | 'μ' | 'π' => 600,
-+        'C' | 'E' | 'F' | 'L' | 'P' | 'ω' | 'Γ' => 675,
-+        'w' | 'B' | 'D' | 'G' | 'O' | 'Q' | 'R' | 'U' | 'X' | 'Y' | 'Δ' | 'Ω' => 750,
-+        'm' | 'A' | 'H' | 'K' | 'N' | 'T' | 'V' | 'Σ' => 825,
++        'b' | 'c' | 'e' | 'g' | 'j' | 'o' | 'q' | 'r' | 's' | 'v' | 'z' | 'J' | 'δ' | 'ε' | 'τ' | 'ζ' => 450,
++        'a' | 'h' | 'k' | 'p' | 'y' | 'γ' | 'θ' | 'λ' | 'σ' | 'ρ' | 'ξ' | 'η' | 'ν' | '∂' => 525,
++        'd' | 'f' | 'n' | 'u' | 'x' | 'S' | 'Z' | 'α' | 'β' | 'μ' | 'π' | 'φ' | 'ϕ' | 'κ' | 'χ' => 600,
++        'C' | 'E' | 'F' | 'L' | 'P' | 'ω' | 'Γ' | 'ψ' | 'Φ' => 675,
++        'w' | 'B' | 'D' | 'G' | 'O' | 'Q' | 'R' | 'U' | 'X' | 'Y' | 'Δ' | 'Ω' | 'Θ' => 750,
++        'm' | 'A' | 'H' | 'K' | 'N' | 'T' | 'V' | 'Σ' | 'Π' | 'Λ' => 825,
 +        'M' => 975,
-+        'W' | '∞' => 1050,
++        'W' | '∞' | '∇' => 1050,
 +        _ => return None,
 +    })
 +}
@@ -684,12 +684,12 @@ index 0000000..d5981c7
 +fn operator(symbol: &str) -> Option<u32> {
 +    Some(match symbol {
 +        "+" | "-" | "−" | "×" | "÷" => 1105,
-+        "·" => 1050,
++        "·" | "∈" | "→" => 1050,
 +        "=" => 1245,
 +        "<" | ">" => 1320,
-+        "≠" => 1330,
++        "≠" | "≈" | "∼" | "≡" => 1330,
 +        "±" => 1350,
-+        "≤" | "≥" => 1470,
++        "≤" | "≥" | "⊂" | "⋯" => 1470,
 +        _ => return None,
 +    })
 +}
@@ -704,17 +704,35 @@ index 0000000..d5981c7
 +    (width * 2 / 3 + 37) / 75 * 75
 +}
 +
++/// 첨자 하나: 폭과, 그 안의 첨자가 더하는 위·아래 높이.
++#[derive(Clone, Copy)]
++struct Script {
++    width: u32,
++    up: u32,
++    down: u32,
++}
++
++/// 첨자 안의 첨자에 놓인 글자의 폭: 4/9 를 75 단위로 반올림한다 (`x^{a^b}` 1200).
++fn inner_glyphs(node: &EqNode) -> Option<u32> {
++    let glyph = |width: u32| (width * 4 / 9 + 37) / 75 * 75;
++    match node {
++        EqNode::Text(text) => text.chars().map(|ch| letter(ch).map(glyph)).sum(),
++        EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => Some(glyph(525) * text.chars().count() as u32),
++        _ => None,
++    }
++}
++
 +/// 첨자의 폭. 첨자 안의 연산 기호는 재어 본 것만 안다: `x^2+1` 2146, `x^2=4` 2230,
-+/// `x^-1` 1673 (맨 앞의 − 는 698).
-+fn script_width(node: &EqNode) -> Option<u32> {
-+    fn piece(node: &EqNode, lead: &mut bool) -> Option<u32> {
++/// `x^-1` 1673 (맨 앞의 − 는 698). 첨자 안의 위 첨자는 146, 아래 첨자는 177 을 더 높인다
++/// (`x^{a^b}` 1309, `x_{a_b}` 1354).
++fn script(node: &EqNode) -> Option<Script> {
++    fn piece(node: &EqNode, lead: &mut bool, found: &mut Script) -> Option<()> {
 +        let width = match node {
 +            EqNode::Row(children) => {
-+                let mut total = 0;
 +                for child in children {
-+                    total += piece(child, lead)?;
++                    piece(child, lead, found)?;
 +                }
-+                return Some(total);
++                return Some(());
 +            }
 +            EqNode::Text(text) => text.chars().map(|ch| letter(ch).map(script_glyph)).sum::<Option<u32>>()?,
 +            EqNode::Number(text) if text.chars().all(|ch| ch.is_ascii_digit()) => script_glyph(525) * text.chars().count() as u32,
@@ -725,19 +743,38 @@ index 0000000..d5981c7
 +                other if other.chars().count() == 1 => script_glyph(letters(other)?),
 +                _ => return None,
 +            },
++            EqNode::Superscript { base, sup } if matches!(base.as_ref(), EqNode::Text(_) | EqNode::Number(_)) => {
++                piece(base, lead, found)?;
++                found.up = found.up.max(1460);
++                inner_glyphs(sup)?
++            }
++            EqNode::Subscript { base, sub } if matches!(base.as_ref(), EqNode::Text(_) | EqNode::Number(_)) => {
++                piece(base, lead, found)?;
++                found.down = found.down.max(1770);
++                inner_glyphs(sub)?
++            }
 +            _ => return None,
 +        };
++        found.width += width;
 +        *lead = false;
-+        Some(width)
++        Some(())
 +    }
-+    piece(node, &mut true).filter(|width| *width > 0)
++    let mut found = Script { width: 0, up: 0, down: 0 };
++    piece(node, &mut true, &mut found)?;
++    (found.width > 0).then_some(found)
++}
++
++/// 안에 첨자가 없는 첨자의 폭 (합·적분·극한의 한계).
++fn script_width(node: &EqNode) -> Option<u32> {
++    script(node).filter(|found| found.up == 0 && found.down == 0).map(|found| found.width)
 +}
 +
 +/// 첨자를 받는 몸통. 영문 대문자로 끝나는 몸통은 위 첨자 앞에 150 이 붙는다 (`M^2` 1500, `A^2` 1350,
-+/// `I^2` 900); 그리스 대문자는 재지 않아 다루지 않는다.
++/// `I^2` 900, `GAMMA^2` 1200).
 +fn script_base(node: &EqNode, before: &mut Before, raised: bool) -> Option<Extent> {
 +    let gap = match node {
 +        EqNode::Text(text) if raised && text.chars().last().is_some_and(|ch| ch.is_ascii_uppercase()) => 150,
++        EqNode::MathSymbol(text) if raised && matches!(text.as_str(), "Γ" | "Δ" | "Σ" | "Ω" | "Π" | "Θ" | "Φ" | "Λ") => 150,
 +        EqNode::MathSymbol(text) if raised && text.chars().last().is_some_and(|ch| ch.is_uppercase()) => return None,
 +        _ => 0,
 +    };
@@ -751,10 +788,12 @@ index 0000000..d5981c7
 +    Some(match name {
 +        "ln" => 900,
 +        "sin" => 1350,
-+        "log" => 1425,
-+        "cos" | "tan" => 1500,
++        "log" | "cot" => 1425,
++        "cos" | "tan" | "sec" => 1500,
 +        "exp" | "min" => 1800,
++        "sinh" => 1950,
 +        "max" => 2100,
++        "arcsin" => 2850,
 +        _ => return None,
 +    })
 +}
@@ -813,6 +852,12 @@ index 0000000..d5981c7
 +                *before = Before::Bare;
 +                return Some(plain(PAREN + PAREN_PAD));
 +            }
++            // 대괄호는 335 씩이고 간격이 없다 (`[x]` 1270, `[a+b]` 2750). 프라임은 300 (`x'` 900).
++            "[" | "]" => {
++                *before = Before::Bare;
++                return Some(plain(335));
++            }
++            "'" => plain(300),
 +            other => match operator(other) {
 +                // 연산 기호 바로 뒤의 여는 괄호에도 간격이 붙지 않는다: `a+(b)` 2900.
 +                Some(width) => {
@@ -843,6 +888,56 @@ index 0000000..d5981c7
 +            return Some(Extent { width: open + inner.width + PAREN + PAREN_PAD, up: inner.up, down: inner.down });
 +        }
 +        EqNode::Function(name) => plain(function(name)?),
++        // 빈칸: `~` 500, `\`` 125. 빈칸이 있는 줄은 높이가 1000 이다 (`a~b` 1475×1000, 86 %).
++        EqNode::Space(kind) => {
++            let width = match kind {
++                super::ast::SpaceKind::Normal => 500,
++                super::ast::SpaceKind::Thin => 125,
++                super::ast::SpaceKind::Tab => return None,
++            };
++            return Some(Extent { width, up: 8600, down: 1400 });
++        }
++        // 장식: 높이 1170 (89 %); 줄·화살표는 105 넓다 (`bar{x}` 705, `hat{x}` 600, `bar{ab}` 1080).
++        EqNode::Decoration { kind, body } => {
++            use super::symbols::DecoKind;
++            let wider = match kind {
++                DecoKind::Hat | DecoKind::Dot => 0,
++                DecoKind::Bar | DecoKind::Vec => 105,
++                _ => return None,
++            };
++            let inner = row(body, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
++            Extent { width: inner.width + wider, up: inner.up + 1950, down: inner.down }
++        }
++        // 행렬: 칸마다 가장 넓은 것, 칸 사이 200, 줄마다 1050; 소괄호는 750 을 더한다
++        // (`matrix{a&b#c&d}` 1325×2100, 67 %; `pmatrix` 2075). 기준선은 가운데에서 357 아래.
++        EqNode::Matrix { rows, style } => {
++            use super::ast::MatrixStyle;
++            let fence = match style {
++                MatrixStyle::Plain => 0,
++                MatrixStyle::Paren => 750,
++                _ => return None,
++            };
++            let columns = rows.iter().map(|cells| cells.len()).max().filter(|count| *count > 0)?;
++            let mut widths = vec![0u32; columns];
++            for cells in rows {
++                for (column, cell) in cells.iter().enumerate() {
++                    let inner = row(cell, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN)?;
++                    widths[column] = widths[column].max(inner.width);
++                }
++            }
++            let height = 10500 * rows.len() as u32;
++            Extent { width: widths.iter().sum::<u32>() + 200 * (columns as u32 - 1) + fence, up: height / 2 + 3570, down: height / 2 - 3570 }
++        }
++        // cases: 가장 넓은 줄에 중괄호 525 (`cases{a#b}` 1050×2100).
++        EqNode::Cases { rows } if !rows.is_empty() => {
++            let mut widest = 0;
++            for line in rows {
++                let inner = row(line, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN)?;
++                widest = widest.max(inner.width);
++            }
++            let height = 10500 * rows.len() as u32;
++            Extent { width: widest + 525, up: height / 2 + 3570, down: height / 2 - 3570 }
++        }
 +        // 줄 안의 제곱근은 수식 전체일 때보다 2 높다 (1125).
 +        EqNode::Sqrt { index: None, body } => {
 +            let inner = row(body, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
@@ -850,10 +945,10 @@ index 0000000..d5981c7
 +        }
 +        EqNode::Fraction { numer, denom } => fraction(numer, denom)?,
 +        // 합: 폭 1275 (한계가 더 넓으면 그 폭), 높이 1350 에 한계마다 675 (`sum_{i=1}^{n}` 1480×2700, 63 %).
-+        EqNode::BigOp { symbol, sub, sup } if symbol == "∑" => {
++        EqNode::BigOp { symbol, sub, sup } if symbol == "∑" || symbol == "∏" => {
 +            let (below, above) = (limit(sub)?, limit(sup)?);
 +            Extent {
-+                width: 1275.max(below.unwrap_or(0)).max(above.unwrap_or(0)),
++                width: (if symbol == "∏" { 1350 } else { 1275 }).max(below.unwrap_or(0)).max(above.unwrap_or(0)),
 +                up: 10260 + if above.is_some() { 6750 } else { 0 },
 +                down: 3240 + if below.is_some() { 6750 } else { 0 },
 +            }
@@ -871,11 +966,13 @@ index 0000000..d5981c7
 +        }
 +        EqNode::Superscript { base, sup } => {
 +            let body = script_base(base, before, true)?;
-+            Extent { width: body.width + script_width(sup)?, up: body.up + SUPER_UP, down: body.down }
++            let raised = script(sup).filter(|found| found.down == 0)?;
++            Extent { width: body.width + raised.width, up: body.up + SUPER_UP + raised.up, down: body.down }
 +        }
 +        EqNode::Subscript { base, sub } => {
 +            let body = script_base(base, before, false)?;
-+            Extent { width: body.width + script_width(sub)?, up: body.up, down: body.down + SUB_DOWN }
++            let lowered = script(sub).filter(|found| found.up == 0)?;
++            Extent { width: body.width + lowered.width, up: body.up, down: body.down + SUB_DOWN + lowered.down }
 +        }
 +        EqNode::SubSup { base, sub, sup } => {
 +            let body = script_base(base, before, true)?;
@@ -914,8 +1011,25 @@ index 0000000..d5981c7
 +        _ => None,
 +    };
 +    if let Some(body) = root {
-+        let inner = row(body, &mut Before::Bare).filter(|extent| extent.up == UP && extent.down == DOWN && extent.width > 0)?;
-+        return Some(Extent { width: inner.width + ROOT, up: inner.up + ROOT_UP, down: inner.down });
++        // 몸통에 위 첨자가 있으면 근호가 145, 아래 첨자가 있으면 141 만 더 높인다
++        // (`sqrt{x^2}` 1820×1308, 90 %; `sqrt{x_1}` 1820×1318, 75 %).
++        let inner = row(body, &mut Before::Bare).filter(|extent| extent.width > 0)?;
++        let over = match (inner.up > UP, inner.down > DOWN) {
++            (false, false) => ROOT_UP,
++            (true, false) if inner.up == UP + SUPER_UP => 1450,
++            (false, true) if inner.down == DOWN + SUB_DOWN => 1410,
++            _ => return None,
++        };
++        return Some(Extent { width: inner.width + ROOT, up: inner.up + over, down: inner.down });
++    }
++    // 줄의 처음이나 끝에 선 연산 기호는 여백이 달라(`cdots` 혼자 1050, 사이에서 1470) 다루지 않는다.
++    let edge = |node: &EqNode| matches!(node, EqNode::Symbol(symbol) | EqNode::MathSymbol(symbol) if operator(symbol).is_some());
++    let edged = match ast {
++        EqNode::Row(children) => children.first().is_some_and(edge) || children.last().is_some_and(edge),
++        other => edge(other),
++    };
++    if edged {
++        return None;
 +    }
 +    row(ast, &mut Before::Bare).filter(|extent| extent.width > 0)
 +}
@@ -7689,7 +7803,7 @@ index 09824ff..389680a 100644
          .iter()
          .position(|name| *name == token)
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..a4688ce 100644
+index 5332923..a6a0519 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
 @@ -3247,8 +3247,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
@@ -7713,7 +7827,17 @@ index 5332923..a4688ce 100644
          _ => "DIGIT",
      }
  }
-@@ -3917,9 +3927,12 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3870,7 +3880,8 @@ fn render_equation(eq: &Equation) -> String {
+     let text_color = color_ref_to_hwpx(eq.color);
+     let base_unit = eq.font_size.to_string();
+     let font = xml_escape(&eq.font_name);
+-    let script = xml_escape(&eq.script);
++    // [Jueony] 한글 2024 는 스크립트의 작은따옴표(프라임)를 그대로 쓴다.
++    let script = xml_escape(&eq.script).replace("&apos;", "'");
+     let width = c.width.to_string();
+     let height = c.height.to_string();
+     let treat = if c.treat_as_char { "1" } else { "0" };
+@@ -3917,9 +3928,12 @@ fn render_equation(eq: &Equation) -> String {
      // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
      // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
      let allow_overlap = if c.allow_overlap { "1" } else { "0" };

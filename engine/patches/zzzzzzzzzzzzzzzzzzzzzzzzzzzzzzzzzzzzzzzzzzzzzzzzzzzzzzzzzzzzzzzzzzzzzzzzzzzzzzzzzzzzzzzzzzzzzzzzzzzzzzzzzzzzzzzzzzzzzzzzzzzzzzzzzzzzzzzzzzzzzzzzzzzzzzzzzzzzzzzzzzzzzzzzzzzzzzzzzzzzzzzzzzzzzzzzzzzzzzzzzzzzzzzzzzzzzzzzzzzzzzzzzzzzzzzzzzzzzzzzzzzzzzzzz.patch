@@ -422,6 +422,30 @@ index 73e2434..4ea8fb3 100644
          extra_properties: 0,
          field_id,
          ctrl_id: tags::FIELD_MEMO,
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index de17b6e..67953e7 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -7906,9 +7906,19 @@ impl DocumentCore {
+         self.build_page_tree_with_physical_capture(page_num,None,true,Some(candidate.paint_plan()))
+     }
+ 
++    /// [Jueony] 페이지 트리를 만든 뒤 형광펜(`markpen_marks`)을 칠한다.
+     fn build_page_tree_with_physical_capture(
+         &self,page_num:u32,header_footer_override:Option<(usize,bool,u8)>,collect_current_selections:bool,
+         prefix_capture_plan:Option<crate::renderer::current_frame_rows_plan::CurrentFramePaintPlan>,
++    )->Result<PageRenderTree,HwpError>{
++        let mut tree=self.build_page_tree_without_markpen(page_num,header_footer_override,collect_current_selections,prefix_capture_plan)?;
++        crate::renderer::markpen_paint::paint(&mut tree.root,&self.document);
++        Ok(tree)
++    }
++
++    fn build_page_tree_without_markpen(
++        &self,page_num:u32,header_footer_override:Option<(usize,bool,u8)>,collect_current_selections:bool,
++        prefix_capture_plan:Option<crate::renderer::current_frame_rows_plan::CurrentFramePaintPlan>,
+     )->Result<PageRenderTree,HwpError>{
+         use crate::model::style::HeadType;
+         use crate::renderer::layout::resolve_numbering_id;
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
 index acae605..29a1625 100644
 --- a/src/parser/hwpx/section.rs
@@ -556,11 +580,162 @@ index fa1542d..d04ce9b 100644
      let prefix = if prefix_char != '\0' {
          prefix_char.to_string()
      } else {
+diff --git a/src/renderer/markpen_paint.rs b/src/renderer/markpen_paint.rs
+new file mode 100644
+index 0000000..e4d820a
+--- /dev/null
++++ b/src/renderer/markpen_paint.rs
+@@ -0,0 +1,137 @@
++//! [Jueony] 형광펜. 한글 2024는 형광펜을 글자 모양이 아니라 글자 사이의 표지
++//! (`hp:markpenBegin color` … `hp:markpenEnd`, 모델 `Paragraph::markpen_marks`)로 저장한다.
++//! 조판은 그대로 두고, 완성된 페이지 트리에서 표지 사이에 놓인 글자 런 바로 앞에 그 색의
++//! 사각형을 끼워 넣어 글자 뒤에 칠한다. 본문 문단과 표 셀·글상자 한 단계 안의 문단을 다룬다.
++use crate::model::document::Document;
++use crate::model::paragraph::Paragraph;
++use crate::model::ColorRef;
++
++use super::layout::compute_char_positions;
++use super::render_tree::{BoundingBox, RectangleNode, RenderNode, RenderNodeType, TextRunNode};
++use super::ShapeStyle;
++
++/// 문단의 형광펜 구간: (시작 글자, 끝 글자, 색).
++fn ranges(paragraph: &Paragraph) -> Vec<(usize, usize, ColorRef)> {
++    let mut marks: Vec<_> = paragraph.markpen_marks.iter().collect();
++    marks.sort_by_key(|mark| mark.char_idx);
++    let mut found = Vec::new();
++    let mut open: Option<(usize, ColorRef)> = None;
++    for mark in marks {
++        match (&mark.color, open) {
++            (Some(color), None) => open = colour(color).map(|colour| (mark.char_idx, colour)),
++            (None, Some((start, colour))) => {
++                if mark.char_idx > start {
++                    found.push((start, mark.char_idx, colour));
++                }
++                open = None;
++            }
++            _ => {}
++        }
++    }
++    if let Some((start, colour)) = open {
++        found.push((start, usize::MAX, colour));
++    }
++    found
++}
++
++/// `#RRGGBB` → ColorRef(0x00BBGGRR).
++fn colour(text: &str) -> Option<ColorRef> {
++    let hex = text.trim().strip_prefix('#')?;
++    if hex.len() != 6 {
++        return None;
++    }
++    let value = u32::from_str_radix(hex, 16).ok()?;
++    Some(((value & 0xFF) << 16) | (value & 0xFF00) | (value >> 16))
++}
++
++fn paragraph_of<'a>(document: &'a Document, run: &TextRunNode) -> Option<&'a Paragraph> {
++    let section = document.sections.get(run.section_index?)?;
++    match &run.cell_context {
++        None => section.paragraphs.get(run.para_index?),
++        Some(context) => {
++            let [entry] = context.path.as_slice() else { return None };
++            let owner = section.paragraphs.get(context.parent_para_index)?;
++            match owner.controls.get(entry.control_index)? {
++                crate::model::control::Control::Table(table) => {
++                    table.cells.get(entry.cell_index)?.paragraphs.get(entry.cell_para_index)
++                }
++                crate::model::control::Control::Shape(shape) if entry.cell_index == 0 => {
++                    shape.drawing()?.text_box.as_ref()?.paragraphs.get(entry.cell_para_index)
++                }
++                _ => None,
++            }
++        }
++    }
++}
++
++/// 런의 형광펜 사각형들.
++fn boxes(document: &Document, run: &TextRunNode, bbox: &BoundingBox) -> Vec<(BoundingBox, ColorRef)> {
++    let Some(start) = run.char_start else { return Vec::new() };
++    if run.is_vertical || run.rotation != 0.0 || run.display_text.is_some() {
++        return Vec::new();
++    }
++    let Some(paragraph) = paragraph_of(document, run) else { return Vec::new() };
++    if paragraph.markpen_marks.is_empty() {
++        return Vec::new();
++    }
++    let count = run.text.chars().count();
++    if count == 0 {
++        return Vec::new();
++    }
++    let mut found = Vec::new();
++    let mut positions: Option<Vec<f64>> = None;
++    for (from, to, colour) in ranges(paragraph) {
++        let (lo, hi) = (from.max(start), to.min(start + count));
++        if lo >= hi {
++            continue;
++        }
++        let positions = positions.get_or_insert_with(|| {
++            run.layout_positions.clone().filter(|known| known.len() == count + 1)
++                .unwrap_or_else(|| compute_char_positions(&run.text, &run.style))
++        });
++        let at = |index: usize| positions.get(index).copied().unwrap_or(bbox.width).clamp(0.0, bbox.width.max(0.0));
++        let (left, right) = (at(lo - start), if hi == start + count { bbox.width } else { at(hi - start) });
++        if right > left {
++            found.push((BoundingBox { x: bbox.x + left, y: bbox.y, width: right - left, height: bbox.height }, colour));
++        }
++    }
++    found
++}
++
++fn walk(node: &mut RenderNode, document: &Document) {
++    let mut index = 0;
++    while index < node.children.len() {
++        let made = match &node.children[index].node_type {
++            RenderNodeType::TextRun(run) => boxes(document, run, &node.children[index].bbox),
++            _ => Vec::new(),
++        };
++        let added = made.len();
++        for (offset, (bbox, colour)) in made.into_iter().enumerate() {
++            let style = ShapeStyle { fill_color: Some(colour), stroke_color: None, stroke_width: 0.0, ..ShapeStyle::default() };
++            let id = node.children[index + offset].id;
++            let rectangle = RenderNode::new(id, RenderNodeType::Rectangle(RectangleNode::new(0.0, style, None)), bbox);
++            node.children.insert(index + offset, rectangle);
++        }
++        index += added;
++        walk(&mut node.children[index], document);
++        index += 1;
++    }
++}
++
++/// 페이지 트리에 형광펜을 칠한다. 형광펜 표지가 하나도 없는 문서는 그대로다.
++pub(crate) fn paint(root: &mut RenderNode, document: &Document) {
++    fn marked(paragraphs: &[Paragraph]) -> bool {
++        paragraphs.iter().any(|paragraph| {
++            !paragraph.markpen_marks.is_empty() || paragraph.controls.iter().any(|control| match control {
++                crate::model::control::Control::Table(table) => table.cells.iter().any(|cell| marked(&cell.paragraphs)),
++                crate::model::control::Control::Shape(shape) => {
++                    shape.drawing().and_then(|drawing| drawing.text_box.as_ref()).is_some_and(|text| marked(&text.paragraphs))
++                }
++                _ => false,
++            })
++        })
++    }
++    if document.sections.iter().any(|section| marked(&section.paragraphs)) {
++        walk(root, document);
++    }
++}
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index bd16171..c38b35b 100644
+index bd16171..68128d1 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -3096,6 +3096,32 @@ pub fn format_number(number: u16, format: NumberFormat) -> String {
+@@ -48,6 +48,7 @@ pub mod inline_flow;
+ pub(crate) mod kerning;
+ pub mod layer_renderer;
+ pub mod layout;
++pub mod markpen_paint;
+ pub(crate) mod layout_frame;
+ pub mod page_layout;
+ pub mod page_number;
+@@ -3096,6 +3097,32 @@ pub fn format_number(number: u16, format: NumberFormat) -> String {
      }
  }
  

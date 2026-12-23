@@ -81,9 +81,10 @@ const SIDE_ALL: u16 = 1407;
 const PATTERN_COLOUR: u16 = 1408;
 const PATTERN_KIND: u16 = 1410;
 /// 밑줄 and 취소선 모양 in their stored order.
-const LINE_SHAPES: [&str; 11] = [
+/// 밑줄·취소선 모양 in Hangul 2024's order; the last two are its 물결선 and 이중 물결선 (12-23).
+const LINE_SHAPES: [&str; 13] = [
     "실선", "파선", "점선", "일점쇄선", "이점쇄선", "긴 파선", "원형 점선", "이중 실선", "얇고 굵은 이중선",
-    "굵고 얇은 이중선", "얇고 굵고 얇은 삼중선",
+    "굵고 얇은 이중선", "얇고 굵고 얇은 삼중선", "물결선", "이중 물결선",
 ];
 const OUTLINES: [&str; 7] = ["없음", "실선", "점선", "굵은 실선", "파선", "일점쇄선", "이점쇄선"];
 const EMPHASES: [&str; 7] = ["없음", "●", "○", "ˇ", "˜", "･", "˸"];
@@ -355,8 +356,8 @@ fn show_effects(window: HWND, shape: &CharacterShape) {
         windows::Win32::UI::Controls::CheckRadioButton(window, i32::from(SHADOW_KIND), i32::from(SHADOW_KIND + 2), i32::from(kind))
     };
     select(window, UNDER_POSITION, usize::from(shape.underline));
-    select(window, UNDER_SHAPE, usize::from(effects.underline_shape.min(10)));
-    select(window, STRIKE_SHAPE, usize::from(effects.strike_shape.min(10)));
+    select(window, UNDER_SHAPE, usize::from(effects.underline_shape.min(12)));
+    select(window, STRIKE_SHAPE, usize::from(effects.strike_shape.min(12)));
     select(window, OUTLINE_KIND, usize::from(effects.outline.min(6)));
     select(window, EMPHASIS, usize::from(effects.emphasis.min(6)));
     hd::set_pressed(window, OUTLINE, effects.outline != 0);
@@ -698,9 +699,9 @@ pub(crate) fn preset_shape(values: &presets::Values, now: &CharacterShape, fonts
         effects.shadow_x = offset("shadow_x", effects.shadow_x);
         effects.shadow_y = offset("shadow_y", effects.shadow_y);
         effects.shadow_color = colour("shadow_color", effects.shadow_color);
-        effects.underline_shape = step("underline_shape", 10, effects.underline_shape);
+        effects.underline_shape = step("underline_shape", 12, effects.underline_shape);
         effects.underline_color = colour("underline_color", effects.underline_color);
-        effects.strike_shape = step("strike_shape", 10, effects.strike_shape);
+        effects.strike_shape = step("strike_shape", 12, effects.strike_shape);
         effects.strike_color = colour("strike_color", effects.strike_color);
         effects.emphasis = step("emphasis", 6, effects.emphasis);
         effects.kerning = flag("kerning", effects.kerning);
@@ -1089,8 +1090,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     shape.underline = chosen == 1;
                 } else if let Some(effects) = shape.effects.as_mut() {
                     match id {
-                        UNDER_SHAPE => effects.underline_shape = chosen.min(10) as u8,
-                        STRIKE_SHAPE => effects.strike_shape = chosen.min(10) as u8,
+                        UNDER_SHAPE => effects.underline_shape = chosen.min(12) as u8,
+                        STRIKE_SHAPE => effects.strike_shape = chosen.min(12) as u8,
                         OUTLINE_KIND => effects.outline = chosen.min(6) as u8,
                         _ => effects.emphasis = chosen.min(6) as u8,
                     }

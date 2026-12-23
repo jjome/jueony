@@ -213,7 +213,7 @@ impl CharacterChange {
                 && after.offsets.iter().all(|value| (-100..=100).contains(value))
         });
         let effects = self.effects.is_none_or(|(_, after)| {
-            after.outline <= 6 && after.shadow <= 2 && after.underline_shape <= 10 && after.strike_shape <= 10
+            after.outline <= 6 && after.shadow <= 2 && after.underline_shape <= 12 && after.strike_shape <= 12
                 && after.emphasis <= 6 && !(after.emboss && after.engrave)
         });
         let names = self.new_fonts.iter().flatten()

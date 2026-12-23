@@ -447,10 +447,27 @@ index de17b6e..67953e7 100644
          use crate::model::style::HeadType;
          use crate::renderer::layout::resolve_numbering_id;
 diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
-index df859a5..db8b867 100644
+index df859a5..567044e 100644
 --- a/src/parser/hwpx/header.rs
 +++ b/src/parser/hwpx/header.rs
-@@ -769,8 +769,9 @@ fn parse_char_shape(
+@@ -80,6 +80,7 @@ pub(crate) fn is_real_strike_shape(shape: &str) -> bool {
+             | "SLIM_THICK_SLIM"
+             | "WAVE"
+             | "DOUBLE_WAVE"
++            | "DOUBLEWAVE"
+     )
+ }
+ 
+@@ -420,7 +421,7 @@ fn parse_memo_line_type(value: &str) -> u8 {
+         "THICK_SLIM" => 9,
+         "SLIM_THICK_SLIM" => 10,
+         "WAVE" => 11,
+-        "DOUBLE_WAVE" => 12,
++        "DOUBLE_WAVE" | "DOUBLEWAVE" => 12,
+         _ => 0,
+     }
+ }
+@@ -769,8 +770,9 @@ fn parse_char_shape(
                                          // 밑줄 모양 13종 (표 27 선 종류 + 물결선)
                                          cs.underline_shape = match attr_str(&attr).as_str() {
                                              "SOLID" => 0,
@@ -462,7 +479,16 @@ index df859a5..db8b867 100644
                                              "DASH_DOT" => 3,
                                              "DASH_DOT_DOT" => 4,
                                              "LONG_DASH" => 5,
-@@ -801,8 +802,9 @@ fn parse_char_shape(
+@@ -780,7 +782,7 @@ fn parse_char_shape(
+                                             "THICK_SLIM" => 9,
+                                             "SLIM_THICK_SLIM" => 10,
+                                             "WAVE" => 11,
+-                                            "DOUBLE_WAVE" => 12,
++                                            "DOUBLE_WAVE" | "DOUBLEWAVE" => 12,
+                                             _ => 0,
+                                         };
+                                     }
+@@ -801,8 +803,9 @@ fn parse_char_shape(
                                          cs.strikethrough = is_real_strike_shape(&val);
                                          cs.strike_shape = match val.as_str() {
                                              "SOLID" => 0,
@@ -474,7 +500,16 @@ index df859a5..db8b867 100644
                                              "DASH_DOT" => 3,
                                              "DASH_DOT_DOT" => 4,
                                              "LONG_DASH" => 5,
-@@ -831,13 +833,14 @@ fn parse_char_shape(
+@@ -812,7 +815,7 @@ fn parse_char_shape(
+                                             "THICK_SLIM" => 9,
+                                             "SLIM_THICK_SLIM" => 10,
+                                             "WAVE" => 11,
+-                                            "DOUBLE_WAVE" => 12,
++                                            "DOUBLE_WAVE" | "DOUBLEWAVE" => 12,
+                                             _ => 0,
+                                         };
+                                     }
+@@ -831,13 +834,14 @@ fn parse_char_shape(
                                      // HWP5 attr bits 8-10 (3비트) 과 1:1 대응하므로
                                      // 4~7 을 버리면 외곽선이 NONE 으로 소멸한다.
                                      cs.outline_type = match val.as_str() {
@@ -834,7 +869,7 @@ index 6b53e87..88d9e64 100644
  
      [
 diff --git a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs b/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
-index 2dd9fa6..429d217 100644
+index 2dd9fa6..f5c64c5 100644
 --- a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
 +++ b/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
 @@ -66,7 +66,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
@@ -2649,8 +2684,66 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -2370,7 +2370,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+@@ -2319,7 +2319,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2327,7 +2327,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2335,7 +2335,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "NONE",
+@@ -2343,7 +2343,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2351,7 +2351,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2359,7 +2359,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "SOLID",
+@@ -2367,127 +2367,127 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH",
@@ -2658,8 +2751,9 @@ index 2dd9fa6..429d217 100644
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -2378,7 +2378,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH",
@@ -2667,8 +2761,9 @@ index 2dd9fa6..429d217 100644
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -2386,7 +2386,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH",
@@ -2676,8 +2771,9 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -2394,7 +2394,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DOT",
@@ -2685,8 +2781,9 @@ index 2dd9fa6..429d217 100644
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -2402,7 +2402,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DOT",
@@ -2694,8 +2791,9 @@ index 2dd9fa6..429d217 100644
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -2410,7 +2410,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DOT",
@@ -2703,8 +2801,9 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -2418,7 +2418,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT",
@@ -2712,8 +2811,9 @@ index 2dd9fa6..429d217 100644
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -2426,7 +2426,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT",
@@ -2721,8 +2821,9 @@ index 2dd9fa6..429d217 100644
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -2434,7 +2434,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT",
@@ -2730,8 +2831,9 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -2442,7 +2442,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT_DOT",
@@ -2739,8 +2841,9 @@ index 2dd9fa6..429d217 100644
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -2450,7 +2450,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT_DOT",
@@ -2748,8 +2851,9 @@ index 2dd9fa6..429d217 100644
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -2458,7 +2458,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "DASH_DOT_DOT",
@@ -2757,8 +2861,9 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -2466,7 +2466,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "LONG_DASH",
@@ -2766,8 +2871,9 @@ index 2dd9fa6..429d217 100644
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -2474,7 +2474,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "LONG_DASH",
@@ -2775,8 +2881,9 @@ index 2dd9fa6..429d217 100644
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -2482,7 +2482,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: false,
          strike_shape: "NONE",
 -        outline: "LONG_DASH",
@@ -2784,6 +2891,30 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
+@@ -2495,7 +2495,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
+@@ -2503,7 +2503,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "NONE",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: false,
+         strike_shape: "NONE",
+         outline: "CIRCLE",
 @@ -2562,7 +2562,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
          underline_shape: "SOLID",
          strike_on: false,
@@ -4647,141 +4778,263 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -4866,7 +4866,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+@@ -4815,193 +4815,193 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -4874,7 +4874,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -4882,7 +4882,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -4890,7 +4890,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -4898,7 +4898,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -4906,7 +4906,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -4914,7 +4914,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -4922,7 +4922,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -4930,7 +4930,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -4938,7 +4938,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -4946,7 +4946,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -4954,7 +4954,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -4962,7 +4962,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -4970,7 +4970,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -4978,7 +4978,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "BOTTOM",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "CONTINUOUS",
+     },
 @@ -5058,7 +5058,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
          underline_shape: "SOLID",
          strike_on: false,
@@ -6644,143 +6897,265 @@ index 2dd9fa6..429d217 100644
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -7362,7 +7362,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+@@ -7311,193 +7311,193 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "NONE",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "SOLID",
+         shadow: "CONTINUOUS",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -7370,7 +7370,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -7378,7 +7378,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -7386,7 +7386,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -7394,7 +7394,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -7402,7 +7402,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "THICK",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -7410,7 +7410,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -7418,7 +7418,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -7426,7 +7426,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -7434,7 +7434,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -7442,7 +7442,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -7450,7 +7450,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "DASH_DOT_DOT",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
-@@ -7458,7 +7458,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "NONE",
      },
      CharPrTokenCase {
-@@ -7466,7 +7466,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "DROP",
      },
      CharPrTokenCase {
-@@ -7474,7 +7474,7 @@ pub const CHAR_PR_TOKEN_CASES: &[CharPrTokenCase] = &[
-         underline_shape: "DOUBLE_WAVE",
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
          strike_on: true,
-         strike_shape: "DOUBLE_WAVE",
+-        strike_shape: "DOUBLE_WAVE",
 -        outline: "LONG_DASH",
++        strike_shape: "DOUBLEWAVE",
 +        outline: "DASH_DOT_DOT",
          shadow: "CONTINUOUS",
      },
      CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "NONE",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "DROP",
+     },
+     CharPrTokenCase {
+         underline_type: "TOP",
+-        underline_shape: "DOUBLE_WAVE",
++        underline_shape: "DOUBLEWAVE",
+         strike_on: true,
+-        strike_shape: "DOUBLE_WAVE",
++        strike_shape: "DOUBLEWAVE",
+         outline: "CIRCLE",
+         shadow: "CONTINUOUS",
+     },
 diff --git a/src/serializer/hwpx/char_shape_tables/line_shape.rs b/src/serializer/hwpx/char_shape_tables/line_shape.rs
-index 145d4f2..fa88cbb 100644
+index 145d4f2..72f83f3 100644
 --- a/src/serializer/hwpx/char_shape_tables/line_shape.rs
 +++ b/src/serializer/hwpx/char_shape_tables/line_shape.rs
 @@ -1,10 +1,12 @@
@@ -6797,6 +7172,16 @@ index 145d4f2..fa88cbb 100644
      "DASH_DOT",
      "DASH_DOT_DOT",
      "LONG_DASH",
+@@ -14,7 +16,8 @@ pub const LINE_SHAPE_HWPX: [&str; 13] = [
+     "THICK_SLIM",
+     "SLIM_THICK_SLIM",
+     "WAVE",
+-    "DOUBLE_WAVE",
++    // [Jueony] 한글 2024 는 이중 물결선을 `DOUBLEWAVE` 로 쓴다(12-23).
++    "DOUBLEWAVE",
+ ];
+ 
+ /// 선 종류 설명.
 diff --git a/src/serializer/hwpx/char_shape_tables/outline.rs b/src/serializer/hwpx/char_shape_tables/outline.rs
 index 09824ff..389680a 100644
 --- a/src/serializer/hwpx/char_shape_tables/outline.rs

@@ -18,7 +18,7 @@ use crate::{AppliedEdit, BodyCharacterEffects, CharacterFormatQueryError, EditDo
 
 /// Whether every value lies in the range Hangul's 글자 모양 accepts.
 fn effects_in_range(effects: &BodyCharacterEffects) -> bool {
-    effects.outline <= 6 && effects.shadow <= 2 && effects.underline_shape <= 10 && effects.strike_shape <= 10
+    effects.outline <= 6 && effects.shadow <= 2 && effects.underline_shape <= 12 && effects.strike_shape <= 12
         && effects.emphasis <= 6 && !(effects.emboss && effects.engrave)
         && (-100..=100).contains(&effects.shadow_x) && (-100..=100).contains(&effects.shadow_y)
 }

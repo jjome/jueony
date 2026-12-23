@@ -614,7 +614,8 @@ impl EngineDocument {
             field.command = command;
             field.raw_type = Some(raw_type.to_owned());
             field.ctrl_data_name = None;
-            field.instance_id = None;
+            // Hangul 2024 writes the mark's code as the field's fieldid too (12-23).
+            field.instance_id = Some(u32::from_be_bytes(*code));
             // Hangul sets the dirty bit (0x8000) on marks over text and nothing on caret marks.
             field.properties = if sign.is_some() { 0 } else { 0x8000 };
             field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;

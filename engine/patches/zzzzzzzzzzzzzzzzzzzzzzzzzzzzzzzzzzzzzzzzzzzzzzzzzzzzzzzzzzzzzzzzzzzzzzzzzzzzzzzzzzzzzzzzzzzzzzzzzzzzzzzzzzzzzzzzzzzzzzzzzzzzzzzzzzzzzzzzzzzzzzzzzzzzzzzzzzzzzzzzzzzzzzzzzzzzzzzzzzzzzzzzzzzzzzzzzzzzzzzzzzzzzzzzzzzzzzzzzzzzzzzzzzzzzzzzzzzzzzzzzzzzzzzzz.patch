@@ -7803,10 +7803,24 @@ index 09824ff..389680a 100644
          .iter()
          .position(|name| *name == token)
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..a6a0519 100644
+index 5332923..3919251 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -3247,8 +3247,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
+@@ -2881,6 +2881,13 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
+             xml_escape(author), xml_escape(shape), created,
+         ));
+     }
++    // [Jueony] 한글 2024 는 교정 부호 필드에 Prop 과 Command 를 함께 쓴다(12-23 실측).
++    if field.raw_type.as_deref().is_some_and(|raw| raw.starts_with("PROOFREADING_MARKS")) {
++        return Some(format!(
++            r#"<hp:parameters cnt="2" name=""><hp:integerParam name="Prop">0</hp:integerParam><hp:stringParam name="Command">{}</hp:stringParam></hp:parameters>"#,
++            xml_escape(&field.command),
++        ));
++    }
+     Some(format!(
+         r#"<hp:parameters cnt="1" name=""><hp:stringParam name="Command">{}</hp:stringParam></hp:parameters>"#,
+         xml_escape(&field.command),
+@@ -3247,8 +3254,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
          3 => "ROMAN_SMALL",
          4 => "LATIN_CAPITAL",
          5 => "LATIN_SMALL",
@@ -7827,7 +7841,7 @@ index 5332923..a6a0519 100644
          _ => "DIGIT",
      }
  }
-@@ -3870,7 +3880,8 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3870,7 +3887,8 @@ fn render_equation(eq: &Equation) -> String {
      let text_color = color_ref_to_hwpx(eq.color);
      let base_unit = eq.font_size.to_string();
      let font = xml_escape(&eq.font_name);
@@ -7837,7 +7851,7 @@ index 5332923..a6a0519 100644
      let width = c.width.to_string();
      let height = c.height.to_string();
      let treat = if c.treat_as_char { "1" } else { "0" };
-@@ -3917,9 +3928,12 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3917,9 +3935,12 @@ fn render_equation(eq: &Equation) -> String {
      // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
      // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
      let allow_overlap = if c.allow_overlap { "1" } else { "0" };

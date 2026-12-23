@@ -402,6 +402,33 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
         scale = shear;
         matrix = IDENTITY;
     }
+    // A turn and a slant together, as Hangul 2024 writes them (12-23): the slant in the scale matrix,
+    // the turn about the middle of the shape's own box in the rotation matrix, the frame closed on the
+    // rounded corners of both, and the place moved as for the turn alone (15000 x 10500 at 30° and
+    // 10°: offset 3224, 3047, frame 19844 x 15668).
+    let mut middle_frame = None;
+    if kind != ObjectKind::Line && attr.group_level == 0 && turn.rotation != 0 && turn.flip == [false; 2] && turn.skew != [0; 2] {
+        let six = |value: f64| (value * 1e6).round() / 1e6;
+        let (wide, high) = (f64::from(own.0), f64::from(own.1));
+        let plain = Turn { rotation: turn.rotation, flip: [false; 2], skew: [0; 2] }.matrix(wide, high).0;
+        let slant = Turn { rotation: 0, flip: [false; 2], skew: turn.skew }.matrix(wide, high).0;
+        let shear = [1.0, six(slant[1]), 0.0, six(slant[3]), 1.0, 0.0];
+        let about = about_middle(&plain, own);
+        let rounded = |by: &Matrix| {
+            let corners = [(0.0, 0.0), (wide, 0.0), (0.0, high), (wide, high)].map(|(x, y)| map(by, x, y));
+            let low = corners.iter().fold((f64::MAX, f64::MAX), |low, at| (low.0.min(at.0), low.1.min(at.1)));
+            let top = corners.iter().fold((f64::MIN, f64::MIN), |top, at| (top.0.max(at.0), top.1.max(at.1)));
+            ((low.0.round() as i32, low.1.round() as i32), (top.0.round() as i32, top.1.round() as i32))
+        };
+        let (low, top) = rounded(&compose(&about, &shear));
+        offset = (-low.0, -low.1);
+        frame = ((top.0 - low.0).max(1) as u32, (top.1 - low.1).max(1) as u32);
+        attr.rotation_center = Point { x: (frame.0 / 2) as i32, y: (frame.1 / 2) as i32 };
+        let (turned_low, turned_top) = rounded(&about);
+        middle_frame = Some(((turned_top.0 - turned_low.0).max(1) as u32, (turned_top.1 - turned_low.1).max(1) as u32));
+        scale = shear;
+        matrix = [about[0], about[1], about[2] + f64::from(offset.0), about[3], about[4], about[5] + f64::from(offset.1)];
+    }
     set_rendering_from(attr, scale, matrix, offset);
     if let Some(text_box) = shape.drawing_mut().and_then(|drawing| drawing.text_box.as_mut()) {
         text_box.max_width = own.0;
@@ -409,7 +436,7 @@ pub(super) fn place(control: &mut Control, old: &ObjectLook, look: &ObjectLook) 
     let common = shape.common_mut();
     common.width = frame.0;
     common.height = frame.1;
-    set_offsets(common, if slanted_only { (0, 0) } else { keep_middle(frame) });
+    set_offsets(common, if slanted_only { (0, 0) } else { keep_middle(middle_frame.unwrap_or(frame)) });
     Ok(())
 }
 

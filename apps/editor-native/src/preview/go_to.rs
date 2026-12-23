@@ -477,6 +477,10 @@ impl Preview {
 
     /// 문서의 처음·끝으로 (Ctrl+PageUp / Ctrl+PageDown).
     pub(crate) fn move_body_document_edge(&mut self, end: bool) -> Option<BodyCaretRect> {
+        // From a table cell too: Hangul 2024 (12-23) goes to the document's start or end, not the cell's.
+        if !self.plain_body_caret() && !self.block_selection_active() {
+            self.leave_table();
+        }
         if !self.plain_body_caret() {
             return None;
         }

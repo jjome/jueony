@@ -17,6 +17,20 @@ fn one_line(text: &str) -> String {
     text.trim().chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect()
 }
 
+/// A caption's text with its 표·그림·수식 번호 written out as `number`, as Hangul 2024 lists it
+/// ("표 1 Sales", 12-23).
+fn numbered(info: &StoryParagraphInfo, number: usize) -> String {
+    let mut text = info.text.clone();
+    let marks = info.controls.iter().filter(|control| ["표 번호", "그림 번호", "수식 번호"].contains(&control.label.as_str()));
+    for control in marks.rev() {
+        let held = text.get(control.byte..).and_then(|rest| rest.chars().next()).filter(|held| held.is_control() || held.is_whitespace() || *held == '\u{fffc}');
+        if let Some(held) = held {
+            text.replace_range(control.byte..control.byte + held.len_utf8(), &number.to_string());
+        }
+    }
+    text
+}
+
 fn bibliography_lines(sources: &[Source], style: usize) -> Vec<StoryLine> {
     sources.iter().enumerate().map(|(index, source)| StoryLine { text: citations::entry(source, index + 1, style), level: 0, link: None }).collect()
 }
@@ -102,7 +116,7 @@ impl Preview {
                     .take_while(|inner| inner.place.root == info.place.root && inner.place.section == info.place.section && inner.place.steps.len() > depth)
                     .filter(|inner| inner.kind == StoryKind::Caption && inner.place.steps.len() == depth + 1
                         && inner.place.steps[..depth] == info.place.steps[..] && inner.place.steps[depth].0 == control.slot)
-                    .map(|inner| one_line(&inner.text)).filter(|text| !text.is_empty()).collect();
+                    .map(|inner| one_line(&numbered(inner, lines.len() + 1))).filter(|text| !text.is_empty()).collect();
                 // Hangul 2024 (12-23) lists an object without a caption as its kind and number with a
                 // space after them ("표 1 ").
                 let text = if caption.is_empty() { format!("{} {} ", labels[0], lines.len() + 1) } else { caption.join(" ") };

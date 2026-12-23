@@ -382,7 +382,13 @@ impl Shape {
                 let (from, to, parts) = (target.lo[axis], target.hi[axis], i64::from(parts));
                 let mut cuts = vec![from];
                 for part in 1..parts {
-                    let at = if equal { from + (to - from) * part / parts } else { to - line * (parts - part) };
+                    // Hangul 2024 (12-23) makes new columns of one whole width and leaves what is
+                    // over to the last: 27968 into three is 9322, 9322 and 9324.
+                    let at = match (equal, axis == X) {
+                        (true, true) => from + (to - from) / parts * part,
+                        (true, false) => from + (to - from) * part / parts,
+                        (false, _) => to - line * (parts - part),
+                    };
                     cuts.push(self.near_line(axis, at, cuts[cuts.len() - 1], to));
                 }
                 cuts.push(to);

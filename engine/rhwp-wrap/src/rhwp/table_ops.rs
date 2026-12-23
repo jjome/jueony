@@ -416,10 +416,22 @@ impl EngineDocument {
         // 셀 나누기 on one cell of such a table, as Hangul 2024 stores it (12-23): every other cell keeps
         // the small height; the pieces keep it too when only columns were made, and when rows were
         // made the first row of pieces takes the height the row was drawn at and the rows below 0.
-        if let TableOp::Split { first, last, rows, .. } = op {
+        // 셀을 합친 후 나누기 (12-23) stores the same: the first row of pieces takes the height the
+        // joined text needs and the rows below 0, whatever the rows measured before.
+        if let TableOp::Split { first, last, rows, merge, .. } = op {
             let pieces = shape.chosen_cells();
             let drawn = self.core.measure_table_rows_native(section, table);
-            if let (true, Some(height), Some(((top, left), (bottom, right))), Some(drawn)) = (first == last, fitted_height(table), pieces, drawn) {
+            let joined = *merge && first != last;
+            if let (true, Some(height), Some(((top, left), (bottom, right))), Some(mut drawn)) = (first == last || joined || *rows == 1, fitted_height(table), pieces, drawn) {
+                if joined {
+                    let mut bare = next.clone();
+                    for cell in &mut bare.cells {
+                        cell.height = if (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.col) { 0 } else { height };
+                    }
+                    if let Some(rows) = self.core.measure_table_rows_native(section, &bare) {
+                        drawn = rows;
+                    }
+                }
                 let mut kept = next.clone();
                 for cell in &mut kept.cells {
                     let piece = (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.col);
@@ -430,8 +442,29 @@ impl EngineDocument {
                     };
                 }
                 let measured = self.core.measure_table_rows_native(section, &next);
-                if measured.is_some() && self.core.measure_table_rows_native(section, &kept) == measured {
+                if joined || measured.is_some() && self.core.measure_table_rows_native(section, &kept) == measured {
                     next = kept;
+                    // The frame of a table whose cells were joined holds what is drawn.
+                    if let Some(rows) = self.core.measure_table_rows_native(section, &next).filter(|_| joined) {
+                        // A piece over several rows that needs more than they give makes the table taller.
+                        let mut over = 0;
+                        for index in 0..next.cells.len() {
+                            let cell = &next.cells[index];
+                            let (row, span) = (usize::from(cell.row), usize::from(cell.row_span));
+                            let piece = (top..=bottom).contains(&cell.row) && (left..=right).contains(&cell.col);
+                            if !piece || span < 2 {
+                                continue;
+                            }
+                            let mut alone = next.clone();
+                            alone.cells[index].row_span = 1;
+                            alone.cells[index].height = 0;
+                            let needed = self.core.measure_table_rows_native(section, &alone).and_then(|rows| rows.get(row).copied()).unwrap_or(0);
+                            let given: u32 = rows.iter().skip(row).take(span).sum();
+                            over = over.max(needed.saturating_sub(given));
+                        }
+                        next.common.height = rows.iter().sum::<u32>() + over;
+                        store_common(&mut next);
+                    }
                 }
             }
         }

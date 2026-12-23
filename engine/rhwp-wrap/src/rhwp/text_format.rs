@@ -48,6 +48,9 @@ pub struct CharacterChange {
     pub color: Option<[u8; 3]>,
     /// 음영 색; white means none.
     pub shade: Option<[u8; 3]>,
+    /// 형광펜 in this colour, as Hangul 2024 keeps it (12-23): marks before and after the text,
+    /// not a character shape.
+    pub pen: Option<[u8; 3]>,
     pub metrics: Option<(BodyCharacterMetrics, BodyCharacterMetrics)>,
     pub effects: Option<(BodyCharacterEffects, BodyCharacterEffects)>,
     pub frame: Option<CharacterFrame>,
@@ -232,8 +235,11 @@ impl CharacterChange {
             superscript: self.script.map(|script| script == BodyScript::Superscript),
             subscript: self.script.map(|script| script == BodyScript::Subscript),
             text_color: self.color.map(colour),
-            // White is how the body edit takes a shade away too.
-            shade_color: self.shade.map(colour),
+            // White is how the body edit takes a shade away too; a run that has none stays as it
+            // is, so taking 형광펜 off plain text makes no new shape (as in Hangul 2024, 12-23).
+            shade_color: self.shade
+                .filter(|shade| *shade != [255, 255, 255] || ::rhwp::model::color::char_shade(own.shade_color).is_some())
+                .map(colour),
             border_fill_id: frame,
             ..CharShapeMods::default()
         };
@@ -776,6 +782,10 @@ fn change_place(
     if characters.shade == Some([255, 255, 255]) {
         changed |= remove_pen_marks(core, place, &range);
     }
+    if let Some(colour) = characters.pen {
+        changed |= add_pen_marks(core, place, &range, colour);
+    }
+    let characters = &CharacterChange { pen: None, ..characters.clone() };
     if !characters.is_empty() && change_characters(core, place, range, characters, resources.character_frame)? {
         changed = true;
         reflows |= characters.reflows();
@@ -872,6 +882,22 @@ pub(super) fn relayout_story(core: &mut DocumentCore, place: &Place, reflows: bo
 
 /// 형광펜 지우기 on one paragraph: Hangul's own 형광펜 marks (HWP range tags of kind 2, HWPX
 /// `hp:markpenBegin`/`End`) that touch `range` go away; a shade goes with the shape change.
+/// Puts 형광펜 marks of `colour` around `range`, in place of any that reach into it.
+fn add_pen_marks(core: &mut DocumentCore, place: &Place, range: &Range<usize>, colour: [u8; 3]) -> bool {
+    use ::rhwp::model::paragraph::MarkpenMark;
+    if range.is_empty() {
+        return false;
+    }
+    remove_pen_marks(core, place, range);
+    let Some(paragraph) = place_paragraph_mut(core, place) else { return false };
+    let [red, green, blue] = colour;
+    paragraph.markpen_marks.push(MarkpenMark { char_idx: range.start, color: Some(format!("#{red:02X}{green:02X}{blue:02X}")), utf16_pos: None });
+    paragraph.markpen_marks.push(MarkpenMark { char_idx: range.end, color: None, utf16_pos: None });
+    // A mark that closes at a place stands before one that opens there.
+    paragraph.markpen_marks.sort_by_key(|mark| (mark.char_idx, mark.color.is_some()));
+    true
+}
+
 fn remove_pen_marks(core: &mut DocumentCore, place: &Place, range: &Range<usize>) -> bool {
     let Some(paragraph) = place_paragraph_mut(core, place) else { return false };
     if paragraph.range_tags.is_empty() && paragraph.markpen_marks.is_empty() {

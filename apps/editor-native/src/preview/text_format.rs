@@ -440,7 +440,12 @@ impl Preview {
             });
         };
         self.cancel_pending_input();
-        let change = CharacterChange { shade: Some(rgb), ..Default::default() };
+        // Hangul 2024 keeps 형광펜 as marks around the text; white takes marks and shade off.
+        let change = if rgb == WHITE {
+            CharacterChange { shade: Some(rgb), ..Default::default() }
+        } else {
+            CharacterChange { pen: Some(rgb), ..Default::default() }
+        };
         if let Err(error) = self.apply_format(&FormatRequest::characters(target, change)) {
             self.format_refused(error, "이 글자에는 형광펜을 칠할 수 없습니다.");
         }

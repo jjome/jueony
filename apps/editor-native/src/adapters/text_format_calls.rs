@@ -72,6 +72,7 @@ fn engine_characters(change: &CharacterChange) -> rhwp_wrap::CharacterChange {
         new_fonts: change.new_fonts.clone(),
         color: change.color,
         shade: change.shade,
+        pen: change.pen,
         metrics: change.metrics.map(|(before, after)| (engine_metrics(before), engine_metrics(after))),
         effects: change.effects.map(|(before, after)| (engine_effects(before), engine_effects(after))),
         frame: change.frame.map(|frame| rhwp_wrap::CharacterFrame { sides: frame.sides, fill: frame.fill, pattern: frame.pattern }),

@@ -36,8 +36,10 @@ pub struct CharacterChange {
     /// Faces named instead; one the document does not declare joins it as a TrueType face.
     pub new_fonts: [Option<String>; 7],
     pub color: Option<[u8; 3]>,
-    /// 음영 색 (형광펜); white means none.
+    /// 음영 색; white means none (and takes 형광펜 off too).
     pub shade: Option<[u8; 3]>,
+    /// 형광펜 in this colour: Hangul's marks around the text.
+    pub pen: Option<[u8; 3]>,
     pub metrics: Option<(BodyCharacterMetrics, BodyCharacterMetrics)>,
     pub effects: Option<(BodyCharacterEffects, BodyCharacterEffects)>,
     pub frame: Option<CharacterFrame>,

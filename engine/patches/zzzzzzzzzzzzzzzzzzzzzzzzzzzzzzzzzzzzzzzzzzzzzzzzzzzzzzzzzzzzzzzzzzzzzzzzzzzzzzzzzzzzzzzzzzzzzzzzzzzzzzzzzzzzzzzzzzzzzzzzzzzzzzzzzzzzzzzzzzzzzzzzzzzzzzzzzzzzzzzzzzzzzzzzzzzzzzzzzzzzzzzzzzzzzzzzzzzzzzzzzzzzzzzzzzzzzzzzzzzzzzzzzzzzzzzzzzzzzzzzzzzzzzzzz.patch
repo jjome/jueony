@@ -24,6 +24,27 @@ index d97fba1..d2cebd5 100644
              "borderSpacing"=>{if !val.as_array().is_some_and(|a|a.len()==4&&a.iter().all(|n|n.as_i64().is_some_and(|n|(0..=5669).contains(&n)))){return Err(fail("Invalid border spacing"));}}
              "borderConnect"|"borderIgnoreMargin"=>{if !val.is_boolean(){return Err(fail("Invalid border flag"));}}
              _=>return Err(fail("Unsupported decoration property")),
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index c188b9a..4d50ca2 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2709,9 +2709,13 @@ impl DocumentCore {
+                 // 기존 컨트롤 갱신
+                 para.controls[idx] = Control::PageHide(ph);
+             } else {
+-                // 새 컨트롤 삽입 (문단 맨 앞)
+-                para.controls.insert(0, Control::PageHide(ph));
+-                para.ctrl_data_records.insert(0, None);
++                // Behind the paragraph's other controls, where Hangul 2024 puts it (12-25): in front of the
++                // section and column definitions Hangul misreads the paragraph in HWP.
++                let had = para.controls.len();
++                para.controls.push(Control::PageHide(ph));
++                if para.ctrl_data_records.len() == had {
++                    para.ctrl_data_records.push(None);
++                }
+             }
+         }
+ 
 diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
 index f5af78d..54bfc01 100644
 --- a/src/document_core/commands/header_footer_ops.rs
@@ -363,7 +384,7 @@ index 9b36222..b251c45 100644
              self.reflow_paragraph(section_idx, i);
          }
 diff --git a/src/document_core/commands/page_number_position.rs b/src/document_core/commands/page_number_position.rs
-index 2a1d51b..d92f506 100644
+index 2a1d51b..feddee9 100644
 --- a/src/document_core/commands/page_number_position.rs
 +++ b/src/document_core/commands/page_number_position.rs
 @@ -22,7 +22,8 @@ fn invalid(message: &str) -> HwpError {
@@ -376,6 +397,24 @@ index 2a1d51b..d92f506 100644
          return Err(invalid("지원하지 않는 쪽 번호 모양"));
      }
      if !(1..=10).contains(&input.position) {
+@@ -95,10 +96,15 @@ impl DocumentCore {
+ 
+         let section = &mut self.document.sections[section_idx];
+         let paragraph = &mut section.paragraphs[paragraph_idx];
++        // Behind the paragraph's other controls, where Hangul 2024 puts it (12-25): a number in
++        // front of the section and column definitions is misread or dropped by Hangul in HWP.
++        let had = paragraph.controls.len();
+         paragraph
+             .controls
+-            .insert(0, Control::PageNumberPos(page_number.clone()));
+-        paragraph.ctrl_data_records.insert(0, None);
++            .push(Control::PageNumberPos(page_number.clone()));
++        if paragraph.ctrl_data_records.len() == had {
++            paragraph.ctrl_data_records.push(None);
++        }
+         section.raw_stream = None;
+         self.refresh_page_number_sections(section_idx);
+ 
 diff --git a/src/document_core/queries/bookmark_query.rs b/src/document_core/queries/bookmark_query.rs
 index b961840..187349f 100644
 --- a/src/document_core/queries/bookmark_query.rs
@@ -794,6 +833,38 @@ index b950cfc..fbf3c90 100644
          assert_eq!(parse_hatch_style("CROSS"), Some(5));
          assert_eq!(parse_hatch_style("CROSS_DIAGONAL"), Some(6));
          assert_eq!(parse_hatch_style(""), None);
+diff --git a/src/parser/tags.rs b/src/parser/tags.rs
+index 3841623..401a2d3 100644
+--- a/src/parser/tags.rs
++++ b/src/parser/tags.rs
+@@ -395,6 +395,27 @@ pub const fn is_field_ctrl_id(id: u32) -> bool {
+ /// HWP 파일에서 ctrl_id는 첫 문자가 MSB에 위치하는 big-endian 문자열 인코딩이다.
+ /// 예: "secd" → 0x73656364 ('s'=MSB, 'd'=LSB)
+ /// 파일에서는 DWORD(LE)로 저장되므로 바이트 순서: [0x64, 0x63, 0x65, 0x73]
++/// [Jueony] The code Hangul 2024 puts in the text markers of a 교정 부호 field (`%%*a` 붙임표,
++/// `%%*P` 칭찬표, ...), while the field's header says `%unk` (measured 12-25 on eight marks).
++/// A field that carries such a code as its own id, or names the mark in its command, has one.
++pub fn proof_mark_id(id: u32, command: &str) -> Option<u32> {
++    const BY_COMMAND: [(&str, u8); 9] = [
++        ("$RevisionClipping", b'C'), ("$RevisionSimpleChange", b'c'), ("$RevisionDelete", b'd'),
++        ("$RevisionAttach", b'a'), ("$RevisionLineAttach", b'A'), ("$RevisionSawtooth", b'S'),
++        ("$RevisionThinking", b'T'), ("$RevisionPraise", b'P'), ("$RevisionLine", b'L'),
++    ];
++    let mark = ctrl_id(b"%%*\0");
++    if id & 0xffff_ff00 == mark && BY_COMMAND.iter().any(|(_, letter)| id & 0xff == u32::from(*letter)) {
++        return Some(id);
++    }
++    if id != FIELD_UNKNOWN {
++        return None;
++    }
++    // The longest name first: 붙임표 is a prefix of nothing, but 줄표 ("$RevisionLine") is of 줄 붙임표.
++    let name = command.split(|c| c == ';' || c == '?').next().unwrap_or("");
++    BY_COMMAND.iter().find(|(text, _)| *text == name).map(|(_, letter)| mark | u32::from(*letter))
++}
++
+ const fn ctrl_id(s: &[u8; 4]) -> u32 {
+     ((s[0] as u32) << 24) | ((s[1] as u32) << 16) | ((s[2] as u32) << 8) | (s[3] as u32)
+ }
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
 index 0000000..f85f10a
@@ -1621,7 +1692,7 @@ index bd16171..68128d1 100644
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
-index 577f853..03cf858 100644
+index 577f853..85eab1c 100644
 --- a/src/serializer/body_text.rs
 +++ b/src/serializer/body_text.rs
 @@ -1314,7 +1314,8 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
@@ -1634,7 +1705,20 @@ index 577f853..03cf858 100644
                  memo_index: memo_field_index(field),
                  form_editable: 0,
              }
-@@ -1350,8 +1351,11 @@ fn parse_memo_index_from_command(command: &str) -> Option<u32> {
+@@ -1330,6 +1331,12 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
+         {
+             FieldEndMarker { ctrl_id: field.ctrl_id, memo_index: 0, form_editable: 0 }
+         }
++        // [Jueony] A 교정 부호 ends with the letters of its mark; `push_field_end_ctrl` knows them.
++        Control::Field(field) if tags::proof_mark_id(field.ctrl_id, &field.command).is_some() => FieldEndMarker {
++            ctrl_id: tags::proof_mark_id(field.ctrl_id, &field.command).unwrap_or(field.ctrl_id) & 0x00ff_ffff,
++            memo_index: 0,
++            form_editable: 0,
++        },
+         Control::Field(field) => FieldEndMarker {
+             ctrl_id: (field.ctrl_id & 0x00ff_ffff) | ((field.extra_properties as u32) << 24),
+             memo_index: 0,
+@@ -1350,8 +1357,11 @@ fn parse_memo_index_from_command(command: &str) -> Option<u32> {
      command.split('/').nth(2)?.parse().ok()
  }
  
@@ -1647,7 +1731,7 @@ index 577f853..03cf858 100644
          // Hancom writes MEMO field end with a distinct 8-code-unit marker:
          //   04 00 65 6d 25 00 01 ff ff 00 01 00 00 00 04 00
          // The sixth code unit is the memo index. Hard-coding `1` only
-@@ -1361,7 +1365,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+@@ -1361,7 +1371,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
          // unapplied.
          code_units.extend_from_slice(&[
              0x0004,
@@ -1657,20 +1741,43 @@ index 577f853..03cf858 100644
              0x0025,
              0xff01,
              0x00ff,
-@@ -1549,6 +1554,8 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+@@ -1373,6 +1384,10 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+         push_extended_ctrl(code_units, 0x0004, marker.ctrl_id);
+         let slot = code_units.len() - 5;
+         code_units[slot] = marker.form_editable;
++        // [Jueony] Hangul 2024 ends a 교정 부호 with `04 00 <letter> 2a 25 00 00 00 00 00 01 00 ...` (12-25).
++        if marker.ctrl_id & 0xffff_ff00 == 0x0025_2a00 {
++            code_units[slot + 2] = 1;
++        }
+     }
+ }
+ 
+@@ -1549,7 +1564,9 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
          // 통째로 버린다(0자·1쪽). `CTRL_CHAR_OVERLAP` 상수는 이름과 달리 'tdut'(덧말)이다.
          Control::Ruby(_) => (0x0017, tags::CTRL_CHAR_OVERLAP),
          Control::CharOverlap(_) => (0x0017, tags::CTRL_TCPS),
+-        Control::Field(f) => (0x0003, f.ctrl_id),
 +        // [Jueony] 메모 고침표는 본문의 시작 표식에도 제 코드(`%%mr`)를 싣는다.
 +        Control::Field(f) if f.raw_type.as_deref() == Some("PROOFREADING_MARKS_CHANGE") => (0x0003, MEMO_MARK_END),
-         Control::Field(f) => (0x0003, f.ctrl_id),
++        Control::Field(f) => (0x0003, tags::proof_mark_id(f.ctrl_id, &f.command).unwrap_or(f.ctrl_id)),
          Control::Equation(_) => (0x000B, tags::CTRL_EQUATION),
          Control::Form(_) => (0x000B, tags::CTRL_FORM),
+         Control::Unknown(u) => (0x000B, u.ctrl_id),
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..a17d5e7 100644
+index 6b53e87..f73bcc1 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
-@@ -2857,8 +2857,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
+@@ -118,7 +118,8 @@ pub fn serialize_control(
+             // field_id is the explicit field-begin identity, not Form order.
+             // Replacing it at save time breaks cloned field references (#3587).
+             let field_id = f.field_id;
+-            let ctrl_id = if matches!(f.field_type, FieldType::Memo) {
++            // [Jueony] A 교정 부호 names itself in the text markers only; its header says `%unk`.
++            let ctrl_id = if matches!(f.field_type, FieldType::Memo) || tags::proof_mark_id(f.ctrl_id, &f.command).is_some() {
+                 tags::FIELD_UNKNOWN
+             } else {
+                 f.ctrl_id
+@@ -2857,8 +2858,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
      }
  
      let theta = (attr.rotation_angle as f64).to_radians();
@@ -1683,7 +1790,7 @@ index 6b53e87..a17d5e7 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
-@@ -2944,7 +2946,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2944,7 +2947,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color).unwrap();
              w.write_color_ref(solid.pattern_color).unwrap();

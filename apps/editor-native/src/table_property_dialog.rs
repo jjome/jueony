@@ -492,7 +492,8 @@ pub(crate) fn edit(
         break_colour: Cell::new(break_colour),
         page_break: Cell::new(current.pagination.map_or(TablePageBreak::None, |pagination| pagination.page_break)),
         fill: Cell::new(current.fill.unwrap_or([255, 255, 255])),
-        pattern_colour: Cell::new(current.pattern.map_or([0, 0, 0], |(_, colour)| colour)),
+        // Hangul 2024 starts the 무늬 색 at its grey (#999999), which is what a new pattern takes (12-24).
+        pattern_colour: Cell::new(current.pattern.map_or([0x99, 0x99, 0x99], |(_, colour)| colour)),
         gradient_start: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).start),
         gradient_end: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).end),
         gradient_kind: Cell::new(current.gradient.unwrap_or(FIRST_GRADIENT).kind),

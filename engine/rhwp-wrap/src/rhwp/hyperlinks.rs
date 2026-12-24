@@ -607,7 +607,7 @@ impl EngineDocument {
         };
         // A caret mark sits at one point; the others cover text.
         // 오른·왼 자리 옮김표 go either way, as in Hangul.
-        if (sign.is_some() && start != end) || (sign.is_none() && (start > end || (start == end && !matches!(kind, 18 | 19)))) {
+        if (sign.is_some() && start != end) || (sign.is_none() && (start > end || (start == end && !matches!(kind, 4 | 18 | 19)))) {
             return Err(EditDocumentError::InvalidRange);
         }
         let before: Vec<u32> = super::control_codes::field_ids(&self.core, target).into_iter().flatten().collect();
@@ -643,7 +643,8 @@ impl EngineDocument {
             // Hangul 2024 writes the mark's code as the field's fieldid too (12-23).
             field.instance_id = Some(u32::from_be_bytes(*code));
             // Hangul sets the dirty bit (0x8000) on marks over text and nothing on caret marks.
-            field.properties = if start == end { 0 } else { 0x8000 };
+            // 줄 붙임표 is empty and yet dirty in Hangul's files.
+            field.properties = if start == end && kind != 4 { 0 } else { 0x8000 };
             field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;
             // Hangul gives these fields large instance-like IDs.
             field.field_id = 0x4B70_0000 + field.memo_index;

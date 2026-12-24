@@ -1529,10 +1529,22 @@ impl Preview {
             .map(|at| chars.len() - at)
     }
 
+    /// Where a body block that runs over paragraphs of one section begins; none without such a block.
+    pub(crate) fn proof_mark_paragraph_block(&self) -> Option<TextPosition> {
+        let anchor = self.selection.anchor().filter(|anchor| anchor.paragraph != self.caret.paragraph)?;
+        let order = |at: TextPosition| (at.paragraph.section, at.paragraph.index, at.byte);
+        (anchor.paragraph.section == self.caret.paragraph.section).then(|| if order(anchor) < order(self.caret) { anchor } else { self.caret })
+    }
+
     /// 교정 부호: marks the selected body text with proofreading mark `kind` (0: 뺌표).
     pub(crate) fn insert_proof_mark(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         // Caret marks (9 and up) sit at the caret; the others cover the selection.
-        let range = if matches!(kind, 9..=13) || (matches!(kind, 18 | 19) && self.selected_body_range().is_none()) {
+        // 줄 붙임표 goes where a block over two or more paragraphs begins, as an empty mark: Hangul 2024
+        // places it only for such a block (12-24).
+        let range = if kind == 4 {
+            let start = self.proof_mark_paragraph_block().ok_or(DocumentError::InvalidRange)?;
+            TextRange { paragraph: start.paragraph, bytes: start.byte..start.byte }
+        } else if matches!(kind, 9..=13) || (matches!(kind, 18 | 19) && self.selected_body_range().is_none()) {
             let (at, _) = self.text_before_caret().ok_or(DocumentError::InvalidRange)?;
             TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }
         } else {

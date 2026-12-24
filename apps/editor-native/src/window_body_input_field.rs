@@ -548,6 +548,21 @@ impl WindowState {
             return;
         }
         // Hangul 2024 also puts 오른·왼 자리 옮김표 at a bare caret (12-24).
+        // 줄 붙임표 joins paragraphs: Hangul 2024 places it only for a block over two or more (12-24).
+        if kind == 4 {
+            if self.preview.borrow().proof_mark_paragraph_block().is_none() {
+                return self.set_notice(hwnd, "줄 붙임표는 붙일 두 문단에 걸쳐 블록을 잡은 뒤 넣으세요.");
+            }
+            let result = self.preview.borrow_mut().insert_proof_mark(kind, "");
+            return match result {
+                Ok(()) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    invalidate(hwnd);
+                }
+                Err(_) => self.set_notice(hwnd, "이 자리에는 교정 부호를 넣을 수 없습니다."),
+            };
+        }
         let at_caret = |kind: u8| matches!(kind, 9..=13 | 18 | 19);
         if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");

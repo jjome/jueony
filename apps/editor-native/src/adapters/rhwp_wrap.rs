@@ -2705,7 +2705,11 @@ impl DocumentEngine for RhwpWrap {
             owner: body_paragraph(value.owner),
             location: location(value.location),
         });
-        document.set_page_number_placement(body_paragraph(anchor), previous, location(position)).map_err(edit_error)
+        let (target, wanted) = (body_paragraph(anchor), location(position));
+        document.set_page_number_placement(target, previous, wanted).or_else(|error| {
+            // An HWP document refuses the checked path; the general one puts the same plain number (12-25).
+            document.set_any_page_number(target, wanted as u8, 0, true).map_err(|_| error)
+        }).map_err(edit_error)
     }
 
     fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {

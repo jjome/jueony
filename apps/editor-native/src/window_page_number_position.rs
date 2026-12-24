@@ -304,7 +304,10 @@ impl WindowState {
                 preview.show_notice("현재 문서에 쪽 번호 위치를 안전하게 적용할 수 없습니다.");
             } else if let Some(wanted) = wanted_style {
                 // 번호 모양 and 줄표 넣기 go onto the number once it is in place.
-                if Some(wanted) != style.or(Some((0, true))) && preview.set_section_page_number_style(Some(wanted)).is_err() {
+                // Where the reviewed path refuses the shape (an HWP document), the general one sets it (12-25).
+                if Some(wanted) != style.or(Some((0, true))) && preview.set_section_page_number_style(Some(wanted)).is_err()
+                    && preview.set_section_page_number_anywhere(position as u8, wanted.0, wanted.1).is_err()
+                {
                     preview.show_notice("쪽 번호는 넣었지만 이 번호 모양은 적용할 수 없습니다.");
                 }
             }

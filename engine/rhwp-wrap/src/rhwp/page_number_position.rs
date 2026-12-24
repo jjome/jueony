@@ -321,11 +321,11 @@ impl Document {
                 // The native HWPX import synthesizes the page-number mask.
                 host.control_mask |= 1 << 21;
             } else {
-                host.controls.insert(0, number);
+                host.controls.push(number);
                 // HWPX pageNum has no HWP CTRL_DATA slot. HWP5-origin HWPX
                 // also skips XML import synthesis of the HWP control mask.
                 if saved_caret.is_none() {
-                    host.ctrl_data_records.insert(0, None);
+                    host.ctrl_data_records.push(None);
                     host.control_mask |= 1 << 21;
                 }
             }

@@ -493,6 +493,87 @@ index 255ae49..2495eea 100644
          Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
      }
  
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+index 3deeff9..b72b903 100644
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -44,6 +44,9 @@ struct ParaTextParts {
+     orphan_field_ends: Vec<OrphanFieldEnd>,
+     /// [Jueony] 짝 있는 필드 끝 마커가 4글자 ctrl_id 를 통째로 실었다(`6b 6c 63 25`).
+     field_end_full_ids: bool,
++    /// [Jueony] 필드 끝 마커의 세 글자(컨트롤 번호와 함께). HWP 는 메모 고침표를 필드 머리가
++    /// 아니라 이 글자로 메모와 구별한다(한글 2024 실측 12-24).
++    field_end_letters: Vec<(usize, [u8; 3])>,
+     /// [#5174] PARA_TEXT 에 묶음 빈칸 **제어코드**(0x001E)가 실제로 있었는가.
+     ///
+     /// 리터럴 `a0 00` 과 갈라야 저장에서 원본 표기를 되돌릴 수 있다. PARA_HEADER 의
+@@ -279,6 +282,9 @@ impl Drop for SectionDepthGuard {
+ /// 문단 레코드 그룹에서 Paragraph 구성
+ ///
+ /// records[0] = PARA_HEADER, records[1..] = 자식 레코드
++/// [Jueony] 메모 고침표의 필드 끝 글자.
++const MEMO_MARK_END_LETTERS: &[u8; 3] = b"rm%";
++
+ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+     // [#4827] 문단↔표↔셀 상호재귀 깊이 상한 — 위 `SectionDepthGuard` 참고. 진입 즉시 +1,
+     // 반환(오류·조기 반환 포함) 시 -1. 상한 초과 시 `parse_paragraph_list` 의 `if let Ok(..)`
+@@ -290,6 +296,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+     }
+ 
+     let mut para = parse_para_header(&records[0].data);
++    let mut field_end_letters: Vec<(usize, [u8; 3])> = Vec::new();
+     let base_level = records[0].level;
+ 
+     let mut i = 1;
+@@ -312,6 +319,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+                 para.title_marks = parts.title_marks;
+                 para.orphan_field_ends = parts.orphan_field_ends;
+                 para.field_end_full_ids = parts.field_end_full_ids;
++                field_end_letters = parts.field_end_letters;
+                 para.has_para_text = true;
+                 // [#5174] 묶음 빈칸 표기 출처는 **텍스트 축이 권위**다. PARA_HEADER 가 비트
+                 // 30 을 빠뜨린 문단이 한컴 원본에도 있어(오라클 실측 9경로), 헤더만 믿으면
+@@ -411,6 +419,14 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+         i += 1;
+     }
+ 
++    // [Jueony] 메모 고침표: 끝 마커가 `rm%` 인 메모 필드. HWPX 의 종류 이름을 함께 들고 간다.
++    for (index, letters) in field_end_letters {
++        if let Some(Control::Field(field)) = para.controls.get_mut(index) {
++            if &letters == MEMO_MARK_END_LETTERS && field.command.starts_with("MEMO/") {
++                field.raw_type = Some("PROOFREADING_MARKS_CHANGE".to_string());
++            }
++        }
++    }
+     para.import_track_tags();
+     para.import_markpen_range_tags();
+     para.seal_native_source_synthetic_rows();
+@@ -483,6 +499,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+     let mut title_marks: Vec<TitleMark> = Vec::new();
+     let mut orphan_field_ends: Vec<OrphanFieldEnd> = Vec::new();
+     let mut field_end_full_ids = false;
++    let mut field_end_letters: Vec<(usize, [u8; 3])> = Vec::new();
+     let mut nb_space_control = false;
+     let mut pos = 0;
+     // 확장 컨트롤(extended) 카운터 → controls[] 인덱스와 1:1 대응
+@@ -573,6 +590,9 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+                     if data.get(pos + 5) == Some(&b'%') {
+                         field_end_full_ids = true;
+                     }
++                    if let Some(letters) = data.get(pos + 2..pos + 5) {
++                        field_end_letters.push((field_ctrl_idx, [letters[0], letters[1], letters[2]]));
++                    }
+                     // HWP5 는 인라인 개체도 char_count 를 전진시키므로(8유닛 슬롯)
+                     // 텍스트 축 0길이가 곧 "안쪽이 비었다"를 뜻한다 — 별도 보정 불필요.
+                     field_ranges.push(FieldRange {
+@@ -732,6 +752,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+         title_marks,
+         orphan_field_ends,
+         field_end_full_ids,
++        field_end_letters,
+         nb_space_control,
+     }
+ }
 diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
 index ab04251..34143c8 100644
 --- a/src/parser/doc_info.rs
@@ -1539,6 +1620,52 @@ index bd16171..68128d1 100644
  /// 원 문자 변환 (① ~ ⑳, 이후 숫자)
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index 577f853..03cf858 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -1314,7 +1314,8 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
+                 || field.command.starts_with("MEMO/") =>
+         {
+             FieldEndMarker {
+-                ctrl_id: tags::FIELD_MEMO,
++                // [Jueony] 메모 고침표는 끝 마커의 글자가 "mr" 이다(한글 2024 실측 12-24: `72 6d 25`).
++                ctrl_id: if field.raw_type.as_deref() == Some("PROOFREADING_MARKS_CHANGE") { MEMO_MARK_END } else { tags::FIELD_MEMO },
+                 memo_index: memo_field_index(field),
+                 form_editable: 0,
+             }
+@@ -1350,8 +1351,11 @@ fn parse_memo_index_from_command(command: &str) -> Option<u32> {
+     command.split('/').nth(2)?.parse().ok()
+ }
+ 
++/// [Jueony] 메모 고침표의 끝 마커를 고르는 표식(`%%mr`). 필드 머리의 코드는 메모와 같다.
++const MEMO_MARK_END: u32 = u32::from_be_bytes(*b"%%mr");
++
+ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+-    if marker.ctrl_id == tags::FIELD_MEMO {
++    if marker.ctrl_id == tags::FIELD_MEMO || marker.ctrl_id == MEMO_MARK_END {
+         // Hancom writes MEMO field end with a distinct 8-code-unit marker:
+         //   04 00 65 6d 25 00 01 ff ff 00 01 00 00 00 04 00
+         // The sixth code unit is the memo index. Hard-coding `1` only
+@@ -1361,7 +1365,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+         // unapplied.
+         code_units.extend_from_slice(&[
+             0x0004,
+-            0x6d65,
++            // "me" for a memo, "mr" for a 메모 고침표.
++            (marker.ctrl_id & 0xffff) as u16,
+             0x0025,
+             0xff01,
+             0x00ff,
+@@ -1549,6 +1554,8 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+         // 통째로 버린다(0자·1쪽). `CTRL_CHAR_OVERLAP` 상수는 이름과 달리 'tdut'(덧말)이다.
+         Control::Ruby(_) => (0x0017, tags::CTRL_CHAR_OVERLAP),
+         Control::CharOverlap(_) => (0x0017, tags::CTRL_TCPS),
++        // [Jueony] 메모 고침표는 본문의 시작 표식에도 제 코드(`%%mr`)를 싣는다.
++        Control::Field(f) if f.raw_type.as_deref() == Some("PROOFREADING_MARKS_CHANGE") => (0x0003, MEMO_MARK_END),
+         Control::Field(f) => (0x0003, f.ctrl_id),
+         Control::Equation(_) => (0x000B, tags::CTRL_EQUATION),
+         Control::Form(_) => (0x000B, tags::CTRL_FORM),
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
 index 6b53e87..a17d5e7 100644
 --- a/src/serializer/control.rs

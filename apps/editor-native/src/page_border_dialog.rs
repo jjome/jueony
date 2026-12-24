@@ -1012,7 +1012,15 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         (SIDE_RIGHT, 0) => toggle_sides(window, state, &[1]),
         (SIDE_ALL, 0) => toggle_sides(window, state, &[0, 1, 2, 3]),
         (PAPER | PAGE, 0) => enable_inclusion(window),
-        (FILL_NONE | FILL_COLOUR | FILL_GRADIENT | PICTURE_ON, 0) => enable_fill(window),
+        (FILL_NONE | FILL_COLOUR | FILL_GRADIENT, 0) => enable_fill(window),
+        (PICTURE_ON, 0) => {
+            // Hangul 2024 opens 그림 넣기 as soon as 그림 is ticked with no picture chosen yet (12-24).
+            if checked(window, PICTURE_ON) && state.picture.borrow().is_none() {
+                choose_picture(window, state);
+                tick(window, PICTURE_ON, state.picture.borrow().is_some());
+            }
+            enable_fill(window);
+        }
         (WATERMARK, 0) => {
             // 워터마크 효과 shows its 밝기 and 대비 and holds them.
             if checked(window, WATERMARK) {

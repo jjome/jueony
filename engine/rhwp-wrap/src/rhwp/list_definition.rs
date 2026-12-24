@@ -140,7 +140,8 @@ impl EngineDocument {
                     let response: serde_json::Value = serde_json::from_str(&registered).map_err(|_| EditDocumentError::EditFailed)?;
                     let id = response["binDataId"].as_u64().and_then(|id| u16::try_from(id).ok()).filter(|id| *id != 0)
                         .ok_or(EditDocumentError::EditFailed)?;
-                    let mut bullet = Bullet { char_shape_id: u32::MAX, image_bullet: 1, ..Bullet::basic(Bullet::HANGUL_DEFAULT_CHAR) };
+                    // Hangul 2024 stores ● as the character of a picture bullet (12-24).
+                    let mut bullet = Bullet { char_shape_id: u32::MAX, image_bullet: 1, ..Bullet::basic('\u{25CF}') };
                     bullet.set_image_bin_id(id);
                     bullet
                 }

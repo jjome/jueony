@@ -2960,6 +2960,42 @@ fn collect_table_cells(
     let Some(model) = body_table(core, table) else {
         return;
     };
+    // 표 자체의 무늬 (표/셀 속성의 배경 탭, Hangul 2024 keeps it on the table's own border fill):
+    // the engine puts one box behind the cells. Its face colour and lines show wherever a cell has
+    // no colour of its own.
+    let own_pattern = node.children.iter().find_map(|child| match &child.node_type {
+        RenderNodeType::Rectangle(rectangle) if child.visible
+            && (child.bbox.width - node.bbox.width).abs() <= 1.0 && (child.bbox.height - node.bbox.height).abs() <= 1.0 =>
+        {
+            rectangle.style.pattern.filter(|pattern| (1..=6).contains(&pattern.pattern_type) && pattern.pattern_color >> 24 == 0)
+        }
+        _ => None,
+    });
+    if let Some(pattern) = own_pattern {
+        let ink = page_background::rgb(pattern.pattern_color);
+        let face = (pattern.background_color >> 24 == 0).then(|| page_background::rgb(pattern.background_color));
+        let coloured = |row: u16, col: u16| model.cell_index_at(row, col).and_then(|index| model.cells.get(index))
+            .is_some_and(|cell| cell_fill::visible_solid_color(core, cell.border_fill_id).is_some());
+        if model.cells.iter().any(|cell| coloured(cell.row, cell.col)) {
+            for child in &node.children {
+                let RenderNodeType::TableCell(cell) = &child.node_type else { continue };
+                if !child.visible || child.editor_only || coloured(cell.row, cell.col) {
+                    continue;
+                }
+                if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {
+                    if let Some(face) = face {
+                        page.cell_backgrounds.push((bounds, face));
+                    }
+                    page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, ink));
+                }
+            }
+        } else if let Some(bounds) = intersect_rects(page_rect(node.bbox), clip) {
+            if let Some(face) = face {
+                page.cell_backgrounds.push((bounds, face));
+            }
+            page.paragraph_patterns.push((bounds, pattern.pattern_type as u8, ink));
+        }
+    }
     for child in &node.children {
         let RenderNodeType::TableCell(cell) = &child.node_type else {
             continue;

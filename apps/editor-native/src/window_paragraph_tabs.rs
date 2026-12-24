@@ -512,6 +512,7 @@ impl WindowState {
                 Bullet::None => Ok(ParagraphHead::None),
                 Bullet::Existing(id, _) => Ok(ParagraphHead::Bullet(id)),
                 Bullet::New(character) => Err(NewList::Bullet(character)),
+                Bullet::Check(open, ticked) => Err(NewList::CheckBullet(open, ticked)),
             }),
             Some(Choice::Number(number, start)) => {
                 let Some(scope) = scope else {
@@ -572,6 +573,8 @@ impl WindowState {
                             preview.show_notice("현재 문단에 새 글머리표를 만들 수 없습니다.");
                         }
                     }),
+                    // 확인용 글머리표 goes in through the edit every story uses.
+                    Bullet::Check(open, ticked) => self.put_paragraph_list(hwnd, Err(NewList::CheckBullet(open, ticked))),
                 }
             }
             None => {}

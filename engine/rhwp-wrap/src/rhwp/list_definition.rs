@@ -29,6 +29,8 @@ pub struct NumberingSpec {
 pub enum NewList {
     Numbering { spec: NumberingSpec, level: u8 },
     Bullet(char),
+    /// 확인용 글머리표: the mark and the character it becomes when the paragraph is ticked.
+    CheckBullet(char, char),
     /// A PNG or JPEG picture drawn in a square of the text's size.
     PictureBullet(Vec<u8>),
 }
@@ -92,6 +94,11 @@ impl EngineDocument {
                     return Err(invalid);
                 }
             }
+            NewList::CheckBullet(open, ticked) => {
+                if [open, ticked].into_iter().any(|mark| mark.is_control() || mark.is_whitespace() || mark.len_utf16() != 1) {
+                    return Err(invalid);
+                }
+            }
             NewList::PictureBullet(bytes) => {
                 super::table_picture_fill::picture_extension(bytes).ok_or(invalid)?;
             }
@@ -116,6 +123,16 @@ impl EngineDocument {
                         return Ok(Some(ParagraphHead::Bullet(added(index)?)));
                     }
                     Bullet { char_shape_id: u32::MAX, ..Bullet::basic(*character) }
+                }
+                // Hangul 2024 stores the ticked character beside the mark (12-24).
+                NewList::CheckBullet(open, ticked) => {
+                    let known = core.document().doc_info.bullets.iter().position(|bullet| {
+                        bullet.bullet_char == *open && bullet.image_bullet == 0 && bullet.check_bullet_char == *ticked
+                    });
+                    if let Some(index) = known {
+                        return Ok(Some(ParagraphHead::Bullet(added(index)?)));
+                    }
+                    Bullet { char_shape_id: u32::MAX, check_bullet_char: *ticked, ..Bullet::basic(*open) }
                 }
                 NewList::PictureBullet(bytes) => {
                     let extension = super::table_picture_fill::picture_extension(bytes).ok_or(invalid)?;

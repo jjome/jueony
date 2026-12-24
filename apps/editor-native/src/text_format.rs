@@ -95,6 +95,8 @@ impl NumberingSpec {
 pub enum NewList {
     Numbering { spec: NumberingSpec, level: u8 },
     Bullet(char),
+    /// 확인용 글머리표: the mark and its ticked form.
+    CheckBullet(char, char),
     /// A PNG or JPEG picture.
     PictureBullet(Vec<u8>),
 }

@@ -59,7 +59,7 @@ const fn cell(index: u16) -> Control {
 }
 
 const fn check_cell(index: u16) -> Control {
-    off(CHECK_CELL + index, Kind::OwnerButton, [46 + index as i32 * 96, 405, 96, 96], "")
+    c(CHECK_CELL + index, Kind::OwnerButton, [46 + index as i32 * 96, 405, 96, 96], "")
 }
 
 const fn number_cell(index: u16) -> Control {
@@ -110,7 +110,16 @@ pub(crate) enum Bullet {
     Existing(u16, char),
     /// A basic character the document can gain.
     New(char),
+    /// 확인용 글머리표: the mark and what it turns into when ticked.
+    Check(char, char),
 }
+
+/// Hangul 2024's four 확인용 글머리표 모양, in its order (read 12-24 from the documents Hangul saved
+/// after each one was chosen in its own dialog).
+pub(crate) const CHECK_BULLETS: [(char, char); 4] =
+    [('\u{2610}', '\u{2611}'), ('\u{F0A8}', '\u{F0FE}'), ('\u{25CB}', '\u{25C9}'), ('\u{F0A1}', '\u{F0A4}')];
+/// `State::chosen` from here on names a 확인용 cell.
+const CHECK_CHOICE: usize = 1 << 16;
 
 /// One cell of the 문단 번호 grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,7 +353,7 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         let index = usize::from(id - CELL);
         let lines = match state.cells.get(index) {
             Some(Bullet::None) => vec!["(없음)".to_owned()],
-            Some(Bullet::Existing(_, mark) | Bullet::New(mark)) => vec![bullet_glyph(*mark).to_string()],
+            Some(Bullet::Existing(_, mark) | Bullet::New(mark) | Bullet::Check(mark, _)) => vec![bullet_glyph(*mark).to_string()],
             None => Vec::new(),
         };
         let big = !matches!(state.cells.get(index), Some(Bullet::None));
@@ -361,7 +370,9 @@ fn draw_cell(state: &State, item: &DRAWITEMSTRUCT) -> bool {
         };
         (lines, index == state.chosen_picture.get() && index <= state.pictures.len(), false)
     } else if (CHECK_CELL..CHECK_CELL + 4).contains(&id) {
-        (Vec::new(), false, false)
+        let index = usize::from(id - CHECK_CELL);
+        let (open, ticked) = CHECK_BULLETS[index];
+        (vec![bullet_glyph(open).to_string(), bullet_glyph(ticked).to_string()], state.chosen.get() == CHECK_CHOICE + index, false)
     } else {
         return false;
     };
@@ -481,6 +492,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                 state.chosen.set(usize::from(id - CELL));
                 repaint(window, CELL);
             }
+            (id, 0) if (CHECK_CELL..CHECK_CELL + 4).contains(&id) => {
+                state.chosen.set(CHECK_CHOICE + usize::from(id - CHECK_CELL));
+                repaint(window, CELL);
+                repaint(window, CHECK_CELL);
+            }
             (id, 0) if (NUMBER_CELL..NUMBER_CELL + 12).contains(&id) && usize::from(id - NUMBER_CELL) < state.numbers.len() => {
                 state.chosen_number.set(usize::from(id - NUMBER_CELL));
                 repaint(window, NUMBER_CELL);
@@ -501,7 +517,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             }
             (SET, 0) => {
                 let choice = match state.tab.get() {
-                    0 => state.cells.get(state.chosen.get()).map(|bullet| Choice::Bullet(*bullet)),
+                    0 => match state.chosen.get().checked_sub(CHECK_CHOICE).and_then(|index| CHECK_BULLETS.get(index)) {
+                        Some((open, ticked)) => Some(Choice::Bullet(Bullet::Check(*open, *ticked))),
+                        None => state.cells.get(state.chosen.get()).map(|bullet| Choice::Bullet(*bullet)),
+                    },
                     1 => {
                         let number = state.numbers.get(state.chosen_number.get()).cloned();
                         let restart = unsafe { IsDlgButtonChecked(window, i32::from(RESTART)) } == BST_CHECKED.0;

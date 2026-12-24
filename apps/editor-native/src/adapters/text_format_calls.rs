@@ -118,6 +118,7 @@ fn engine_list(list: &NewList) -> rhwp_wrap::NewList {
             spec: rhwp_wrap::NumberingSpec { levels: spec.levels.clone(), start: spec.start }, level: *level,
         },
         NewList::Bullet(character) => rhwp_wrap::NewList::Bullet(*character),
+        NewList::CheckBullet(open, ticked) => rhwp_wrap::NewList::CheckBullet(*open, *ticked),
         NewList::PictureBullet(bytes) => rhwp_wrap::NewList::PictureBullet(bytes.clone()),
     }
 }

@@ -7938,8 +7938,52 @@ index 09824ff..389680a 100644
      OUTLINE_TYPE_HWPX
          .iter()
          .position(|name| *name == token)
+diff --git a/src/serializer/hwpx/picture.rs b/src/serializer/hwpx/picture.rs
+index 8848015..7302ee5 100644
+--- a/src/serializer/hwpx/picture.rs
++++ b/src/serializer/hwpx/picture.rs
+@@ -154,6 +154,9 @@ pub fn write_picture<W: Write>(
+     // [#1501] 그룹 자식 pic 의 transMatrix(render_tx/sx) 보존 — 종전 identity 고정 출력은
+     // 그룹 내 자식을 원점·고유크기로 붕괴시켰다. shape.rs 의 raw_rendering 디코더 공유.
+     super::shape::write_rendering_info(w, &pic.shape_attr)?;
++    // [Jueony] 한글 2024 실측(12-24): hc:img 는 renderingInfo 바로 뒤, lineShape·imgRect 앞에 온다
++    // (한글이 그림 문서를 다시 저장한 결과와 그림에 선을 준 결과 모두). 전에는 imgDim 뒤에 썼다.
++    write_img(w, pic, ctx)?; // 3-way 단언 지점
+     // [Jueony] 그림 테두리: 한컴은 imgRect 앞에 lineShape 로 둔다.
+     if pic.border_attr.attr & 0x3F != 0 {
+         super::shape::write_line_shape(w, &pic.border_attr)?;
+@@ -162,7 +165,6 @@ pub fn write_picture<W: Write>(
+     write_img_clip(w, pic)?;
+     write_in_margin(w, pic)?;
+     write_img_dim(w, pic)?;
+-    write_img(w, pic, ctx)?; // 3-way 단언 지점
+     write_effects(w, pic)?;
+     write_sz(w, &pic.common)?;
+     write_pos(w, &pic.common)?;
+@@ -357,11 +359,18 @@ fn picture_alpha_str(transparency: u8) -> String {
+ }
+ 
+ fn write_effects<W: Write>(w: &mut Writer<W>, pic: &Picture) -> Result<(), SerializeError> {
+-    start_tag(w, "hp:effects")?;
++    // [Jueony] 한글 2024 는 효과가 없으면 `<hp:effects/>` 로 쓴다(12-24).
++    let mut inner = Writer::new(Vec::new());
+     if let Some(shadow) = &pic.effects.shadow {
+-        write_shadow(w, shadow)?;
++        write_shadow(&mut inner, shadow)?;
+     }
+-    crate::serializer::hwpx::picture_effects::write_more_effects(w, &pic.effects)?;
++    crate::serializer::hwpx::picture_effects::write_more_effects(&mut inner, &pic.effects)?;
++    let inner = inner.into_inner();
++    if inner.is_empty() {
++        return empty_tag(w, "hp:effects", &[]);
++    }
++    start_tag(w, "hp:effects")?;
++    w.get_mut().write_all(&inner).map_err(|e| SerializeError::XmlError(e.to_string()))?;
+     end_tag(w, "hp:effects")?;
+     Ok(())
+ }
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..3919251 100644
+index 5332923..f6db4fb 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
 @@ -2881,6 +2881,13 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
@@ -7987,6 +8031,15 @@ index 5332923..3919251 100644
      let width = c.width.to_string();
      let height = c.height.to_string();
      let treat = if c.treat_as_char { "1" } else { "0" };
+@@ -3888,7 +3906,7 @@ fn render_equation(eq: &Equation) -> String {
+     } else {
+         format!(
+             "<hp:shapeComment>{}</hp:shapeComment>",
+-            xml_escape(&c.description)
++            xml_escape(&c.description.replace('\r', ""))
+         )
+     };
+ 
 @@ -3917,9 +3935,12 @@ fn render_equation(eq: &Equation) -> String {
      // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
      // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
@@ -8002,7 +8055,7 @@ index 5332923..3919251 100644
          text_flow_to_hwpx(c.text_flow),
          vert_rel_to_hwpx(c.vert_rel_to),
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..d98646e 100644
+index 4aedada..35dd092 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -8109,3 +8162,13 @@ index 4aedada..d98646e 100644
          5 => "CROSS",
          6 => "CROSS_DIAGONAL",
          // 계약(1~6) 밖의 값은 무늬 정보가 없다는 뜻이므로 임의의 무늬로
+@@ -1238,7 +1248,8 @@ pub(super) fn write_shape_comment<W: Write>(
+         return Ok(());
+     }
+     start_tag(w, "hp:shapeComment")?;
+-    text(w, &c.description)?;
++    // [Jueony] 한글 2024 는 설명의 줄 바꿈을 LF 하나로 쓴다(12-24); CR 은 `&#13;` 로 나가 버린다.
++    text(w, &c.description.replace('\r', ""))?;
+     end_tag(w, "hp:shapeComment")
+ }
+ 

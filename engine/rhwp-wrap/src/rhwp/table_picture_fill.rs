@@ -28,30 +28,21 @@ pub(super) fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
 }
 
 impl EngineDocument {
-    /// The picture every cell of a table shows: (채우기 유형 index, its bytes), or `None` when the
-    /// cells have no picture.
+    /// The picture a table's own fill shows: (채우기 유형 index, its bytes), or `None` when it has none.
     pub(crate) fn table_fill_picture(&self, address: TableAddress) -> Result<Option<(u8, Vec<u8>)>, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
-        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        // The table's own fill holds it, as its colour and gradation (Hangul 2024, 12-24).
+        let fill = self.table_own_fill(address)?;
         let document = self.core.document();
-        let mut shared: Option<(u16, ImageFillMode)> = None;
-        for (index, cell) in table.cells.iter().enumerate() {
-            let border = cell.border_fill_id.checked_sub(1).and_then(|id| document.doc_info.border_fills.get(usize::from(id)))
-                .ok_or(UnsupportedContent)?;
-            let picture = match (&border.fill.fill_type, &border.fill.image) {
-                (FillType::Image, Some(image)) if border.fill.solid.is_none() && border.fill.gradient.is_none()
-                    && image.brightness == 0 && image.contrast == 0 && image.effect == 0 =>
-                {
-                    Some((image.bin_data_id, image.fill_mode))
-                }
-                (FillType::Image, _) => return Err(UnsupportedContent),
-                _ => None,
-            };
-            if index > 0 && picture != shared {
-                return Err(UnsupportedContent);
+        let shared: Option<(u16, ImageFillMode)> = match (&fill.fill_type, &fill.image) {
+            (FillType::Image, Some(image)) if fill.solid.is_none() && fill.gradient.is_none()
+                && image.brightness == 0 && image.contrast == 0 && image.effect == 0 =>
+            {
+                Some((image.bin_data_id, image.fill_mode))
             }
-            shared = picture;
-        }
+            (FillType::Image, _) => return Err(UnsupportedContent),
+            _ => None,
+        };
         let Some((id, mode)) = shared else { return Ok(None) };
         // HWPX TOTAL is 크기에 맞추어, as HWP's 5.
         let mode = MODES.iter().position(|candidate| *candidate == mode)
@@ -62,8 +53,8 @@ impl EngineDocument {
         Ok(Some((mode as u8, bytes)))
     }
 
-    /// Gives every cell of a table the picture `picture` (PNG or JPEG), or keeps the picture the
-    /// cells already show when it is `None`, placed by 채우기 유형 `mode`. The picture and its
+    /// Gives a table's own fill the picture `picture` (PNG or JPEG), or keeps the picture it
+    /// already shows when it is `None`, placed by 채우기 유형 `mode`. The picture and its
     /// placement survive HWP and HWPX saves. False when the cells already had it.
     pub(crate) fn set_table_fill_picture(&mut self, address: TableAddress, picture: Option<&[u8]>, mode: u8) -> Result<bool, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
@@ -98,17 +89,11 @@ impl EngineDocument {
                     response["binDataId"].as_u64().and_then(|id| u16::try_from(id).ok()).filter(|id| *id != 0).ok_or(EditFailed)?
                 }
                 None => {
-                    let table = body_table(&self.core, address).ok_or(InvalidRange)?;
-                    let fills = &self.core.document().doc_info.border_fills;
-                    let cell = table.cells.first().ok_or(UnsupportedContent)?;
-                    let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
-                    border.fill.image.as_ref().ok_or(UnsupportedContent)?.bin_data_id
+                    self.table_own_fill(address)?.image.as_ref().ok_or(UnsupportedContent)?.bin_data_id
                 }
             };
             let image = ImageFill { bin_data_id: id, fill_mode, brightness: 0, contrast: 0, effect: 0 };
-            self.rework_table_cells(address, false, &|_, _, desired| {
-                desired.fill = Fill { fill_type: FillType::Image, image: Some(image.clone()), ..Fill::default() };
-            })?;
+            self.set_table_own_fill(address, Fill { fill_type: FillType::Image, image: Some(image), ..Fill::default() })?;
             check(self)?;
             for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
                 check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;

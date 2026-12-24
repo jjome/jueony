@@ -9,7 +9,7 @@ use super::{DocumentCore, EngineDocument, body_table, resolve_cell_paragraph};
 use super::cell_bold::cell_grid_bounds;
 use super::preservation::{copy_section_model, doc_info_can_rebuild, document_resource_state,
     document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild};
-use crate::{CellParagraph, EditDocumentError, TableAddress};
+use crate::{CellParagraph, DocumentFormat, EditDocumentError, TableAddress};
 
 /// 표/셀 속성's 그러데이션: two colours, its 형태 (1 줄무늬, 2 원형, 3 원뿔, 4 사각형), 기울임 in
 /// degrees, 가로·세로 중심 in percent, 번짐 정도 and 번짐 중심 (0–100).
@@ -183,13 +183,13 @@ impl EngineDocument {
         })
     }
 
-    /// 표/셀 속성's 배경 for a whole table: every cell takes one plain fill (none for `None`) and
-    /// keeps its lines. False when every cell already had it.
+    /// 표/셀 속성's 배경 for a whole table: the table itself takes one plain fill (none for `None`).
+    /// False when it already had it.
     pub(crate) fn set_table_fill(&mut self, address: TableAddress, color: Option<[u8; 3]>) -> Result<bool, EditDocumentError> {
         self.set_table_fill_pattern(address, color, None)
     }
 
-    /// 표/셀 속성's 배경 with 무늬: every cell takes the face colour `color` and, over it, the
+    /// 표/셀 속성's 배경 with 무늬: the table takes the face colour `color` and, over it, the
     /// pattern `(무늬 모양 1 가로줄 … 6 격자, 무늬 색)`. A pattern needs a face colour.
     pub(crate) fn set_table_fill_pattern(
         &mut self, address: TableAddress, color: Option<[u8; 3]>, pattern: Option<(u8, [u8; 3])>,
@@ -197,48 +197,115 @@ impl EngineDocument {
         if pattern.is_some_and(|(kind, _)| !(1..=6).contains(&kind)) || (pattern.is_some() && color.is_none()) {
             return Err(EditDocumentError::InvalidRange);
         }
-        self.rework_table_cells(address, false, &|_, _, desired| {
-            let (pattern_type, [pr, pg, pb]) = pattern.map_or((-1, [0, 0, 0]), |(kind, colour)| (i32::from(kind), colour));
-            let solid = color.map(|[r, g, b]| SolidFill {
-                background_color: u32::from_le_bytes([r, g, b, 0]),
-                pattern_color: u32::from_le_bytes([pr, pg, pb, 0]),
-                pattern_type,
-            });
-            desired.fill = Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() };
-        })
+        // Without a pattern Hangul 2024 stores its grey (#999999) as the pattern colour (12-24).
+        let (pattern_type, [pr, pg, pb]) = pattern.map_or((-1, [0x99, 0x99, 0x99]), |(kind, colour)| (i32::from(kind), colour));
+        let solid = color.map(|[r, g, b]| SolidFill {
+            background_color: u32::from_le_bytes([r, g, b, 0]),
+            pattern_color: u32::from_le_bytes([pr, pg, pb, 0]),
+            pattern_type,
+        });
+        self.set_table_own_fill(address, Fill { fill_type: if solid.is_some() { FillType::Solid } else { FillType::None }, solid, ..Fill::default() })
     }
 
-    /// 표/셀 속성's 배경 with 그러데이션: every cell takes the same two-colour gradation.
+    /// The fill of the table's own border fill; none when the table names no border fill.
+    pub(super) fn table_own_fill(&self, address: TableAddress) -> Result<Fill, EditDocumentError> {
+        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
+        Ok(table.border_fill_id.checked_sub(1)
+            .and_then(|id| self.core.document().doc_info.border_fills.get(usize::from(id)))
+            .map_or_else(Fill::default, |border| border.fill.clone()))
+    }
+
+    /// 표/셀 속성's 배경 goes on the table's own border fill, as Hangul 2024's dialog stores it
+    /// (12-24): the cells keep their own fills and lines, and the table's shows behind them.
+    /// False when the table already had it.
+    pub(super) fn set_table_own_fill(&mut self, address: TableAddress, wanted: Fill) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, RecoveryFailed, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        let current = table.border_fill_id.checked_sub(1)
+            .and_then(|id| self.core.document().doc_info.border_fills.get(usize::from(id))).cloned();
+        if current.as_ref().map_or_else(Fill::default, |border| border.fill.clone()) == wanted {
+            return Ok(false);
+        }
+        let document = self.core.document();
+        let section = &document.sections[address.anchor.section];
+        if !raw_section_can_rebuild(section, &copy_section_model(section)) || table.common.locked {
+            return Err(UnsupportedContent);
+        }
+        let mut desired = current.unwrap_or_default();
+        if desired.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(&desired)) {
+            return Err(UnsupportedContent);
+        }
+        desired.raw_data = None;
+        desired.fill = wanted;
+        let mut staged = document.clone();
+        let existing = staged.doc_info.border_fills.iter().position(|fill| {
+            let mut fill = fill.clone();
+            if fill.raw_data.as_ref().is_some_and(|raw| *raw != serialize_border_fill(&fill)) {
+                return false;
+            }
+            fill.raw_data = None;
+            fill == desired
+        });
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                if !doc_info_can_rebuild(document) {
+                    return Err(UnsupportedContent);
+                }
+                staged.doc_info.border_fills.push(desired);
+                staged.doc_info.raw_stream_dirty = true;
+                staged.doc_info.border_fills.len() - 1
+            }
+        };
+        let id = u16::try_from(index + 1).ok().filter(|&id| id < u16::MAX).ok_or(UnsupportedContent)?;
+        let Some(Control::Table(table)) = staged.sections[address.anchor.section].paragraphs.get_mut(address.anchor.paragraph)
+            .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+        else { return Err(InvalidRange) };
+        table.border_fill_id = id;
+        staged.sections[address.anchor.section].raw_stream = None;
+        let texts: Vec<String> = section.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
+        let checkpoint = self.checkpoint().map_err(|_| EditFailed)?;
+        self.core.set_document(staged);
+        // What the dialog reads back must come through both formats unchanged.
+        let reads = |candidate: &EngineDocument| (candidate.table_fill_parts(address).ok(), candidate.table_fill_gradient(address).ok());
+        let made = reads(self);
+        let check = |candidate: &EngineDocument| -> Result<(), EditDocumentError> {
+            let same_text = candidate.core.document().sections.get(address.anchor.section)
+                .is_some_and(|section| section.paragraphs.iter().map(|paragraph| &paragraph.text).eq(texts.iter()));
+            (reads(candidate) == made && same_text).then_some(()).ok_or(EditFailed)
+        };
+        let verified = (|| {
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                check(&EngineDocument::open(&self.encode(format).map_err(|_| EditFailed)?).map_err(|_| EditFailed)?)?;
+            }
+            Ok(())
+        })();
+        if verified.is_err() && self.restore_checkpoint(&checkpoint).is_err() {
+            return Err(RecoveryFailed);
+        }
+        self.discard_checkpoint(&checkpoint).map_err(|_| RecoveryFailed)?;
+        verified.map(|()| true)
+    }
+
+    /// 표/셀 속성's 배경 with 그러데이션: the table takes a two-colour gradation.
     pub(crate) fn set_table_fill_gradient(&mut self, address: TableAddress, gradient: TableGradient) -> Result<bool, EditDocumentError> {
         if !gradient.valid() {
             return Err(EditDocumentError::InvalidRange);
         }
-        self.rework_table_cells(address, false, &|_, _, desired| {
-            desired.fill = Fill { fill_type: FillType::Gradient, gradient: Some(gradient.model()), ..Fill::default() };
-        })
+        self.set_table_own_fill(address, Fill { fill_type: FillType::Gradient, gradient: Some(gradient.model()), ..Fill::default() })
     }
 
     /// The two-colour gradation every cell of a table shares, or `None` when they have none.
     pub(crate) fn table_fill_gradient(&self, address: TableAddress) -> Result<Option<TableGradient>, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
-        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
-        let fills = &self.core.document().doc_info.border_fills;
-        let mut shared = None;
-        for (index, cell) in table.cells.iter().enumerate() {
-            let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
-            let gradient = match (&border.fill.fill_type, &border.fill.gradient) {
-                (FillType::Gradient, Some(model)) if border.fill.solid.is_none() && border.fill.image.is_none() && border.fill.alpha == 0 => {
-                    Some(TableGradient::from_model(model).ok_or(UnsupportedContent)?)
-                }
-                (FillType::Gradient, _) => return Err(UnsupportedContent),
-                _ => None,
-            };
-            if index > 0 && gradient != shared {
-                return Err(UnsupportedContent);
+        let fill = self.table_own_fill(address)?;
+        match (&fill.fill_type, &fill.gradient) {
+            (FillType::Gradient, Some(model)) if fill.solid.is_none() && fill.image.is_none() && fill.alpha == 0 => {
+                Ok(Some(TableGradient::from_model(model).ok_or(UnsupportedContent)?))
             }
-            shared = gradient;
+            (FillType::Gradient, _) => Err(UnsupportedContent),
+            _ => Ok(None),
         }
-        Ok(shared)
     }
 
     /// The one fill colour every cell of a table shares (`None` when no cell has a fill); cells
@@ -256,29 +323,19 @@ impl EngineDocument {
     #[allow(clippy::type_complexity)]
     fn table_fill_parts(&self, address: TableAddress) -> Result<Option<([u8; 3], Option<(u8, [u8; 3])>)>, EditDocumentError> {
         use EditDocumentError::UnsupportedContent;
-        let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
-        let fills = &self.core.document().doc_info.border_fills;
-        let mut shared = None;
-        for (index, cell) in table.cells.iter().enumerate() {
-            let border = cell.border_fill_id.checked_sub(1).and_then(|id| fills.get(usize::from(id))).ok_or(UnsupportedContent)?;
-            let fill = match (&border.fill.fill_type, border.fill.solid) {
-                (FillType::None, None) if border.fill == Fill::default() => None,
-                (FillType::Solid, Some(solid))
-                    if plain_solid(&border.fill, SolidFill { pattern_type: -1, ..solid }) && (-1..=6).contains(&solid.pattern_type) =>
-                {
-                    let [r, g, b, _] = solid.background_color.to_le_bytes();
-                    let [pr, pg, pb, _] = solid.pattern_color.to_le_bytes();
-                    let pattern = (solid.pattern_type >= 1).then_some((solid.pattern_type as u8, [pr, pg, pb]));
-                    Some(([r, g, b], pattern))
-                }
-                _ => return Err(UnsupportedContent),
-            };
-            if index > 0 && fill != shared {
-                return Err(UnsupportedContent);
+        let fill = self.table_own_fill(address)?;
+        match (&fill.fill_type, fill.solid) {
+            (FillType::None, _) => Ok(None),
+            (FillType::Solid, Some(solid))
+                if plain_solid(&fill, SolidFill { pattern_type: -1, ..solid }) && (-1..=6).contains(&solid.pattern_type) =>
+            {
+                let [r, g, b, _] = solid.background_color.to_le_bytes();
+                let [pr, pg, pb, _] = solid.pattern_color.to_le_bytes();
+                let pattern = (solid.pattern_type >= 1).then_some((solid.pattern_type as u8, [pr, pg, pb]));
+                Ok(Some(([r, g, b], pattern)))
             }
-            shared = fill;
+            _ => Err(UnsupportedContent),
         }
-        Ok(shared)
     }
 
     /// Reshapes every cell's border and fill with `shape(row, column, border_fill)`, and with `top`

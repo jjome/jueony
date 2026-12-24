@@ -1051,7 +1051,8 @@ fn read(window: HWND, current: &TableProperties, choices: &Choices) -> Result<Ta
     let cell_spacing = match (current.cell_spacing, spaced) {
         (None, _) => None,
         (Some(_), false) => Some(0),
-        (Some(_), true) => Some(mm_units(&text(window, SPACING)).ok_or(SPACING)?),
+        // Hangul 2024 drops the fraction of a unit here: 2 mm of 셀 간격 is 566 (12-24).
+        (Some(_), true) => Some(crate::ole_property_dialog::hwp_units(&text(window, SPACING), 0, 28_346).and_then(|units| i16::try_from(units).ok()).ok_or(SPACING)?),
     };
     let padding = read_lengths(window, PADDING, current.padding)?;
     let repeat = unsafe { IsDlgButtonChecked(window, i32::from(REPEAT)) } == BST_CHECKED.0;

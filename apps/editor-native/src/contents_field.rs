@@ -51,7 +51,8 @@ impl Contents {
         let styles = self.styles.iter().map(u8::to_string).collect::<Vec<_>>().join(" ");
         let body = format!(
             "ContentsMake:uint:{make} ContentsStyles:wstring:{}:{styles} ContentsLevel:int:{} ContentsAutoTabRight:int:{} ContentsLeader:int:{} ContentsHyperlink:bool:{} ",
-            styles.encode_utf16().count(), self.levels.unwrap_or(3), u8::from(self.auto_tab), self.leader, u8::from(self.link),
+            // Hangul 2024 writes the 개요 수준 counted from 0: its dialog's "3 수준" is stored as 2 (12-24).
+            styles.encode_utf16().count(), self.levels.unwrap_or(3).saturating_sub(1), u8::from(self.auto_tab), self.leader, u8::from(self.link),
         );
         format!("TableOfContents:set:{}:{body} ", body.encode_utf16().count())
     }
@@ -87,7 +88,7 @@ impl Contents {
                 }
             }
         }
-        let level = number("ContentsLevel").map_or(3, |level| level.clamp(1, 10) as u8);
+        let level = number("ContentsLevel").map_or(3, |level| level.clamp(0, 9) as u8 + 1);
         Some(Self {
             levels: (make & OUTLINE != 0).then_some(level), styles: ids, style_names: names, codes: make & CODES != 0,
             objects: [make & TABLES != 0, make & PICTURES != 0, make & EQUATIONS != 0],
@@ -104,7 +105,7 @@ mod tests {
     #[test]
     fn a_command_counts_its_characters_and_reads_back() {
         let made = Contents { levels: Some(5), leader: 3, link: true, ..Default::default() };
-        assert_eq!(made.command(), "TableOfContents:set:140:ContentsMake:uint:17 ContentsStyles:wstring:0: ContentsLevel:int:5 ContentsAutoTabRight:int:0 ContentsLeader:int:3 ContentsHyperlink:bool:1  ");
+        assert_eq!(made.command(), "TableOfContents:set:140:ContentsMake:uint:17 ContentsStyles:wstring:0: ContentsLevel:int:4 ContentsAutoTabRight:int:0 ContentsLeader:int:3 ContentsHyperlink:bool:1  ");
         assert_eq!(Contents::parse(&made.command()), Some(made));
         let styled = Contents { styles: vec![2, 14], codes: true, objects: [true, false, true], auto_tab: true, ..Default::default() };
         assert_eq!(Contents::parse(&styled.command()), Some(styled));

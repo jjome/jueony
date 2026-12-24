@@ -198,7 +198,9 @@ pub(crate) fn kept_or_read(typed: &str, original: i64, minimum: i64, maximum: i6
 /// A typed length in millimetres back to HWP units; `minimum` and `maximum` in HWP units.
 pub(crate) fn hwp_units(text: &str, minimum: i64, maximum: i64) -> Option<i64> {
     let millimetres: f64 = text.trim().trim_end_matches("mm").trim().parse().ok()?;
-    let units = (millimetres * 7200.0 / 25.4).round();
+    // Hangul 2024's 개체 속성 drops the fraction of a unit (12-24): 30 mm is 8503, 60 mm 17007.
+    let exact = millimetres * 7200.0 / 25.4;
+    let units = (exact.abs() + 1e-6).floor().copysign(exact);
     (units.is_finite() && units >= minimum as f64 && units <= maximum as f64).then_some(units as i64)
 }
 

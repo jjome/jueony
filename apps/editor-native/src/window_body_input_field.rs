@@ -547,7 +547,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let at_caret = |kind: u8| matches!(kind, 9..=13);
+        // Hangul 2024 also puts 오른·왼 자리 옮김표 at a bare caret (12-24).
+        let at_caret = |kind: u8| matches!(kind, 9..=13 | 18 | 19);
         if !at_caret(kind) && self.preview.borrow().selected_body_range().is_none() {
             return self.set_notice(hwnd, "교정 부호를 넣을 글자를 먼저 한 문단 안에서 선택하세요.");
         }

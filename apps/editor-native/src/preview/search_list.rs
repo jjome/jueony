@@ -1527,7 +1527,7 @@ impl Preview {
     /// 교정 부호: marks the selected body text with proofreading mark `kind` (0: 뺌표).
     pub(crate) fn insert_proof_mark(&mut self, kind: u8, text: &str) -> Result<(), DocumentError> {
         // Caret marks (9 and up) sit at the caret; the others cover the selection.
-        let range = if matches!(kind, 9..=13) {
+        let range = if matches!(kind, 9..=13) || (matches!(kind, 18 | 19) && self.selected_body_range().is_none()) {
             let (at, _) = self.text_before_caret().ok_or(DocumentError::InvalidRange)?;
             TextRange { paragraph: at.paragraph, bytes: at.byte..at.byte }
         } else {

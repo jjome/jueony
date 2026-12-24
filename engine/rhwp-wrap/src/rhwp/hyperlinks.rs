@@ -541,6 +541,16 @@ fn proof_kind(command: &str) -> Option<(u8, String)> {
         let index = SIGN_NUMBERS.iter().position(|value| *value == number)?;
         return Some((9 + index as u8, text.to_owned()));
     }
+    // 오른·왼 자리 옮김표 as Hangul 2024 writes them (12-24): the distance, then 시작 위치, each
+    // in 1/200 pt (`$RevisionRightMove;600;1000;` is 5 pt 부터 3 pt). The text is "start,distance"
+    // in 1/100 pt.
+    for (kind, stem) in [(18_u8, "$RevisionRightMove;"), (19, "$RevisionLeftMove;")] {
+        let Some(rest) = command.strip_prefix(stem) else { continue };
+        let mut parts = rest.trim_end_matches(';').split(';').map(|value| value.parse::<u32>().ok());
+        if let (Some(Some(distance)), Some(Some(start)), None) = (parts.next(), parts.next(), parts.next()) {
+            return Some((kind, format!("{},{}", start / 2, distance / 2)));
+        }
+    }
     PROOF_MARKS.iter().chain(&MORE_MARKS).position(|(stem, _, _)| {
         command.strip_prefix(stem).is_some_and(|rest| rest == ";" || rest.starts_with('?'))
     }).map(|index| {
@@ -570,7 +580,13 @@ impl EngineDocument {
             None => {
                 let index = if kind >= 14 { usize::from(kind) - 5 } else { usize::from(kind) };
                 let (stem, raw_type, code) = *PROOF_MARKS.iter().chain(&MORE_MARKS).nth(index).ok_or(EditDocumentError::InvalidRange)?;
-                let command = if wording { format!("{stem}?{text};") } else { format!("{stem};") };
+                let moved = matches!(kind, 18 | 19).then(|| text.split_once(',')).flatten()
+                    .and_then(|(start, distance)| Some((start.parse::<u32>().ok()?, distance.parse::<u32>().ok()?)));
+                let command = match moved {
+                    Some((start, distance)) => format!("{stem};{};{};", distance * 2, start * 2),
+                    None if wording => format!("{stem}?{text};"),
+                    None => format!("{stem};"),
+                };
                 (command, raw_type, code)
             }
         };
@@ -581,7 +597,8 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidRange);
         };
         // A caret mark sits at one point; the others cover text.
-        if (sign.is_some() && start != end) || (sign.is_none() && start >= end) {
+        // 오른·왼 자리 옮김표 go either way, as in Hangul.
+        if (sign.is_some() && start != end) || (sign.is_none() && (start > end || (start == end && !matches!(kind, 18 | 19)))) {
             return Err(EditDocumentError::InvalidRange);
         }
         let before: Vec<u32> = super::control_codes::field_ids(&self.core, target).into_iter().flatten().collect();
@@ -593,7 +610,7 @@ impl EngineDocument {
         self.atomic_edit(|core| {
             // The core makes the field through its link command (or, for a point, its empty
             // 누름틀); the new field is then given the proofreading mark's identity.
-            if sign.is_some() {
+            if start == end {
                 core.insert_click_here_field_at(target.section, target.paragraph, start, "", "", "", true)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             } else {
@@ -617,7 +634,7 @@ impl EngineDocument {
             // Hangul 2024 writes the mark's code as the field's fieldid too (12-23).
             field.instance_id = Some(u32::from_be_bytes(*code));
             // Hangul sets the dirty bit (0x8000) on marks over text and nothing on caret marks.
-            field.properties = if sign.is_some() { 0 } else { 0x8000 };
+            field.properties = if start == end { 0 } else { 0x8000 };
             field.memo_index = number.try_into().map_err(|_| EditDocumentError::EditFailed)?;
             // Hangul gives these fields large instance-like IDs.
             field.field_id = 0x4B70_0000 + field.memo_index;

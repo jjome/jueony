@@ -104,7 +104,8 @@ fn state(window: HWND) -> Option<&'static State> {
 }
 
 fn available(kind: Option<u8>, selection: bool) -> bool {
-    kind.is_some_and(|kind| !matches!(kind, 9..=13) == selection)
+    // 오른·왼 자리 옮김표 go at a bare caret too, as in Hangul 2024 (12-24).
+    kind.is_some_and(|kind| matches!(kind, 18 | 19) || !matches!(kind, 9..=13) == selection)
 }
 
 fn chosen(window: HWND) -> Option<u8> {
@@ -166,6 +167,13 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             .or_else(|| MARKS.iter().find_map(|(_, kind)| kind.filter(|kind| available(Some(*kind), state.selection))));
         if let Some(index) = start.and_then(|kind| MARKS.iter().position(|(_, other)| *other == Some(kind))) {
             let _ = unsafe { CheckRadioButton(window, i32::from(FIRST), i32::from(LAST), i32::from(FIRST + index as u16)) };
+        }
+        // Hangul 2024 starts 시작 위치 at 0.0 pt and the distance at 10.0 pt (12-24).
+        for (id, value) in [(3140_u16, "0.0"), (3141, "10.0"), (3142, "0.0"), (3143, "10.0")] {
+            let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW(window, i32::from(id), windows::core::PCWSTR(wide.as_ptr()))
+            };
         }
         refresh(window);
         return 1;

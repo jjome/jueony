@@ -209,7 +209,9 @@ impl Spot {
             return self.section < from.section;
         }
         if self.path == from.path {
-            return (self.paragraph, self.byte) < (from.paragraph, from.byte);
+            // A target at the very place of the reference stands in front of it: Hangul 2024 shows 위
+            // for a reference put right behind a footnote's mark (12-24).
+            return (self.paragraph, self.byte) <= (from.paragraph, from.byte);
         }
         self.paragraph < from.paragraph
     }

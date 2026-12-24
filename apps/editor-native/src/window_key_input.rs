@@ -457,7 +457,12 @@ impl WindowState {
             }
             return true;
         }
-        if let Some(end) = body_selection_edge_key(key, shift) {
+        // Ctrl+Shift+PageUp/PageDown select to the document's start or end, as Ctrl+Shift+Home/End do (Hangul 2024, 12-25).
+        let page_edge = {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_MENU, VK_NEXT, VK_PRIOR};
+            (control && shift && !pressed(VK_MENU.0) && (key == VK_PRIOR.0 || key == VK_NEXT.0)).then_some(key == VK_NEXT.0)
+        };
+        if let Some(end) = body_selection_edge_key(key, shift).or(page_edge) {
             if !self.tsf_is_composing() && self.paint_error.get().is_none() {
                 let mut reveal = None;
                 self.run_edit_key(hwnd, |preview| {

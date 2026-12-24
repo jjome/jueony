@@ -299,6 +299,21 @@ impl Preview {
         Some(destination)
     }
 
+    /// Alt+Shift+Home/End: selects from the caret to its paragraph's start or end (Hangul 2024 MoveSelParaBegin/End, 12-25).
+    pub(crate) fn extend_body_paragraph_edge(&mut self, end: bool) -> Option<BodyCaretRect> {
+        if !self.allows_body_word_extension() || self.has_ordered_object_selection() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        let byte = if end { self.editor.paragraph(self.version, paragraph).ok()?.len() } else { 0 };
+        let target = TextPosition { paragraph, byte };
+        let destination = self.editor.caret_rect(self.version, target).ok()?;
+        let anchor = self.selection.anchor().unwrap_or(self.caret);
+        self.set_body_selection(target, anchor, true)?;
+        self.clear_wrapped_line_end();
+        Some(destination)
+    }
+
     pub(super) fn adjacent_editable_body_paragraph(&self, down: bool) -> Option<Paragraph> {
         let current = self.caret.paragraph;
         let index = if down { current.index.checked_add(1)? } else { current.index.checked_sub(1)? };

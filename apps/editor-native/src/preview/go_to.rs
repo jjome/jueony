@@ -1891,6 +1891,26 @@ mod tests {
         assert_eq!(text(&preview, 0), "가나다 가나다 Xsecond");
     }
 
+    /// Hangul 2024 (12-25): Alt+Shift+End blocks from the caret to the paragraph's end and
+    /// Alt+Shift+Home to its start; typing replaces just that part.
+    #[test]
+    fn alt_shift_home_and_end_block_to_the_paragraph_edges() {
+        let text = |preview: &Preview, index| preview.editor.paragraph(preview.version, Paragraph { section: 0, index }).unwrap().to_owned();
+        let mut preview = three_paragraphs();
+        let inside = at(0, "가나다 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_paragraph_edge(true).is_some());
+        assert_eq!((preview.selection.anchor(), preview.caret), (Some(inside), at(0, "가나다 라마바".len())));
+        assert!(preview.committed_unit(u16::from(b'X')));
+        assert_eq!((text(&preview, 0), text(&preview, 1)), ("가나다 X".to_owned(), "사아자 차카타".to_owned()));
+        let inside = at(1, "사아자 ".len());
+        assert!(preview.go_to_body_position(inside).is_ok());
+        assert!(preview.extend_body_paragraph_edge(false).is_some());
+        assert_eq!((preview.selection.anchor(), preview.caret), (Some(inside), at(1, 0)));
+        assert!(preview.committed_unit(u16::from(b'Y')));
+        assert_eq!((text(&preview, 0), text(&preview, 1)), ("가나다 X".to_owned(), "Y차카타".to_owned()));
+    }
+
     #[test]
     fn alt_y_deletes_to_the_line_end_and_typing_replaces_a_select_all() {
         let mut preview = three_paragraphs();

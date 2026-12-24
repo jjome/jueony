@@ -583,6 +583,12 @@ impl EngineDocument {
                 let moved = matches!(kind, 18 | 19).then(|| text.split_once(',')).flatten()
                     .and_then(|(start, distance)| Some((start.parse::<u32>().ok()?, distance.parse::<u32>().ok()?)));
                 let command = match moved {
+                    // 자료 연결 holds a link command, as Hangul 2024 writes it (12-24): the address (with
+                    // http:// put in front of a bare one) and what was typed as its 표시할 문자열.
+                    _ if kind == 20 => {
+                        let target = if text.contains("://") || text.starts_with("mailto:") { text.to_owned() } else { format!("http://{text}") };
+                        LinkCommand { target, tooltip: Some(text.to_owned()), category: 1, target_type: 0, open: 0 }.encode()
+                    }
                     Some((start, distance)) => format!("{stem};{};{};", distance * 2, start * 2),
                     None if wording => format!("{stem}?{text};"),
                     None => format!("{stem};"),
@@ -654,7 +660,10 @@ impl EngineDocument {
         let byte = |scalar: usize| paragraph.text.char_indices().map(|(at, _)| at).chain(std::iter::once(paragraph.text.len())).nth(scalar);
         paragraph.field_ranges.iter().filter_map(|range| {
             let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
-            let (kind, text) = proof_kind(&field.command)?;
+            // 자료 연결 as Hangul writes it is known by its field code; its command is a link command.
+            let (kind, text) = proof_kind(&field.command).or_else(|| {
+                (field.ctrl_id == u32::from_be_bytes(*b"%%*h")).then(|| LinkCommand::parse(&field.command)).flatten().map(|link| (20, link.target))
+            })?;
             Some((byte(range.start_char_idx)?..byte(range.end_char_idx)?, kind, text))
         }).collect()
     }

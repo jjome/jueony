@@ -206,6 +206,17 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             if needs_text(kind) && wording.is_empty() {
                 return 1;
             }
+            // 부호 넣음표 takes a full stop or a comma only, as Hangul 2024 says in these words (12-24).
+            if kind == 11 && !matches!(wording.as_str(), "." | ",") {
+                let wide: Vec<u16> = "부호 넣음표는 마침표(.)와 쉼표(,)만 넣을 수 있습니다.".encode_utf16().chain([0]).collect();
+                unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                        Some(window), windows::core::PCWSTR(wide.as_ptr()), windows::core::w!("교정 부호"),
+                        windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING,
+                    )
+                };
+                return 1;
+            }
             *state.result.borrow_mut() = Some((kind, if needs_text(kind) { wording } else { String::new() }));
             let _ = unsafe { EndDialog(window, INSERT as isize) };
         }

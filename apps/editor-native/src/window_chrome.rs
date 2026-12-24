@@ -1169,9 +1169,9 @@ impl WindowState {
             LIST_BULLET_TOGGLE => self.toggle_paragraph_list(owner, crate::preview::BodyList::Bullet),
             LIST_TRACK_DISPLAY => self.open_track_display(owner),
             LIST_OUTLINE_SHAPE => {
-                use crate::outline_number_dialog::{engine_levels, scheme_of, show};
+                use crate::outline_number_dialog::{hangul_scheme, scheme_of, show};
                 let current = self.preview.borrow().outline_scheme().ok().and_then(|levels| scheme_of(&levels));
-                if let Some(levels) = show(owner, current).and_then(engine_levels) {
+                if let Some(levels) = show(owner, current).and_then(hangul_scheme) {
                     let changed = self.preview.borrow_mut().set_outline_scheme(&levels);
                     match changed {
                         Ok(true) => {

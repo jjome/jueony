@@ -80,6 +80,7 @@ mod style_set;
 pub use style_set::StyleSetEntry;
 mod list_definition;
 pub use list_definition::{NewList, NumberingSpec, NUMBER_FORMAT_COUNT};
+pub use outline_scheme::OutlineScheme;
 mod story_object;
 pub use story_object::StoryObject;
 mod notes;

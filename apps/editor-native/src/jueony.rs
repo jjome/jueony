@@ -5087,7 +5087,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Gives the outline levels new marks, as one undoable edit.
-    pub fn set_outline_scheme(&mut self, version: DocumentVersion, levels: &[(&str, u8); 7]) -> Result<DocumentVersion, DocumentError> {
+    pub fn set_outline_scheme(&mut self, version: DocumentVersion, levels: &crate::text_format::OutlineScheme<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_outline_scheme(version, levels)
     }
 

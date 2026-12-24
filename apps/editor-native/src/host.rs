@@ -4576,7 +4576,7 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     pub(crate) fn set_outline_scheme(
-        &mut self, version: DocumentVersion, levels: &[(&str, u8); 7],
+        &mut self, version: DocumentVersion, levels: &crate::text_format::OutlineScheme<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_outline_scheme(document, version, levels)

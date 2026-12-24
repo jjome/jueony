@@ -73,7 +73,7 @@ pub use rhwp::{ReadingBlock, ReadingCell, ReadingContent, ReadingInline, Reading
 pub use rhwp::{MAIL_MERGE_ADDRESS_FIELDS, mail_merge_address_command};
 /// 글자 바꾸기 over selected characters: the same count back, one for one.
 pub use rhwp::convert_characters;
-pub use rhwp::{CharacterChange, CharacterLook, FormatTarget, NewList, NumberingSpec, ParagraphChange, ParagraphHead, ParagraphLook, StoryObject, StyleSetEntry, NUMBER_FORMAT_COUNT};
+pub use rhwp::{CharacterChange, CharacterLook, FormatTarget, NewList, NumberingSpec, OutlineScheme, ParagraphChange, ParagraphHead, ParagraphLook, StoryObject, StyleSetEntry, NUMBER_FORMAT_COUNT};
 pub use rhwp::header_footer_view::TwoParagraphHeaderFooter;
 pub use rhwp::story_evidence::{ParagraphRecordIdentity, StoryFormatEvidence};
 
@@ -7238,8 +7238,8 @@ impl Document {
     }
 
     /// Gives the outline levels new marks; `false` when they already are these.
-    pub fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, EditDocumentError> {
-        self.inner.set_outline_scheme(levels)
+    pub fn set_outline_scheme(&mut self, scheme: &OutlineScheme<'_>) -> Result<bool, EditDocumentError> {
+        self.inner.set_outline_scheme(scheme)
     }
 
     /// Draws a thin solid 구분선 between the section's columns, or removes it.

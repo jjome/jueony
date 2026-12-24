@@ -5093,7 +5093,7 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn set_outline_scheme(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, levels: &[(&str, u8); 7],
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, levels: &crate::text_format::OutlineScheme<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);

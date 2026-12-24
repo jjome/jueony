@@ -55,6 +55,34 @@ const ENGINE_LEVELS: [Option<[(&str, u8); 7]>; 12] = [
     Some([("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0), ("", 0)]),
 ];
 
+/// What Hangul 2024 stores beyond the seven laid-out levels of each scheme (read from its dialog,
+/// 12-24): levels 8 to 10, 자동 내어 쓰기 and each level's 본문과의 거리 in percent.
+const HANGUL_EXTRAS: [([(&str, u8); 3], bool, [u8; 10]); 12] = [
+    ([("^8", 9), ("", 10), ("", 3)], true, [50; 10]),
+    ([("^8", 9), ("", 0), ("", 0)], false, [50; 10]),
+    ([("^8", 7), ("", 0), ("", 0)], true, [50; 10]),
+    ([("^8", 9), ("", 0), ("", 0)], true, [50; 10]),
+    ([("", 0), ("", 0), ("", 0)], true, [50; 10]),
+    ([("^1.^2.^3.^4.^5.^6.^7.^8.", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9.", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9.^:.", 0)], true, [50; 10]),
+    ([("^1.^2.^3.^4.^5.^6.^7.^8", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9.^:", 0)], true, [50; 10]),
+    ([("", 0), ("", 0), ("", 0)], true, [50; 10]),
+    ([("", 0), ("", 0), ("", 0)], true, [50; 10]),
+    ([("", 0), ("", 0), ("", 0)], true, [50; 10]),
+    ([("", 0), ("", 0), ("", 0)], true, [50, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ([("", 0), ("", 0), ("", 0)], true, [0; 10]),
+];
+
+/// Scheme `index` whole, as Hangul stores it.
+pub(crate) fn hangul_scheme(index: usize) -> Option<jueony_editor_native::text_format::OutlineScheme<'static>> {
+    let seven = engine_levels(index)?;
+    let (tail, auto_indent, text_offsets) = *HANGUL_EXTRAS.get(index)?;
+    Some(jueony_editor_native::text_format::OutlineScheme {
+        levels: std::array::from_fn(|level| if level < 7 { seven[level] } else { tail[level - 7] }),
+        auto_indent,
+        text_offsets,
+    })
+}
+
 /// The marks of scheme `index` for the engine, when it can number them.
 pub(crate) fn engine_levels(index: usize) -> Option<[(&'static str, u8); 7]> {
     ENGINE_LEVELS.get(index).copied().flatten()

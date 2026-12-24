@@ -2786,8 +2786,9 @@ impl DocumentEngine for RhwpWrap {
         document.outline_scheme().map_err(edit_error)
     }
 
-    fn set_outline_scheme(&self, document: &mut Document, levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
-        document.set_outline_scheme(levels).map_err(edit_error)
+    fn set_outline_scheme(&self, document: &mut Document, levels: &crate::text_format::OutlineScheme<'_>) -> Result<bool, DocumentError> {
+        let scheme = rhwp_wrap::OutlineScheme { levels: levels.levels, auto_indent: levels.auto_indent, text_offsets: levels.text_offsets };
+        document.set_outline_scheme(&scheme).map_err(edit_error)
     }
 
     fn section_column_separator(&self, document: &Document, section: usize) -> Result<Option<(u8, u8, u32)>, DocumentError> {

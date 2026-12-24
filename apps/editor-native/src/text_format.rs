@@ -90,6 +90,15 @@ impl NumberingSpec {
     }
 }
 
+/// 개요 번호 모양 as Hangul 2024 stores one: ten levels' text and number kind, 자동 내어 쓰기 and each
+/// level's 본문과의 거리 in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutlineScheme<'a> {
+    pub levels: [(&'a str, u8); 10],
+    pub auto_indent: bool,
+    pub text_offsets: [u8; 10],
+}
+
 /// A list the document does not have yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewList {

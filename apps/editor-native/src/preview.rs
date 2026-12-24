@@ -1697,7 +1697,7 @@ impl Preview {
     }
 
     /// Gives the outline levels new marks; returns whether anything changed.
-    pub(crate) fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
+    pub(crate) fn set_outline_scheme(&mut self, levels: &jueony_editor_native::text_format::OutlineScheme<'_>) -> Result<bool, DocumentError> {
         let (version, _) = self.body_insertion()?;
         let updated = self.editor.set_outline_scheme(version, levels)?;
         if updated != version {

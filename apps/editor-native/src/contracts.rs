@@ -3253,7 +3253,7 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn set_outline_scheme(&self, _document: &mut Self::Document, _levels: &[(&str, u8); 7]) -> Result<bool, DocumentError> {
+    fn set_outline_scheme(&self, _document: &mut Self::Document, _levels: &crate::text_format::OutlineScheme<'_>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

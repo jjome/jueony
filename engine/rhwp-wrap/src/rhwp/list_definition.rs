@@ -9,7 +9,7 @@ use super::*;
 /// The number kinds a level can have, by HWP code (표 41: 1 ① I i A a Ⓐ ⓐ 가 ㉮ ㄱ ㉠ 일 一 ㊀).
 pub const NUMBER_FORMAT_COUNT: u8 = 15;
 
-const FORMAT_NAMES: [&str; NUMBER_FORMAT_COUNT as usize] = [
+pub(super) const FORMAT_NAMES: [&str; NUMBER_FORMAT_COUNT as usize] = [
     "DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL", "LATIN_SMALL", "CIRCLED_LATIN_CAPITAL",
     "CIRCLED_LATIN_SMALL", "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE", "HANGUL_JAMO", "CIRCLED_HANGUL_JAMO",
     "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH",

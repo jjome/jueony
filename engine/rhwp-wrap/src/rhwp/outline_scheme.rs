@@ -4,6 +4,41 @@ use super::preservation::doc_info_can_rebuild;
 use super::EngineDocument;
 use crate::{DocumentFormat, EditDocumentError};
 
+/// 개요 번호 모양 as Hangul 2024 stores one (12-24): ten levels' text and number kind, 자동 내어 쓰기
+/// for every level and each level's 본문과의 거리 in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutlineScheme<'a> {
+    pub levels: [(&'a str, u8); 10],
+    pub auto_indent: bool,
+    pub text_offsets: [u8; 10],
+}
+
+impl<'a> OutlineScheme<'a> {
+    /// Seven levels from 1, the last three blank, with Hangul's usual 자동 내어 쓰기 and distance.
+    pub fn of_seven(levels: [(&'a str, u8); 7]) -> Self {
+        Self { levels: std::array::from_fn(|level| levels.get(level).copied().unwrap_or(("", 0))), auto_indent: true, text_offsets: [50; 10] }
+    }
+
+    /// The ten levels as the engine's extension for both formats.
+    fn heads_xml(&self) -> String {
+        (0..10).map(|level| {
+            let (text, code) = self.levels[level];
+            let checkable = u8::from(code % 2 == 1);
+            let attributes = format!(
+                "start=\"1\" level=\"{}\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"{}\" widthAdjust=\"0\" \
+                 textOffsetType=\"PERCENT\" textOffset=\"{}\" numFormat=\"{}\" charPrIDRef=\"4294967295\" checkable=\"{checkable}\"",
+                level + 1, u8::from(self.auto_indent), self.text_offsets[level], super::list_definition::FORMAT_NAMES[usize::from(code)],
+            );
+            if text.is_empty() {
+                format!("<hh:paraHead {attributes}/>")
+            } else {
+                let text = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                format!("<hh:paraHead {attributes}>{text}</hh:paraHead>")
+            }
+        }).collect()
+    }
+}
+
 /// The number format codes the engine lays out; any other code would be drawn as digits.
 const LAID_OUT_FORMATS: [u8; 10] = [0, 1, 2, 3, 4, 5, 8, 10, 12, 13];
 
@@ -30,12 +65,13 @@ impl EngineDocument {
 
     /// Gives every outline level a new mark and lays the document out again. The change is
     /// kept only when the document still saves in its own format with the same marks.
-    pub(crate) fn set_outline_scheme(&mut self, levels: &[(&str, u8); 7]) -> Result<bool, EditDocumentError> {
+    pub(crate) fn set_outline_scheme(&mut self, scheme: &OutlineScheme<'_>) -> Result<bool, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
-        if levels.iter().any(|(format, code)| {
-            format.chars().count() > 500 || format.chars().any(char::is_control)
-                || !LAID_OUT_FORMATS.contains(code)
-        }) {
+        let levels: [(&str, u8); 7] = std::array::from_fn(|level| scheme.levels[level]);
+        // Levels 8 to 10 are stored but not laid out by the engine, so any of Hangul's kinds goes there.
+        if scheme.levels.iter().any(|(format, code)| {
+            format.chars().count() > 500 || format.chars().any(char::is_control) || *code >= super::list_definition::NUMBER_FORMAT_COUNT
+        }) || scheme.text_offsets.iter().any(|offset| *offset > 100) || levels.iter().any(|(_, code)| !LAID_OUT_FORMATS.contains(code)) {
             return Err(EditDocumentError::InvalidRange);
         }
         let document = self.core.document();
@@ -43,10 +79,15 @@ impl EngineDocument {
         if !doc_info_can_rebuild(document) || document.layout_profile().hwp3_native_layout() {
             return Err(unsupported);
         }
+        // Documents before 5.1 have no room for levels 8 to 10.
+        let extension = self.stores_extended_numbering_levels().then(|| scheme.heads_xml());
+        let indent_bit = u32::from(scheme.auto_indent) << 3;
+        let offsets = scheme.text_offsets;
         let current = &document.doc_info.numberings[index];
         if levels.iter().enumerate().all(|(level, (format, code))| {
             current.level_formats[level] == *format && current.heads[level].number_format == *code
-        }) {
+                && current.heads[level].attr & (1 << 3) == indent_bit && current.heads[level].text_distance == i16::from(offsets[level])
+        }) && (extension.is_none() || current.raw_para_heads == extension) {
             return Ok(false);
         }
         let wanted: [(String, u8); 7] = std::array::from_fn(|level| (levels[level].0.to_owned(), levels[level].1));
@@ -59,11 +100,13 @@ impl EngineDocument {
                 for (level, (text, code)) in wanted.iter().enumerate() {
                     definition.level_formats[level] = text.clone();
                     definition.heads[level].number_format = *code;
-                    definition.heads[level].attr = (definition.heads[level].attr & !(0x0f << 5)) | (u32::from(*code) << 5);
+                    definition.heads[level].attr = (definition.heads[level].attr & !((0x0f << 5) | (1 << 3))) | (u32::from(*code) << 5) | indent_bit;
+                    definition.heads[level].text_distance = i16::from(offsets[level]);
                 }
                 definition.raw_data = None;
-                definition.raw_para_heads = None;
-                definition.raw_para_heads_namespaces = None;
+                definition.raw_para_heads_namespaces = extension.is_some()
+                    .then(|| vec![("hh".to_owned(), "http://www.hancom.co.kr/hwpml/2011/head".to_owned())]);
+                definition.raw_para_heads = extension;
                 resources.raw_stream_dirty = true;
             }
             // An empty section request resolves the styles again and lays every page out.
@@ -89,6 +132,7 @@ impl EngineDocument {
 
 #[cfg(test)]
 mod tests {
+    use super::OutlineScheme;
     use crate::{DocumentFormat, EditDocumentError, NewDocument, new_document, open_document};
 
     const ROMAN: [(&str, u8); 7] = [("^1.", 2), ("^2.", 4), ("^3.", 0), ("^4)", 5), ("(^5)", 0), ("(^6)", 5), ("^7", 1)];
@@ -99,14 +143,37 @@ mod tests {
             let seed = new_document(NewDocument::default()).unwrap();
             let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
             let before = document.outline_scheme().unwrap();
-            assert_eq!(document.set_outline_scheme(&ROMAN), Ok(true), "{format:?}");
-            assert_eq!(document.set_outline_scheme(&ROMAN), Ok(false), "{format:?}");
+            assert_eq!(document.set_outline_scheme(&OutlineScheme::of_seven(ROMAN)), Ok(true), "{format:?}");
+            assert_eq!(document.set_outline_scheme(&OutlineScheme::of_seven(ROMAN)), Ok(false), "{format:?}");
             let reopened = open_document(&document.encode(format).unwrap()).unwrap();
             let kept = reopened.outline_scheme().unwrap();
             assert_ne!(kept, before);
             for (level, (text, code)) in ROMAN.iter().enumerate() {
                 assert_eq!((kept[level].0.as_str(), kept[level].1), (*text, *code), "{format:?} level {level}");
             }
+        }
+    }
+
+    /// Hangul 2024's 공문서 scheme, as its own dialog stores it (12-24): ten levels, no 자동 내어 쓰기.
+    #[test]
+    fn a_whole_scheme_is_stored_as_hangul_stores_it() {
+        let hangul = r#"<hh:paraHead start="1" level="1" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">^1.</hh:paraHead><hh:paraHead start="1" level="2" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">^2.</hh:paraHead><hh:paraHead start="1" level="3" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">^3)</hh:paraHead><hh:paraHead start="1" level="4" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">^4)</hh:paraHead><hh:paraHead start="1" level="5" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">(^5)</hh:paraHead><hh:paraHead start="1" level="6" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">(^6)</hh:paraHead><hh:paraHead start="1" level="7" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="CIRCLED_DIGIT" charPrIDRef="4294967295" checkable="1">^7</hh:paraHead><hh:paraHead start="1" level="8" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="CIRCLED_HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="1">^8</hh:paraHead><hh:paraHead start="1" level="9" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/><hh:paraHead start="1" level="10" align="LEFT" useInstWidth="1" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/>"#;
+        let scheme = OutlineScheme {
+            levels: [("^1.", 0), ("^2.", 8), ("^3)", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1), ("^8", 9), ("", 0), ("", 0)],
+            auto_indent: false,
+            text_offsets: [50; 10],
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let seed = new_document(NewDocument::default()).unwrap();
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(document.set_outline_scheme(&scheme), Ok(true), "{format:?}");
+            assert_eq!(document.set_outline_scheme(&scheme), Ok(false), "{format:?}");
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let kept = &reopened.inner.core.document().doc_info.numberings[0];
+            // Read back from HWP, an empty level is spelled with a closing tag.
+            let stored = kept.raw_para_heads.as_deref().map(|heads| heads.replace("></hh:paraHead>", "/>"));
+            assert_eq!(stored.as_deref(), Some(hangul), "{format:?}");
+            assert!(kept.heads.iter().all(|head| head.attr & (1 << 3) == 0), "{format:?}");
         }
     }
 
@@ -120,7 +187,7 @@ mod tests {
             for levels in [bullets, chapters, none] {
                 let seed = new_document(NewDocument::default()).unwrap();
                 let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
-                assert_eq!(document.set_outline_scheme(&levels), Ok(true), "{format:?} {levels:?}");
+                assert_eq!(document.set_outline_scheme(&OutlineScheme::of_seven(levels)), Ok(true), "{format:?} {levels:?}");
                 let kept = open_document(&document.encode(format).unwrap()).unwrap().outline_scheme().unwrap();
                 for (level, (text, code)) in levels.iter().enumerate() {
                     assert_eq!((kept[level].0.as_str(), kept[level].1), (*text, *code), "{format:?} level {level}");
@@ -138,7 +205,7 @@ mod tests {
         let mut unknown = ROMAN;
         unknown[0].1 = 7;
         for levels in [empty, unknown] {
-            assert_eq!(document.set_outline_scheme(&levels), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.set_outline_scheme(&OutlineScheme::of_seven(levels)), Err(EditDocumentError::InvalidRange));
         }
         assert_eq!(document.outline_scheme().unwrap(), before);
     }

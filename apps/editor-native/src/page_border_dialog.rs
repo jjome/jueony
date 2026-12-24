@@ -907,7 +907,8 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         hd::fill_combo(window, PICTURE_EFFECT, &PICTURE_EFFECTS, 0);
         hd::fill_combo(window, AREA, &AREAS, 0);
         let names: Vec<&str> = scopes(state.sections).iter().map(|(name, _)| *name).collect();
-        let document = names.iter().position(|name| *name == "문서 전체").unwrap_or(0);
+        // Hangul 2024 starts at the first entry: 현재 구역 in a document of several sections, else 문서 전체 (12-24).
+        let document = 0;
         hd::fill_combo(window, B_SCOPE, &names, document);
         hd::fill_combo(window, F_SCOPE, &names, document);
         tick(window, AT_ONCE, true);

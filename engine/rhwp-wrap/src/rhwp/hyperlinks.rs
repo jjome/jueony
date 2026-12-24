@@ -502,6 +502,9 @@ pub(crate) const MORE_MARKS: [(&str, &str, &[u8; 4]); 7] = [
     ("$RevisionHyperlink", "PROOFREADING_MARKS_HYPERLINK", b"%%*h"), // 20 자료 연결
 ];
 
+/// The field type Hangul 2024 gives a 메모 고침표.
+const MEMO_MARK_TYPE: &str = "PROOFREADING_MARKS_CHANGE";
+
 /// Whether the mark of `kind` carries wording (or numbers, or an address).
 fn mark_has_text(kind: u8) -> bool {
     matches!(kind, 1 | 10 | 11 | 14 | 16..=20)
@@ -563,7 +566,43 @@ impl EngineDocument {
     /// 교정 부호: marks a run of body text with proofreading mark `kind` (see `PROOF_MARKS`),
     /// or places caret mark `kind` 9 to 13 (see `SIGN_NUMBERS`) at an empty `range`. `text` is
     /// the wording of 고침표, 넣음표 and 부호 넣음표. The text stays; the mark is a field.
+    /// 메모 고침표 as Hangul 2024 stores it (12-24): a memo over the text whose field is named
+    /// PROOFREADING_MARKS_CHANGE, with the code `%%mr` as its fieldid. `text` is the author, a unit
+    /// separator and the memo's wording. Saved to HWP it is an ordinary memo: how Hangul writes the
+    /// mark there has not been measured.
+    fn insert_memo_mark(&mut self, range: TextRange, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        let (author, wording) = text.split_once('\u{1F}').ok_or(EditDocumentError::InvalidRange)?;
+        let refused = |text: &str| text.is_empty() || text.chars().any(char::is_control);
+        if refused(author) || refused(wording) || wording.encode_utf16().count() > 4000 || range.bytes.is_empty() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let target = range.paragraph;
+        typable_paragraph(&self.core, target, &range.bytes)?;
+        let before: Vec<u32> = super::control_codes::field_ids(&self.core, target).into_iter().flatten().collect();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64 / 100);
+        self.edit_annotation(&crate::AnnotationEdit::InsertMemo {
+            paragraph: crate::CommentParagraph::Body(target), bytes: range.bytes.clone(), last: None, word: false,
+            text: wording.to_owned(), author: author.to_owned(), created: now + 116_444_736_000_000_000,
+        })?;
+        self.atomic_edit(|core| {
+            let paragraph = core.document_mut().sections.get_mut(target.section)
+                .and_then(|section| section.paragraphs.get_mut(target.paragraph))
+                .ok_or(EditDocumentError::EditFailed)?;
+            let field = paragraph.controls.iter_mut().find_map(|control| match control {
+                Control::Field(field) if field.field_type == FieldType::Memo && !before.contains(&field.field_id) => Some(field),
+                _ => None,
+            }).ok_or(EditDocumentError::EditFailed)?;
+            field.raw_type = Some(MEMO_MARK_TYPE.to_owned());
+            field.instance_id = Some(u32::from_be_bytes(*b"%%mr"));
+            Ok(())
+        })?;
+        Ok(AppliedEdit { changed: true, affected_from: target, insertion_end: None })
+    }
+
     pub(super) fn insert_proof_mark(&mut self, range: TextRange, kind: u8, text: &str) -> Result<AppliedEdit, EditDocumentError> {
+        if kind == 14 && text.contains('\u{1F}') {
+            return self.insert_memo_mark(range, text);
+        }
         let sign = mark_at_caret(kind).then(|| usize::from(kind - 9));
         let wording = mark_has_text(kind);
         // An address may hold a question mark; the command ends at its last semicolon.
@@ -665,7 +704,10 @@ impl EngineDocument {
         paragraph.field_ranges.iter().filter_map(|range| {
             let Some(Control::Field(field)) = paragraph.controls.get(range.control_idx) else { return None };
             // 자료 연결 as Hangul writes it is known by its field code; its command is a link command.
-            let (kind, text) = proof_kind(&field.command).or_else(|| {
+            let memo_mark = || (field.field_type == FieldType::Memo && field.raw_type.as_deref() == Some(MEMO_MARK_TYPE)).then(|| {
+                (14, field.memo_paragraphs.iter().map(|paragraph| paragraph.text.as_str()).collect::<Vec<_>>().join("\n"))
+            });
+            let (kind, text) = proof_kind(&field.command).or_else(memo_mark).or_else(|| {
                 (field.ctrl_id == u32::from_be_bytes(*b"%%*h")).then(|| LinkCommand::parse(&field.command)).flatten().map(|link| (20, link.target))
             })?;
             Some((byte(range.start_char_idx)?..byte(range.end_char_idx)?, kind, text))

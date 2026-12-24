@@ -1552,6 +1552,14 @@ impl Preview {
         };
         let version = self.text_snapshot()?.version;
         let caret = TextPosition { paragraph: range.paragraph, byte: range.bytes.end };
+        // 메모 고침표 is a memo in Hangul 2024: it carries its writer's name in front of the wording.
+        let memo_text;
+        let text = if kind == 14 {
+            memo_text = format!("{}\u{1F}{text}", crate::phrases::user_name());
+            memo_text.as_str()
+        } else {
+            text
+        };
         let updated = self.editor.insert_proof_mark(version, range, kind, text)?;
         self.cancel_pending_input();
         self.apply_edit(Ok(EditReceipt { version: updated, caret }));

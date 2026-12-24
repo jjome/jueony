@@ -8200,3 +8200,18 @@ index 4aedada..35dd092 100644
      end_tag(w, "hp:shapeComment")
  }
  
+diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
+index 081f655..09f898d 100644
+--- a/src/serializer/hwpx/table.rs
++++ b/src/serializer/hwpx/table.rs
+@@ -69,7 +69,9 @@ pub fn write_table<W: Write>(
+     let col_cnt = table.col_count.to_string();
+     let cell_spacing = table.cell_spacing.to_string();
+     let border_fill_id_ref = table.border_fill_id.to_string();
+-    let no_adjust = bool01((table.attr | table.raw_table_record_attr) & 0x08 != 0);
++    // [Jueony] noAdjust 는 표 레코드 속성의 비트다. `table.attr` 는 개체 공통 속성을 따라가므로
++    // (bit 3~4 = 세로 기준) 함께 보면 쪽 기준으로 놓은 표가 noAdjust="1" 로 나간다(한글 2024 는 0, 12-24).
++    let no_adjust = bool01(table.raw_table_record_attr & 0x08 != 0);
+ 
+     start_tag_attrs(
+         w,

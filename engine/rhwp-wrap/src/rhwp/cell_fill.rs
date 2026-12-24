@@ -154,7 +154,12 @@ impl EngineDocument {
     /// Makes a table a label sheet: every cell loses its borders (keeping its fill) and writes from
     /// the top. False when it already was one.
     pub(crate) fn make_label_table(&mut self, address: TableAddress) -> Result<bool, EditDocumentError> {
-        self.restyle_table_cells(address, None)
+        // Hangul 2024's label cells have no lines, and those lines are white (12-24).
+        self.rework_table_cells(address, true, &|_, _, desired| {
+            for border in &mut desired.borders {
+                *border = BorderLine { line_type: BorderLineType::None, width: 0, color: 0x00FF_FFFF };
+            }
+        })
     }
 
     /// Gives every cell of a table plain `line`s (thin, solid, in that colour) or none, and top

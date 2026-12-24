@@ -452,11 +452,11 @@ impl Preview {
         setup.paper_width = paper.0;
         setup.paper_height = paper.1;
         setup.orientation = jueony_editor_native::PageOrientation::Portrait;
-        // What the grid leaves free at the right and the bottom, at most as much as before it.
-        let free = |whole: u32, start: u32, used: u32| PageLength(whole.saturating_sub(start + used).min(start.max(283)));
+        // Hangul 2024's label sheet has margins at the left and the top only (12-24): the table lies
+        // in front of the text, so nothing has to be kept free at the right and the bottom.
         setup.margins = jueony_editor_native::PageMargins {
-            left: margins.0, right: free(paper.0.0, margins.0.0, size.0.0 * u32::from(columns)),
-            top: margins.1, bottom: PageLength(free(paper.1.0, margins.1.0, size.1.0 * u32::from(rows) + 566).0),
+            left: margins.0, right: PageLength(0),
+            top: margins.1, bottom: PageLength(0),
             header: PageLength(0), footer: PageLength(0), gutter: PageLength(0),
         };
         self.apply_page_setup(version, section, setup)?;
@@ -480,9 +480,18 @@ impl Preview {
             _ => return Err(DocumentError::InvalidRange),
         };
         version = self.editor.make_label_table(version, table)?;
+        // As Hangul 2024 lays a label sheet out (12-24): no margins outside or inside the table, cells
+        // with margins of their own set to nothing, split at cells over a page with 제목 줄 반복.
+        version = self.editor.set_table_outer_margin(version, table, [0; 4])?;
+        version = self.editor.set_table_default_padding(version, table, [0; 4])?;
+        version = self.editor.set_table_pagination(version, table, jueony_editor_native::TablePagination {
+            page_break: jueony_editor_native::TablePageBreak::Row, header_rows: 0, repeat_header: true,
+        })?;
         for row in 0..rows {
             for column in 0..columns {
-                version = self.editor.set_table_cell_size(version, CellParagraph { table, row, column, paragraph: 0 }, size)?;
+                let cell = CellParagraph { table, row, column, paragraph: 0 };
+                version = self.editor.set_table_cell_size(version, cell, size)?;
+                version = self.editor.set_table_cell_padding(version, cell, Some([0; 4]))?;
             }
         }
         // A new table keeps the core's default line height (1000 units) per row in its total height,
@@ -494,6 +503,14 @@ impl Preview {
                 version = self.editor.set_table_cell_size(version, cell, (size.0, PageLength(size.1.0 - leftover)))?;
             }
         }
+        // The table lies 글 앞으로 at the top left of the page body, as Hangul 2024 places it. Hangul also
+        // fixes its size and protects the object; Jueony leaves those off, because its label commands
+        // (새 쪽 추가, resizing a label) work on tables that are neither.
+        version = self.editor.set_table_placement(version, table, (false, 2))?;
+        version = self.editor.set_table_position(version, table, jueony_editor_native::TablePosition {
+            horz_relative: 1, horz_align: 0, horz_offset: 0, vert_relative: 1, vert_align: 0, vert_offset: 0,
+            restrict_in_page: true, allow_overlap: false, text_flow: 0, keep_with_anchor: false,
+        })?;
         Ok((version, table))
     }
 

@@ -552,7 +552,7 @@ fn proof_kind(command: &str) -> Option<(u8, String)> {
         }
     }
     PROOF_MARKS.iter().chain(&MORE_MARKS).position(|(stem, _, _)| {
-        command.strip_prefix(stem).is_some_and(|rest| rest == ";" || rest.starts_with('?'))
+        command.strip_prefix(stem).is_some_and(|rest| rest.is_empty() || rest == ";" || rest.starts_with('?'))
     }).map(|index| {
         let text = command.split_once('?').map_or("", |(_, rest)| rest.trim_end_matches(';'));
         (if index >= 9 { index as u8 + 5 } else { index as u8 }, text.to_owned())
@@ -589,6 +589,9 @@ impl EngineDocument {
                         let target = if text.contains("://") || text.starts_with("mailto:") { text.to_owned() } else { format!("http://{text}") };
                         LinkCommand { target, tooltip: Some(text.to_owned()), category: 1, target_type: 0, open: 0 }.encode()
                     }
+                    // 자리 바꿈표 and 줄 서로 바꿈표 hold nothing but their name in Hangul 2024 (12-24:
+                    // `$RevisionTransfer`, with no semicolon); where the two parts meet is worked out when drawn.
+                    _ if matches!(kind, 16 | 17) => stem.to_owned(),
                     Some((start, distance)) => format!("{stem};{};{};", distance * 2, start * 2),
                     None if wording => format!("{stem}?{text};"),
                     None => format!("{stem};"),

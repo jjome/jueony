@@ -1483,7 +1483,12 @@ impl Preview {
                 found.push((page, boxed([x, top, far, bottom - top]), kind, format!("{height}")));
             }
             16 => {
-                let second = text.parse::<usize>().unwrap_or(0).min(count);
+                // Hangul stores no split: the two words part at the blank nearest the middle.
+                let chars: Vec<char> = marked.chars().collect();
+                let middle = chars.len() / 2;
+                let parted = (1..chars.len().saturating_sub(1)).filter(|&at| chars[at].is_whitespace())
+                    .min_by_key(|&at| at.abs_diff(middle)).map_or(middle, |at| at + 1);
+                let second = text.parse::<usize>().unwrap_or(chars.len() - parted).min(count);
                 let split = self.editor.place_boxes(self.version, &place, start + count - second, start + count - second).ok()
                     .and_then(|boxes| boxes.first().map(|(_, [x, ..])| *x)).unwrap_or((left + right) / 2.0);
                 found.push((page, boxed([left, top, right, height]), kind, format!("{}", split - left + 1.0)));

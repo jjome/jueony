@@ -1,3 +1,23 @@
+diff --git a/src/diagnostics/ir_field_sweep.rs b/src/diagnostics/ir_field_sweep.rs
+index 36485f2..ebb54ed 100644
+--- a/src/diagnostics/ir_field_sweep.rs
++++ b/src/diagnostics/ir_field_sweep.rs
+@@ -948,6 +948,7 @@ fn sweep_table(base: &str, a: &Table, b: &Table, out: &mut DivergenceCollector)
+         raw_ctrl_seal: _,
+         raw_table_record_attr,
+         raw_table_record_extra,
++        label,
+     } = a;
+ 
+     macro_rules! f {
+@@ -974,6 +975,7 @@ fn sweep_table(base: &str, a: &Table, b: &Table, out: &mut DivergenceCollector)
+     f!(raw_ctrl_data);
+     f!(raw_table_record_attr);
+     f!(raw_table_record_extra);
++    f!(label);
+ 
+     // 캡션: 속성은 문단을 뺀 사본으로, 문단은 재귀로.
+     {
 diff --git a/src/document_core/commands/agent_basic_bullet.rs b/src/document_core/commands/agent_basic_bullet.rs
 index 5f6c9eb..4040aa3 100644
 --- a/src/document_core/commands/agent_basic_bullet.rs
@@ -142,6 +162,42 @@ index f0ff053..b272756 100644
              ..Default::default()
          })
      }
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index c19f377..4044bfe 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -1725,6 +1725,7 @@ impl DocumentCore {
+                     // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
+                     attr: common_attr | (1 << 26),
+                     hwp5_gen_shape_attr_bit26: true,
++                    numbering_type: crate::model::shape::ObjectNumberingType::Picture,
+                     treat_as_char: false,
+                     vert_rel_to: VertRelTo::Para,
+                     horz_rel_to: HorzRelTo::Para,
+@@ -1812,6 +1813,7 @@ impl DocumentCore {
+                 // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
+                 attr: common_attr | (1 << 26),
+                 hwp5_gen_shape_attr_bit26: true,
++                numbering_type: crate::model::shape::ObjectNumberingType::Picture,
+                 treat_as_char: false,
+                 vert_rel_to: VertRelTo::Paper,
+                 horz_rel_to: HorzRelTo::Paper,
+@@ -1894,6 +1896,7 @@ impl DocumentCore {
+             // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
+             attr: common_attr | (1 << 26),
+             hwp5_gen_shape_attr_bit26: true,
++            numbering_type: crate::model::shape::ObjectNumberingType::Picture,
+             treat_as_char: false,
+             vert_rel_to: VertRelTo::Paper,
+             horz_rel_to: HorzRelTo::Paper,
+@@ -2729,6 +2732,7 @@ mod issue_1151_v2_tac_toggle_tests {
+                 // [Jueony] Counted as a 그림, as Hangul 2024 inserts one.
+                 attr: common_attr | (1 << 26),
+                 hwp5_gen_shape_attr_bit26: true,
++                numbering_type: crate::model::shape::ObjectNumberingType::Picture,
+                 treat_as_char: false,
+                 vert_rel_to: VertRelTo::Paper,
+                 horz_rel_to: HorzRelTo::Paper,
 diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
 index b5da2b3..5289d96 100644
 --- a/src/document_core/commands/object_ops/shape.rs
@@ -312,9 +368,18 @@ index b5da2b3..5289d96 100644
 +    attr.offset_y = ((width * sin + height * cos - height) / 2.0).round() as i32;
 +}
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
-index 9b36222..b251c45 100644
+index 9b36222..23db2c0 100644
 --- a/src/document_core/commands/object_ops/table.rs
 +++ b/src/document_core/commands/object_ops/table.rs
+@@ -637,7 +637,7 @@ impl DocumentCore {
+                 2 | (u32::from(repeat) << 2) // HWPX CELL (HWP5 RowBreak) + repeatHeader
+             }),
+             // [#3570] 한컴은 TABLE 레코드를 zone 개수까지만 쓴다 — 여분 2바이트 없음.
+-            raw_table_record_extra: Vec::new(),
++            label: None, raw_table_record_extra: Vec::new(),
+         };
+         table.rebuild_grid();
+ 
 @@ -747,48 +747,35 @@ impl DocumentCore {
  
              self.document.sections[section_idx].paragraphs[para_idx] = merged_para;
@@ -383,6 +448,15 @@ index 9b36222..b251c45 100644
          for i in para_idx..fresh_end.min(self.document.sections[section_idx].paragraphs.len()) {
              self.reflow_paragraph(section_idx, i);
          }
+@@ -1048,7 +1035,7 @@ impl DocumentCore {
+             raw_ctrl_seal: None,
+             raw_table_record_attr: 0x04000006,
+             // [#3570] 한컴은 TABLE 레코드를 zone 개수까지만 쓴다 — 여분 2바이트 없음.
+-            raw_table_record_extra: Vec::new(),
++            label: None, raw_table_record_extra: Vec::new(),
+         };
+         table.rebuild_grid();
+ 
 diff --git a/src/document_core/commands/page_number_position.rs b/src/document_core/commands/page_number_position.rs
 index 2a1d51b..feddee9 100644
 --- a/src/document_core/commands/page_number_position.rs
@@ -414,6 +488,66 @@ index 2a1d51b..feddee9 100644
 +        }
          section.raw_stream = None;
          self.refresh_page_number_sections(section_idx);
+ 
+diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
+index 6a59f65..84f67d8 100644
+--- a/src/document_core/converters/hwpx_to_hwp.rs
++++ b/src/document_core/converters/hwpx_to_hwp.rs
+@@ -1078,7 +1078,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+                 // (크롤 스윕 29218 문단 이등분 COM 실측: p588 plain rect 가 발동체).
+                 let has_text_box = rect.drawing.text_box.is_some();
+                 let sa = &mut rect.drawing.shape_attr;
+-                if sa.flip == 0 {
++                // [Jueony] An HWPX shape without a text box that says rotateimage="0" keeps flip 0: Hangul 2024
++                // itself saves such a rectangle to HWP that way (measured 12-25), and with bit 19 set it
++                // reads the shape back as rotateimage="1".
++                if sa.flip == 0 && (has_text_box || !source_is_hwpx) {
+                     sa.flip = if has_text_box {
+                         0x0108_0000
+                     } else {
+@@ -1131,7 +1134,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+                     // 근거가 없는 값은 건드리지 않는다.
+                     let has_text_box = drawing.text_box.is_some();
+                     let sa = &mut drawing.shape_attr;
+-                    if sa.flip == 0 {
++                    // [Jueony] An HWPX shape without a text box that says rotateimage="0" keeps flip 0: Hangul 2024
++                    // itself saves such a rectangle to HWP that way (measured 12-25), and with bit 19 set it
++                    // reads the shape back as rotateimage="1".
++                    if sa.flip == 0 && (has_text_box || !source_is_hwpx) {
+                         sa.flip = if has_text_box {
+                             0x0108_0000
+                         } else {
+@@ -2441,10 +2447,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
+     // 상태로 저장된다. HWP5 TABLE attr bit 26을 함께 켜야 해당 여백이
+     // 조판 계약에 참여한다. 공식 5.0 문서에는 이 상위 비트가 명시되어
+     // 있지 않아 aift 정답 HWP와의 교차 검증으로 보존한다.
+-    if table.padding.left != 0
+-        || table.padding.right != 0
+-        || table.padding.top != 0
+-        || table.padding.bottom != 0
++    // [Jueony] A table with Hangul's own margins (510, 510, 141, 141) does not get the bit: Hangul
++    // 2024 saves such a table to HWP with bit 26 clear (measured 12-25).
++    let own = table.padding.left == 510 && table.padding.right == 510 && table.padding.top == 141 && table.padding.bottom == 141;
++    if !own
++        && (table.padding.left != 0
++            || table.padding.right != 0
++            || table.padding.top != 0
++            || table.padding.bottom != 0)
+     {
+         attr |= 0x0400_0000;
+     }
+diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
+index 13ca5d6..de97b25 100644
+--- a/src/document_core/html_table_import.rs
++++ b/src/document_core/html_table_import.rs
+@@ -633,7 +633,7 @@ impl DocumentCore {
+             raw_ctrl_data,
+             raw_ctrl_seal: None,
+             raw_table_record_attr: tbl_rec_attr,
+-            raw_table_record_extra: vec![0u8; 2], // 표준 추가 2바이트
++            label: None, raw_table_record_extra: vec![0u8; 2], // 표준 추가 2바이트
+         };
+         table.rebuild_grid();
  
 diff --git a/src/document_core/queries/bookmark_query.rs b/src/document_core/queries/bookmark_query.rs
 index b961840..187349f 100644
@@ -517,6 +651,50 @@ index de17b6e..67953e7 100644
      )->Result<PageRenderTree,HwpError>{
          use crate::model::style::HeadType;
          use crate::renderer::layout::resolve_numbering_id;
+diff --git a/src/document_core/track_objects.rs b/src/document_core/track_objects.rs
+index 016e536..27cd96f 100644
+--- a/src/document_core/track_objects.rs
++++ b/src/document_core/track_objects.rs
+@@ -142,7 +142,7 @@ fn without_cells(table: &Table) -> Table {
+         common: table.common.clone(), outer_margin_left: table.outer_margin_left, outer_margin_right: table.outer_margin_right,
+         outer_margin_top: table.outer_margin_top, outer_margin_bottom: table.outer_margin_bottom,
+         raw_ctrl_data: table.raw_ctrl_data.clone(), raw_ctrl_seal: table.raw_ctrl_seal,
+-        raw_table_record_attr: table.raw_table_record_attr, raw_table_record_extra: table.raw_table_record_extra.clone(),
++        label: table.label, raw_table_record_attr: table.raw_table_record_attr, raw_table_record_extra: table.raw_table_record_extra.clone(),
+     }
+ }
+ 
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+index bdb895d..0bc6aaf 100644
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -315,6 +315,26 @@ impl Default for ShapeComponentAttr {
+     }
+ }
+ 
++impl DrawingObjAttr {
++    /// [Jueony] What a shadow adds to the object's outer margins in HWP: left, right, top, bottom.
++    ///
++    /// Hangul 2024 stores the margins with the shadow's reach on the side it falls to (600 plus the
++    /// offset) and takes it off again for HWPX `outMargin`. Measured 12-25: 왼쪽 위 with offset 0
++    /// gives left 600 and top 600, 오른쪽 위 right 600 and top 600, 오른쪽 아래 with offsets 567 and
++    /// 850 gives right 1167 and bottom 1450; `outMargin` is 0 in all three.
++    pub fn shadow_margins(&self) -> (i16, i16, i16, i16) {
++        let reach = |offset: i32| (600 + offset.unsigned_abs().min(30_000)) as i16;
++        let (x, y) = (reach(self.shadow_offset_x), reach(self.shadow_offset_y));
++        match self.shadow_type {
++            1 => (x, 0, y, 0),
++            2 => (0, x, y, 0),
++            3 => (x, 0, 0, y),
++            4 => (0, x, 0, y),
++            _ => (0, 0, 0, 0),
++        }
++    }
++}
++
+ /// 그리기 개체 공통 속성
+ #[derive(Debug, Default, Clone, serde::Serialize)]
+ pub struct DrawingObjAttr {
 diff --git a/src/model/style.rs b/src/model/style.rs
 index 255ae49..2495eea 100644
 --- a/src/model/style.rs
@@ -532,6 +710,49 @@ index 255ae49..2495eea 100644
          Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
      }
  
+diff --git a/src/model/table.rs b/src/model/table.rs
+index 0deae1f..d85d59b 100644
+--- a/src/model/table.rs
++++ b/src/model/table.rs
+@@ -89,6 +89,38 @@ pub struct Table {
+     pub raw_table_record_attr: u32,
+     /// HWPTAG_TABLE 레코드의 border_fill_id 이후 추가 바이트 (라운드트립 보존용)
+     pub raw_table_record_extra: Vec<u8>,
++    /// [Jueony] 라벨 문서의 라벨 정보. HWPX `hp:label` 의 속성 순서 그대로이고, HWP 에서는 표 머리 아래
++    /// CTRL_DATA 집합 0x242 의 항목 0x4000~0x400a 다(한글 2024 실측 12-25): topmargin, leftmargin,
++    /// boxwidth, boxlength, boxmarginhor, boxmarginver, labelcols, labelrows, landscape(0 = WIDELY),
++    /// pagewidth, pageheight.
++    pub label: Option<[i32; 11]>,
++}
++
++impl Table {
++    /// [Jueony] The label information as Hangul's CTRL_DATA record.
++    pub fn label_ctrl_data(label: &[i32; 11]) -> Vec<u8> {
++        let mut data = vec![0x1b, 0x02, 0x01, 0x00, 0x00, 0x00, 0x42, 0x02, 0x00, 0x80, 0x42, 0x02, 0x0b, 0x00, 0x00, 0x00];
++        for index in (0..11usize).rev() {
++            data.extend_from_slice(&(0x4000u16 + index as u16).to_le_bytes());
++            data.extend_from_slice(&[0x04, 0x00]);
++            data.extend_from_slice(&label[index].to_le_bytes());
++        }
++        data
++    }
++
++    /// [Jueony] The label information a CTRL_DATA record holds, if it is that set.
++    pub fn label_from_ctrl_data(data: &[u8]) -> Option<[i32; 11]> {
++        if data.len() != 16 + 11 * 8 || data[..16] != Self::label_ctrl_data(&[0; 11])[..16] {
++            return None;
++        }
++        let mut label = [0i32; 11];
++        for item in data[16..].chunks_exact(8) {
++            let id = u16::from_le_bytes([item[0], item[1]]);
++            let slot = usize::from(id.checked_sub(0x4000)?);
++            *label.get_mut(slot)? = i32::from_le_bytes([item[4], item[5], item[6], item[7]]);
++        }
++        Some(label)
++    }
+ }
+ 
+ /// 표 쪽 나눔 종류
 diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
 index 3deeff9..b72b903 100644
 --- a/src/parser/body_text.rs
@@ -613,6 +834,48 @@ index 3deeff9..b72b903 100644
          nb_space_control,
      }
  }
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index d1b8801..d4303b8 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -159,6 +159,9 @@ fn parse_table_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
+         table.attr = table.common.attr;
+         // 라운드트립 보존용 원본 데이터
+         table.raw_ctrl_data = ctrl_data.to_vec();
++        // [Jueony] 라벨 정보는 표 머리 아래 CTRL_DATA 에 있다.
++        table.label = child_records.iter().filter(|record| record.tag_id == tags::HWPTAG_CTRL_DATA)
++            .find_map(|record| crate::model::table::Table::label_from_ctrl_data(&record.data));
+         // 바깥 여백 파싱 (CommonObjAttr 내 offset 24..32)
+         if ctrl_data.len() >= 32 {
+             table.outer_margin_left = i16::from_le_bytes([ctrl_data[24], ctrl_data[25]]);
+diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
+index 139e0b4..b77636f 100644
+--- a/src/parser/control/shape.rs
++++ b/src/parser/control/shape.rs
+@@ -26,7 +26,7 @@ use crate::parser::tags;
+ /// 그리기 개체 컨트롤 파싱
+ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
+     // CTRL_HEADER에서 공통 개체 속성 파싱
+-    let common = parse_common_obj_attr(ctrl_data);
++    let mut common = parse_common_obj_attr(ctrl_data);
+ 
+     // 자식 레코드에서 SHAPE_COMPONENT와 개별 도형 태그 찾기
+     let mut drawing = DrawingObjAttr::default();
+@@ -84,6 +84,14 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+                 drawing.shadow_offset_y = parsed.shadow_offset_y;
+                 drawing.inst_id = parsed.inst_id;
+                 drawing.shadow_alpha = parsed.shadow_alpha;
++                // [Jueony] HWP stores the outer margins with the shadow's reach; the model keeps them without.
++                let (left, right, top, bottom) = drawing.shadow_margins();
++                if common.margin.left >= left && common.margin.right >= right && common.margin.top >= top && common.margin.bottom >= bottom {
++                    common.margin.left -= left;
++                    common.margin.right -= right;
++                    common.margin.top -= top;
++                    common.margin.bottom -= bottom;
++                }
+             }
+             tags::HWPTAG_SHAPE_COMPONENT_CONTAINER if !shape_component_parsed => {
+                 shape_component_parsed = true;
 diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
 index ab04251..34143c8 100644
 --- a/src/parser/doc_info.rs
@@ -716,10 +979,33 @@ index df859a5..567044e 100644
                                          _ => 0,
                                      };
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index acae605..2226328 100644
+index acae605..a51461c 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -3905,6 +3905,16 @@ fn parse_object_element_attrs(
+@@ -2544,6 +2544,22 @@ fn parse_table(
+                 let cname = ce.name();
+                 let local = local_name(cname.as_ref());
+                 match local {
++                    // [Jueony] 라벨 문서의 라벨 정보 (표의 마지막 줄 뒤).
++                    b"label" => {
++                        let mut label = [0i32; 11];
++                        for attr in ce.attributes().flatten() {
++                            let slot = match attr.key.as_ref().as_bytes() {
++                                b"topmargin" => 0, b"leftmargin" => 1, b"boxwidth" => 2, b"boxlength" => 3,
++                                b"boxmarginhor" => 4, b"boxmarginver" => 5, b"labelcols" => 6, b"labelrows" => 7,
++                                b"landscape" => 8, b"pagewidth" => 9, b"pageheight" => 10,
++                                _ => continue,
++                            };
++                            label[slot] = if slot == 8 { i32::from(attr_str(&attr) == "NARROWLY") } else { parse_i32(&attr) };
++                        }
++                        table.label = Some(label);
++                        // Hangul 2024 sets bit 28 of the header's attribute on a label table (12-25).
++                        table.common.hwp5_gen_shape_attr_bit28 = true;
++                    }
+                     b"sz" => {
+                         for attr in ce.attributes().flatten() {
+                             match attr.key.as_ref().as_bytes() {
+@@ -3905,6 +3921,16 @@ fn parse_object_element_attrs(
              // [#2840] 개체 잠금(lock) — 종전 미파싱으로 <hp:equation> 직렬화 시
              // 항상 "0"으로 되돌아가 원본의 잠금 상태가 유실됐다.
              b"lock" => common.locked = attr_str(&attr) == "1",
@@ -736,7 +1022,7 @@ index acae605..2226328 100644
              _ => {}
          }
      }
-@@ -5646,8 +5656,19 @@ fn parse_page_num_attrs(e: &quick_xml::events::BytesStart) -> PageNumberPos {
+@@ -5646,8 +5672,19 @@ fn parse_page_num_attrs(e: &quick_xml::events::BytesStart) -> PageNumberPos {
                      "ROMAN_SMALL" => 3,
                      "LATIN_CAPITAL" => 4,
                      "LATIN_SMALL" => 5,
@@ -758,7 +1044,7 @@ index acae605..2226328 100644
                      _ => 0,
                  };
              }
-@@ -5761,6 +5782,12 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
+@@ -5761,6 +5798,12 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
              b"type" => {
                  let raw = attr_str(&attr);
                  f.field_type = parse_field_type(&raw);
@@ -771,7 +1057,18 @@ index acae605..2226328 100644
                  // [#4896] IR 이 못 알아본 종류는 원문을 들고 간다 — 그래야 저장에서
                  // `CROSSREF` 로 굳지 않는다(교정부호 필드가 상호참조가 되던 결함).
                  if f.field_type == FieldType::Unknown {
-@@ -7906,6 +7933,16 @@ fn parse_hp_chart_element(
+@@ -5831,6 +5874,10 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
+             .raw_type
+             .as_deref()
+             .and_then(tags::owpml_extra_field_ctrl_id)
++            // [Jueony] Hangul 2024 writes a field's HWP code as `fieldid` (`%%*h` 자료 연결, `%sig`
++            // 부호 넣음표, ...). Without it a 교정 부호 saved to HWP gets code 0 and Hangul reads
++            // a broken picture in its place (measured 12-25).
++            .or(fieldid_attr.filter(|code| code >> 24 == u32::from(b'%')))
+             .unwrap_or(0),
+     };
+     // ClickHere 의 extra_properties 정답지 관찰값: 0x09
+@@ -7906,6 +7953,16 @@ fn parse_hp_chart_element(
              // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
              // 되돌아가 차트 개체의 잠금 상태가 유실됐다.
              b"lock" => common.locked = attr_str(&attr) == "1",
@@ -788,7 +1085,7 @@ index acae605..2226328 100644
              _ => {}
          }
      }
-@@ -8050,6 +8087,16 @@ fn parse_hp_ole_element(
+@@ -8050,6 +8107,16 @@ fn parse_hp_ole_element(
              // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
              // 되돌아가 OLE 개체의 잠금 상태가 유실됐다.
              b"lock" => common.locked = attr_str(&attr) == "1",
@@ -1691,6 +1988,19 @@ index bd16171..68128d1 100644
  /// 원 문자 변환 (① ~ ⑳, 이후 숫자)
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
+diff --git a/src/scaffold/builder.rs b/src/scaffold/builder.rs
+index 6a46316..3933c53 100644
+--- a/src/scaffold/builder.rs
++++ b/src/scaffold/builder.rs
+@@ -425,7 +425,7 @@ fn build_table_paragraph(
+         raw_ctrl_data,
+         raw_ctrl_seal: None,
+         raw_table_record_attr: 0x0000_0006, // bits 0-1 = 2(나눔, 행 단위 = HWPX CELL), bit2 = repeat_header
+-        raw_table_record_extra: Vec::new(),
++        label: None, raw_table_record_extra: Vec::new(),
+     };
+     table.rebuild_grid();
+ 
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
 index 577f853..85eab1c 100644
 --- a/src/serializer/body_text.rs
@@ -1764,7 +2074,7 @@ index 577f853..85eab1c 100644
          Control::Form(_) => (0x000B, tags::CTRL_FORM),
          Control::Unknown(u) => (0x000B, u.ctrl_id),
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..f73bcc1 100644
+index 6b53e87..8392478 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -118,7 +118,8 @@ pub fn serialize_control(
@@ -1777,7 +2087,115 @@ index 6b53e87..f73bcc1 100644
                  tags::FIELD_UNKNOWN
              } else {
                  f.ctrl_id
-@@ -2857,8 +2858,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
+@@ -128,6 +129,11 @@ pub fn serialize_control(
+             } else {
+                 f.properties
+             };
++            // [Jueony] HWPX carries "fixed" as the parameter `Fiexde`; HWP as bit 1 of the properties
++            // (measured 12-25 on %xrf: Hangul 2024 loses the parameter when the bit is clear).
++            let fixed = f.parameters.items.iter().any(|item| matches!(item,
++                crate::model::control::Parameter::Boolean { name: Some(name), value: true, .. } if name == "Fiexde"));
++            let properties = if fixed { properties | 0x2 } else { properties };
+             let cmd_utf16: Vec<u16> = f.command.encode_utf16().collect();
+             let cmd_len = cmd_utf16.len();
+             let mut data = Vec::with_capacity(4 + 4 + 1 + 2 + cmd_len * 2 + 4);
+@@ -139,7 +145,12 @@ pub fn serialize_control(
+                 data.extend_from_slice(&ch.to_le_bytes());
+             }
+             data.extend_from_slice(&field_id.to_le_bytes());
+-            data.extend_from_slice(&f.memo_index.to_le_bytes());
++            // [Jueony] The last number is what HWPX calls `zorder`. Hangul 2024 writes 1 for every
++            // 교정 부호 (`%%*?` in the text markers); with 0 it reads the field without its end
++            // (measured 12-25). The HWPX reader does not keep `zorder`, so it is set here.
++            let is_mark = f.ctrl_id >> 8 == 0x0025_252a || tags::proof_mark_id(f.ctrl_id, &f.command).is_some();
++            let last = if is_mark && f.memo_index == 0 { 1 } else { f.memo_index };
++            data.extend_from_slice(&last.to_le_bytes());
+             records.push(Record {
+                 tag_id: tags::HWPTAG_CTRL_HEADER,
+                 level,
+@@ -254,6 +265,12 @@ pub fn serialize_control(
+         }
+     }
+ 
++    // [Jueony] A label table without its original record gets one from the label information.
++    let label_data = match ctrl {
++        Control::Table(table) if ctrl_data_record.is_none() => table.label.as_ref().map(crate::model::table::Table::label_ctrl_data),
++        _ => None,
++    };
++    let ctrl_data_record = ctrl_data_record.or(label_data.as_deref());
+     // CTRL_DATA 레코드 복원: 일반 컨트롤은 CTRL_HEADER 바로 다음에 삽입한다.
+     // Picture/Shape 컨트롤은 각 serializer가 SHAPE_COMPONENT 자식(level+2)으로 배치한다.
+     if let Some(data) = ctrl_data_record {
+@@ -1443,9 +1460,11 @@ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
+         return None;
+     }
+ 
++    // [Jueony] The last number is the 문단 첫 글자 장식 kind: Hangul 2024 writes 2 for 3줄 (measured 12-25).
++    let kind = if common.drop_cap_style == crate::model::shape::DropCapStyle::TripleLine { 0x02 } else { 0x01 };
+     Some(vec![
+         0x1b, 0x02, 0x01, 0x00, 0x00, 0x00, 0x03, 0x30, 0x00, 0x80, 0x03, 0x30, 0x01, 0x00, 0x00,
+-        0x00, 0x01, 0x70, 0x09, 0x00, 0x01, 0x00, 0x00, 0x00,
++        0x00, 0x01, 0x70, 0x09, 0x00, kind, 0x00, 0x00, 0x00,
+     ])
+ }
+ 
+@@ -1458,16 +1477,23 @@ fn serialize_shape_control(
+     // [Jueony] 원본 CTRL_DATA 가 없고 개체에 링크가 있으면 한글 2024 처럼 링크 집합을
+     // 머리 바로 아래와 SHAPE_COMPONENT 아래 두 곳에 쓴다(12-19 실측). 묶음 자신의 링크도
+     // 같은 자리다(묶음을 골라 넣은 링크는 안 개체마다 붙는다).
++    // [Jueony] The object's header is the first record pushed here; a shadow widens its margins below.
++    let header_at = records.len();
+     let synthesized_ctrl_data = if ctrl_data_record.is_none() {
+         let link = match shape {
+             ShapeObject::Picture(picture) => picture.href.as_deref(),
+             other => other.shape_attr().href.as_deref(),
+         };
+-        object_link_ctrl_data(link).or_else(|| synthesize_hwpx_shape_ctrl_data(shape))
++        object_link_ctrl_data(link).map(|data| (data, true))
++            .or_else(|| synthesize_hwpx_shape_ctrl_data(shape).map(|data| (data, false)))
+     } else {
+         None
+     };
+-    let ctrl_data_record = ctrl_data_record.or(synthesized_ctrl_data.as_deref());
++    // [Jueony] Only a link is written twice. Hangul 2024 writes the 문단 첫 글자 장식 set once,
++    // right under the header (measured 12-25).
++    let twice = synthesized_ctrl_data.as_ref().is_some_and(|(_, link)| *link);
++    let synthesized_ctrl_data = synthesized_ctrl_data.map(|(data, _)| data);
++    let ctrl_data_record = ctrl_data_record.or(synthesized_ctrl_data.as_deref().filter(|_| twice));
+ 
+     let emit_top_level_synthesized_ctrl_data = |records: &mut Vec<Record>| {
+         if let Some(data) = synthesized_ctrl_data.as_deref() {
+@@ -1865,6 +1891,15 @@ fn serialize_shape_control(
+             });
+         }
+     }
++    // [Jueony] HWP stores the outer margins with the shadow's reach (see `shadow_margins`).
++    let (left, right, top, bottom) = shape.drawing().map(|drawing| drawing.shadow_margins()).unwrap_or((0, 0, 0, 0));
++    if let Some(header) = records.get_mut(header_at).filter(|record| record.tag_id == tags::HWPTAG_CTRL_HEADER && record.data.len() >= 36) {
++        for (slot, add) in [left, right, top, bottom].into_iter().enumerate() {
++            let at = 28 + slot * 2;
++            let now = i16::from_le_bytes([header.data[at], header.data[at + 1]]);
++            header.data[at..at + 2].copy_from_slice(&now.saturating_add(add).to_le_bytes());
++        }
++    }
+ }
+ 
+ /// 그룹('$con') SHAPE_COMPONENT 데이터: 공통 component + 자식 수(u16) +
+@@ -2496,7 +2531,12 @@ pub(crate) fn pack_common_attr_bits(common: &CommonObjAttr) -> u32 {
+     a |= (height_criterion_to_bits(common.height_criterion) & 0x03) << 18;
+     a |= (text_wrap_to_bits(common.text_wrap) & 0x07) << 21;
+     a |= (text_flow_to_bits(common.text_flow) & 0x03) << 24;
+-    if common.hwp5_gen_shape_attr_bit26 {
++    // [Jueony] Bit 26 is the low bit of the caption numbering kind. An HWPX object that says
++    // numberingType="NONE" must not get it, or Hangul 2024 reads the object back as PICTURE
++    // (measured 12-25 on drawn rectangles, lines and groups).
++    let unnumbered = common.numbering_type == crate::model::shape::ObjectNumberingType::None
++        && !common.hwp5_gen_shape_attr_bit28;
++    if common.hwp5_gen_shape_attr_bit26 && !unnumbered {
+         a |= 1 << 26;
+     }
+     if common.hwp5_gen_shape_attr_bit28 {
+@@ -2857,8 +2897,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
      }
  
      let theta = (attr.rotation_angle as f64).to_radians();
@@ -1790,7 +2208,7 @@ index 6b53e87..f73bcc1 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
-@@ -2944,7 +2947,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2944,7 +2986,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color).unwrap();
              w.write_color_ref(solid.pattern_color).unwrap();
@@ -8435,7 +8853,7 @@ index 4aedada..35dd092 100644
  }
  
 diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
-index 081f655..09f898d 100644
+index 081f655..ab93a5a 100644
 --- a/src/serializer/hwpx/table.rs
 +++ b/src/serializer/hwpx/table.rs
 @@ -69,7 +69,9 @@ pub fn write_table<W: Write>(
@@ -8449,3 +8867,20 @@ index 081f655..09f898d 100644
  
      start_tag_attrs(
          w,
+@@ -124,6 +126,16 @@ pub fn write_table<W: Write>(
+         end_tag(w, "hp:tr")?;
+     }
+ 
++    // [Jueony] 라벨 문서의 라벨 정보: 한글 2024 는 마지막 줄 뒤에 쓴다.
++    if let Some(label) = &table.label {
++        let text: Vec<String> = label.iter().map(|value| value.to_string()).collect();
++        let names = ["topmargin", "leftmargin", "boxwidth", "boxlength", "boxmarginhor", "boxmarginver", "labelcols", "labelrows", "landscape", "pagewidth", "pageheight"];
++        let attrs: Vec<(&str, &str)> = names.iter().enumerate()
++            .map(|(index, name)| (*name, if index == 8 { if label[8] == 0 { "WIDELY" } else { "NARROWLY" } } else { text[index].as_str() }))
++            .collect();
++        empty_tag(w, "hp:label", &attrs)?;
++    }
++
+     end_tag(w, "hp:tbl")?;
+     Ok(())
+ }

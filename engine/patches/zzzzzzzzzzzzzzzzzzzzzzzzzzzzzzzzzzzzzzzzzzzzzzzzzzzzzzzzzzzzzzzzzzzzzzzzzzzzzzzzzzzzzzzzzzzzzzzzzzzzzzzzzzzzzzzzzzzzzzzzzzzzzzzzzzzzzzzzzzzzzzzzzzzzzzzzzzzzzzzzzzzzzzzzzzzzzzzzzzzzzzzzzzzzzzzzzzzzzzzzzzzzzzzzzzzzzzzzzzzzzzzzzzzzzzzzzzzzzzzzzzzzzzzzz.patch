@@ -480,6 +480,25 @@ index 255ae49..2495eea 100644
          Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
      }
  
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+index ab04251..34143c8 100644
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -444,7 +444,13 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
+         fill.solid = Some(SolidFill {
+             background_color: r.read_color_ref().unwrap_or(0xFFFFFF),
+             pattern_color: r.read_color_ref().unwrap_or(0),
+-            pattern_type: r.read_i32().unwrap_or(-1),
++            // [Jueony] 한글 2024 실측(12-24): HWP 는 무늬를 0 부터 센다(0 가로줄, 1 세로줄, 2 ＼, 3 ／,
++            // 4 십자, 5 대각선 십자; 없음은 -1). 모델은 1 부터 세므로 하나를 더한다. 전에는 그대로 읽어
++            // 한글의 가로줄이 무늬 없음으로, 세로줄이 가로줄로 한 칸씩 밀려 보였다.
++            pattern_type: match r.read_i32().unwrap_or(-1) {
++                raw if raw >= 0 => raw.saturating_add(1),
++                raw => raw,
++            },
+         });
+     }
+ 
 diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
 index df859a5..567044e 100644
 --- a/src/parser/hwpx/header.rs
@@ -640,6 +659,34 @@ index acae605..29a1625 100644
              // [#5716] groupLevel — 종전 미파싱으로 그룹 멤버 OLE 의 중첩 레벨이
              // 왕복 시 0 으로 유실됐다(직렬화기 하드코딩도 같은 이슈에서 제거).
              b"groupLevel" => group_level = attr_str(&attr).parse().unwrap_or(0),
+diff --git a/src/parser/hwpx/utils.rs b/src/parser/hwpx/utils.rs
+index b950cfc..fbf3c90 100644
+--- a/src/parser/hwpx/utils.rs
++++ b/src/parser/hwpx/utils.rs
+@@ -154,8 +154,10 @@ pub fn parse_hatch_style(value: &str) -> Option<i32> {
+     match value {
+         "HORIZONTAL" => Some(1),
+         "VERTICAL" => Some(2),
+-        "BACK_SLASH" => Some(3),
+-        "SLASH" => Some(4),
++        // [Jueony] 한글 2024 실측(12-24): 한글은 ＼ 무늬(모델 3)를 `SLASH`, ／ 무늬(모델 4)를
++        // `BACK_SLASH` 로 쓴다. 무늬 목록의 셋째 칸(＼)을 고르면 SLASH 가 저장된다.
++        "SLASH" => Some(3),
++        "BACK_SLASH" => Some(4),
+         "CROSS" => Some(5),
+         "CROSS_DIAGONAL" => Some(6),
+         _ => None,
+@@ -229,8 +231,8 @@ mod tests {
+     fn test_parse_hatch_style() {
+         assert_eq!(parse_hatch_style("HORIZONTAL"), Some(1));
+         assert_eq!(parse_hatch_style("VERTICAL"), Some(2));
+-        assert_eq!(parse_hatch_style("BACK_SLASH"), Some(3));
+-        assert_eq!(parse_hatch_style("SLASH"), Some(4));
++        assert_eq!(parse_hatch_style("SLASH"), Some(3));
++        assert_eq!(parse_hatch_style("BACK_SLASH"), Some(4));
+         assert_eq!(parse_hatch_style("CROSS"), Some(5));
+         assert_eq!(parse_hatch_style("CROSS_DIAGONAL"), Some(6));
+         assert_eq!(parse_hatch_style(""), None);
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
 index 0000000..f85f10a
@@ -1467,7 +1514,7 @@ index bd16171..68128d1 100644
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..88d9e64 100644
+index 6b53e87..a17d5e7 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -2857,8 +2857,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
@@ -1483,6 +1530,54 @@ index 6b53e87..88d9e64 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
+@@ -2944,7 +2946,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+         if let Some(ref solid) = fill.solid {
+             w.write_color_ref(solid.background_color).unwrap();
+             w.write_color_ref(solid.pattern_color).unwrap();
+-            w.write_i32(solid.pattern_type).unwrap();
++            w.write_i32(super::doc_info::hwp_pattern_type(solid.pattern_type)).unwrap();
+         }
+     }
+ 
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index 47410ac..402cc09 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -612,6 +612,16 @@ fn write_gradient_body(w: &mut ByteWriter, grad: &crate::model::style::GradientF
+     }
+ }
+ 
++/// [Jueony] 모델의 무늬 번호(1 가로줄 … 6 대각선 십자, 그 밖은 없음)를 HWP 의 번호(0 부터, 없음 -1)로.
++/// `parser::doc_info::parse_fill` 의 반대다.
++pub(crate) fn hwp_pattern_type(pattern_type: i32) -> i32 {
++    match pattern_type {
++        kind if kind >= 1 => kind - 1,
++        0 => -1,
++        none => none,
++    }
++}
++
+ fn serialize_fill(w: &mut ByteWriter, fill: &crate::model::style::Fill) {
+     // [jueony -zy] A picture keeps the colour or gradation set beside it (Hangul 2024's 쪽
+     // 테두리/배경 with 색 or 그러데이션 and 그림, 12-17): the type is a bit mask (1 colour,
+@@ -625,7 +635,7 @@ fn serialize_fill(w: &mut ByteWriter, fill: &crate::model::style::Fill) {
+             if let Some(solid) = solid {
+                 w.write_color_ref(solid.background_color).unwrap();
+                 w.write_color_ref(solid.pattern_color).unwrap();
+-                w.write_i32(solid.pattern_type).unwrap();
++                w.write_i32(hwp_pattern_type(solid.pattern_type)).unwrap();
+             }
+             if let Some(grad) = gradient {
+                 write_gradient_body(w, grad);
+@@ -662,7 +672,7 @@ fn serialize_fill(w: &mut ByteWriter, fill: &crate::model::style::Fill) {
+             if let Some(ref solid) = fill.solid {
+                 w.write_color_ref(solid.background_color).unwrap();
+                 w.write_color_ref(solid.pattern_color).unwrap();
+-                w.write_i32(solid.pattern_type).unwrap();
++                w.write_i32(hwp_pattern_type(solid.pattern_type)).unwrap();
+             }
+             // 추가 채우기 속성: size(u32) = 0, 이어서 미확인 바이트로 alpha(u8).
+             // hwplib 및 parse_fill(additional_size 만큼 skip 후 종류별 1바이트를
 diff --git a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs b/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
 index 2dd9fa6..f5c64c5 100644
 --- a/src/serializer/hwpx/char_shape_tables/encoding_matrix.rs
@@ -7894,7 +7989,7 @@ index 5332923..3919251 100644
          text_flow_to_hwpx(c.text_flow),
          vert_rel_to_hwpx(c.vert_rel_to),
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..d17cec7 100644
+index 4aedada..d98646e 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -7989,3 +8084,15 @@ index 4aedada..d17cec7 100644
              ("stepCenter", &step_center),
              ("alpha", &alpha),
          ],
+@@ -1173,8 +1182,9 @@ fn hatch_style_str(pattern_type: i32) -> &'static str {
+     match pattern_type {
+         1 => "HORIZONTAL",
+         2 => "VERTICAL",
+-        3 => "BACK_SLASH",
+-        4 => "SLASH",
++        // [Jueony] 한글 2024: ＼ 는 SLASH, ／ 는 BACK_SLASH (parse_hatch_style 참고).
++        3 => "SLASH",
++        4 => "BACK_SLASH",
+         5 => "CROSS",
+         6 => "CROSS_DIAGONAL",
+         // 계약(1~6) 밖의 값은 무늬 정보가 없다는 뜻이므로 임의의 무늬로

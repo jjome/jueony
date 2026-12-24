@@ -1080,7 +1080,8 @@ impl EngineDocument {
                 // Hangul's HWP references carry 0x2 (12-15); its HWPX names no such flag.
                 properties: 0x2,
                 field_id: field.field_id,
-                instance_id: field.instance_id,
+                // Hangul 2024 writes the field code as the fieldid (12-24).
+                instance_id: Some(::rhwp::parser::tags::FIELD_CROSSREF),
                 parameters: parameters(kind, content, target, &command, link, open),
                 ..Default::default()
             };
@@ -1201,7 +1202,8 @@ impl EngineDocument {
                 command: command.clone(),
                 properties: 0x2,
                 field_id: field.field_id,
-                instance_id: field.instance_id,
+                // Hangul 2024 writes the field code as the fieldid (12-24).
+                instance_id: Some(::rhwp::parser::tags::FIELD_CROSSREF),
                 parameters: parameters(kind, content, target, &command, link, open),
                 ..Default::default()
             };

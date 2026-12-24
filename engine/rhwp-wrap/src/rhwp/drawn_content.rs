@@ -174,7 +174,8 @@ fn new_text_art(look: &TextArtLook) -> (TextArt, DrawingObjAttr) {
     };
     let mut drawing = DrawingObjAttr {
         fill: fill_of(&look.fill),
-        border_line: line_of(&look.line, &ShapeBorderLine { color: 0, width: 0, attr: 0xD100_0040, outline_style: 0 }),
+        // Hangul 2024's new 글맵시: round caps, small unfilled ends and an inner outline (12-24).
+        border_line: line_of(&look.line, &ShapeBorderLine { color: 0, width: 0, attr: 0, outline_style: 2 }),
         shadow_color: 0x00B2_B2B2,
         ..DrawingObjAttr::default()
     };
@@ -321,7 +322,11 @@ impl EngineDocument {
                     drawing.shape_attr = component(width, height, TEXT_ART_ID);
                     let (right, bottom) = (width.0 as i32, height.0 as i32);
                     let drawn = RectangleShape {
-                        common: placed(width, height, TEXT_ART_ID, "글맵시입니다."),
+                        // Hangul leaves 56 HWPUNIT outside a new 글맵시 on the left and right.
+                        common: CommonObjAttr {
+                            margin: ::rhwp::model::Padding { left: 56, right: 56, top: 0, bottom: 0 },
+                            ..placed(width, height, TEXT_ART_ID, "글맵시입니다.")
+                        },
                         drawing,
                         round_rate: 0,
                         x_coords: [0, right, right, 0],

@@ -20,7 +20,9 @@ fn text_art_size(text: &str) -> (u32, u32) {
     let units = |line: &str| line.chars().map(|ch| if ch.is_ascii() { 1 } else { 2 }).sum::<u32>();
     let lines = text.lines().count().clamp(1, 6) as u32;
     let widest = text.lines().map(units).max().unwrap_or(2).max(2);
-    ((widest * 2_126).clamp(8_504, 42_520), lines * 4_252)
+    // Hangul 2024 gives a new 글맵시 2000 HWPUNIT a letter and 500 more, 5000 high (12-24: "qz" is
+    // 4500 wide, "qzqzqz" 12500). Wide letters and further lines follow the same step.
+    ((500 + widest * 2_000).min(42_520), lines * 5_000)
 }
 
 impl WindowState {

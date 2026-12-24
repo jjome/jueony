@@ -94,15 +94,14 @@ fn rgb(value: u32) -> Rgb {
     [(value >> 16) as u8, (value >> 8) as u8, value as u8]
 }
 
-/// What a new 글맵시 opens with.
+/// What a new 글맵시 opens with: Hangul 2024's own start (read from an object its 글맵시 만들기 made
+/// untouched, 12-24) — 함초롬바탕 보통, 물결 2, plain blue, no line and no shadow.
 pub(crate) fn new_look() -> TextArtLook {
-    let mut look = TextArtLook {
-        text: "글맵시".to_owned(), font: "함초롬돋움".to_owned(), bold: false, italic: false, shape: 42, align: 0, line_spacing: 120, char_spacing: 100,
-        fill: Paint::Solid(rgb(0x2A5C94)), line: Stroke { paint: Paint::None, ..Stroke::default() }, shadow: 0, shadow_color: [0xB2; 3],
-        shadow_offset: (2, 4),
-    };
-    apply_style(&mut look, 0);
-    look
+    TextArtLook {
+        text: "내용을 입력하세요.".to_owned(), font: "함초롬바탕".to_owned(), bold: false, italic: false, shape: 17, align: 0, line_spacing: 120, char_spacing: 100,
+        fill: Paint::Solid(rgb(0x0000FF)), line: Stroke { paint: Paint::None, ..Stroke::default() }, shadow: 0, shadow_color: [0; 3],
+        shadow_offset: (0, 0),
+    }
 }
 
 pub(crate) fn style_names() -> Vec<&'static str> {

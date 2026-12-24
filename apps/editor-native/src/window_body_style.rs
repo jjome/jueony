@@ -1209,7 +1209,8 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        let captured = self.preview.borrow().capture_body_style_selection();
+        // Hangul 2024 adds a style from the caret's paragraph with no selection (12-24).
+        let captured = self.preview.borrow().capture_body_style_application();
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "스타일을 가져올 한 문단의 본문 범위를 선택하세요.");
         };

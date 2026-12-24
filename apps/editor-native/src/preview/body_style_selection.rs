@@ -995,7 +995,16 @@ impl Preview {
         &mut self, captured: BodyStyleSelection, name: &str,
     ) -> Result<(), DocumentError> {
         self.validate_body_style_selection(&captured)?;
-        let (version, _) = self.editor.create_paragraph_style(captured.version, captured.current, name)?;
+        let (mut version, added) = self.editor.create_paragraph_style(captured.version, captured.current, name)?;
+        // Hangul 2024 puts a style added in its dialog right behind the style it was made from (12-24:
+        // made at 바탕글, it is style 1 and the others move down). Where the styles cannot be reordered
+        // it stays last.
+        let wanted = captured.current.saturating_add(1);
+        if wanted < added {
+            if let Ok(moved) = self.editor.move_paragraph_style(version, added, wanted) {
+                version = moved;
+            }
+        }
         self.refresh_formatted_body(version);
         Ok(())
     }

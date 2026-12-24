@@ -405,7 +405,8 @@ fn set_fill(fill: &mut Fill, look: &ObjectFill, new_picture: Option<u16>) -> Res
                 Some(id) => ImageFill { bin_data_id: id, fill_mode: mode, brightness: 0, contrast: 0, effect: 0 },
                 None => ImageFill { fill_mode: mode, ..fill.image.clone().ok_or(InvalidRange)? },
             };
-            Fill { fill_type: FillType::Image, image: Some(image), alpha, ..Fill::default() }
+            // Hangul 2024 keeps the colour or gradation the object had beside its picture (12-24).
+            Fill { fill_type: FillType::Image, image: Some(image), alpha, solid: fill.solid, gradient: fill.gradient.clone(), ..Fill::default() }
         }
     };
     Ok(())

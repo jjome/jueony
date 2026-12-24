@@ -752,7 +752,7 @@ fn fill_fields(window: HWND, current: &TableProperties) {
     let picture = if current.picture.is_some() { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_ON), picture) };
     let _ = unsafe { CheckDlgButton(window, i32::from(PICTURE_EMBED), BST_CHECKED) };
-    hd::fill_combo(window, PICTURE_MODE, &PICTURE_MODES, usize::from(current.picture.unwrap_or(0)));
+    hd::fill_combo(window, PICTURE_MODE, &PICTURE_MODES, usize::from(current.picture.unwrap_or(5)) /* Hangul 2024 starts at 크기에 맞추어 (12-24) */);
     set_text(window, PICTURE_FILE, if current.picture.is_some() { "(문서에 들어 있는 그림)" } else { "" });
     let repeat = if current.pagination.is_some_and(|pagination| pagination.repeat_header) { BST_CHECKED } else { BST_UNCHECKED };
     let _ = unsafe { CheckDlgButton(window, i32::from(REPEAT), repeat) };
@@ -1382,6 +1382,9 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
                     BORDER_COLOUR => choose_border_colour(window, choices),
                     PATTERN => choose_pattern_colour(window, choices),
                     PICTURE_PICK => choose_picture(window),
+                    // Hangul 2024 opens 그림 넣기 as soon as 그림 is ticked with no picture chosen yet (12-24).
+                    PICTURE_ON if unsafe { IsDlgButtonChecked(window, i32::from(PICTURE_ON)) } == BST_CHECKED.0
+                        && PICTURE.with_borrow(Option::is_none) => choose_picture(window),
                     GRAD_START | GRAD_END => {
                         let cell = if id == GRAD_START { &choices.gradient_start } else { &choices.gradient_end };
                         if let Some(colour) = pick_under(window, id) {

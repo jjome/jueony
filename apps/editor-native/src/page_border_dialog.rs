@@ -311,7 +311,7 @@ pub(crate) fn choose_page_border(owner: HWND, setting: PageBorderSetting, sectio
         sections,
         colour: Cell::new([0, 0, 0]),
         face: Cell::new([255, 255, 255]),
-        pattern: Cell::new([0, 0, 0]),
+        pattern: Cell::new([0x99, 0x99, 0x99]), // Hangul 2024 starts 무늬 색 at this grey (12-24)
         gradient_start: Cell::new(FIRST_GRADIENT.start),
         gradient_end: Cell::new(FIRST_GRADIENT.end),
         gradient_kind: Cell::new(FIRST_GRADIENT.kind),

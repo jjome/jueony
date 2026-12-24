@@ -244,16 +244,16 @@ impl EngineDocument {
             desired.fill = Fill::default();
             request["fillType"] = serde_json::json!("none");
         } else {
-            // 무늬 on no 면 색 lies on white, as Hangul shows it.
-            let background = frame.fill.unwrap_or([255, 255, 255]);
+            // 무늬 on no 면 색 keeps no face colour, as Hangul 2024 stores it (faceColor="none", 12-24).
+            let background = frame.fill;
             let pattern_type = if pattern == 0 { -1 } else { i32::from(pattern) };
             desired.fill = Fill {
                 fill_type: FillType::Solid,
-                solid: Some(SolidFill { background_color: colour(background), pattern_color: colour(ink), pattern_type }),
+                solid: Some(SolidFill { background_color: background.map_or(0xFFFF_FFFF, colour), pattern_color: colour(ink), pattern_type }),
                 ..Fill::default()
             };
             request["fillType"] = serde_json::json!("solid");
-            request["fillColor"] = serde_json::json!(hex(background));
+            request["fillColor"] = serde_json::json!(background.map_or("none".to_string(), hex));
             request["patternType"] = serde_json::json!(pattern_type);
             request["patternColor"] = serde_json::json!(hex(ink));
         }

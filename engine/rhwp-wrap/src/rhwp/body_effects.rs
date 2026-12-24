@@ -231,16 +231,16 @@ impl EngineDocument {
             request["fillType"] = "none".into();
             Fill::default()
         } else {
-            // 무늬 on no 면 색 lies on white, as Hangul shows it.
-            let background = frame.fill.unwrap_or([255, 255, 255]);
+            // 무늬 on no 면 색 keeps no face colour, as Hangul 2024 stores it (faceColor="none", 12-24).
+            let background = frame.fill;
             let pattern_type = if pattern == 0 { -1 } else { i32::from(pattern) };
             request["fillType"] = "solid".into();
-            request["fillColor"] = css(background).into();
+            request["fillColor"] = background.map_or("none".to_string(), css).into();
             request["patternColor"] = css(ink).into();
             request["patternType"] = pattern_type.into();
             Fill {
                 fill_type: FillType::Solid,
-                solid: Some(SolidFill { background_color: colour(background), pattern_color: colour(ink), pattern_type }),
+                solid: Some(SolidFill { background_color: background.map_or(0xFFFF_FFFF, colour), pattern_color: colour(ink), pattern_type }),
                 ..Fill::default()
             }
         };
@@ -262,7 +262,7 @@ impl EngineDocument {
         let mods = CharShapeMods { border_fill_id: Some(id), ..CharShapeMods::default() };
         let wanted = crate::CharacterFrame {
             pattern: if pattern == 0 { (0, [0, 0, 0]) } else { frame.pattern },
-            fill: if frame.fill.is_none() && pattern != 0 { Some([255, 255, 255]) } else { frame.fill },
+            fill: frame.fill,
             sides: frame.sides.map(|side| if side.0 == 0 { (0, 0, [0, 0, 0]) } else { side }),
         };
         self.apply_character_mods(range, mods, request.to_string(), existing.is_none().then_some(desired),

@@ -264,7 +264,7 @@ pub(crate) fn edit(owner: HWND, current: &CellsState, each: bool, block: bool, t
         changed: Cell::new([false; 6]),
         colour: Cell::new(look.lines.iter().flatten().find(|line| line.kind != 0).map_or([0; 3], |line| line.color)),
         face: Cell::new(face.unwrap_or([255; 3])),
-        pattern: Cell::new(pattern.map_or([0; 3], |(_, colour)| colour)),
+        pattern: Cell::new(pattern.map_or([0x99; 3], |(_, colour)| colour)),
         gradient_start: Cell::new(gradient.start),
         gradient_end: Cell::new(gradient.end),
         gradient_kind: Cell::new(gradient.kind),

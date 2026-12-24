@@ -11,6 +11,19 @@ index 5f6c9eb..4040aa3 100644
          let info=&self.document.doc_info;if info.bullets.len()>=200||info.char_shapes.is_empty(){return Err(fail("글머리표 정의 한도 또는 글자 모양 원본을 확인하세요."));}
          let ps=&info.para_shapes[self.document.sections[s].paragraphs[p].para_shape_id as usize];
          if ps.head_type==crate::model::style::HeadType::Bullet&&info.bullets.get(ps.numbering_id as usize-1).is_some_and(|b|b.bullet_char==character){return Err(fail("글머리표의 변경 내용이 없습니다."));}
+diff --git a/src/document_core/commands/agent_paragraph_decoration.rs b/src/document_core/commands/agent_paragraph_decoration.rs
+index d97fba1..d2cebd5 100644
+--- a/src/document_core/commands/agent_paragraph_decoration.rs
++++ b/src/document_core/commands/agent_paragraph_decoration.rs
+@@ -29,7 +29,7 @@ impl DocumentCore{
+         for(key,val)in props{match key.as_str(){
+             "borderLeft"|"borderRight"|"borderTop"|"borderBottom"=>{let valid=val.as_object().is_some_and(|o|o.len()==3&&o.keys().all(|k|["type","width","color"].contains(&k.as_str())));if !valid||!val["type"].as_u64().is_some_and(|n|n<=1)||!val["width"].as_u64().is_some_and(|n|n<=15)||!color(&val["color"])||val["type"]==0&&(val["width"]!=0||val["color"].as_str()!=Some("#000000")){return Err(fail("Invalid basic border"));}}
+             "fillType"=>{if !val.as_str().is_some_and(|s|["none","solid"].contains(&s)){return Err(fail("Only none/solid fill is supported"));}}
+-            "fillColor"=>{if !color(val){return Err(fail("Invalid fill color"));}}
++            "fillColor"=>{if !color(val)&&val.as_str()!=Some("none"){return Err(fail("Invalid fill color"));}}
+             "borderSpacing"=>{if !val.as_array().is_some_and(|a|a.len()==4&&a.iter().all(|n|n.as_i64().is_some_and(|n|(0..=5669).contains(&n)))){return Err(fail("Invalid border spacing"));}}
+             "borderConnect"|"borderIgnoreMargin"=>{if !val.is_boolean(){return Err(fail("Invalid border flag"));}}
+             _=>return Err(fail("Unsupported decoration property")),
 diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
 index f5af78d..54bfc01 100644
 --- a/src/document_core/commands/header_footer_ops.rs

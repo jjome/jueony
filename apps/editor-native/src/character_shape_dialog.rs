@@ -226,7 +226,7 @@ pub(crate) fn edit_character_shape(owner: HWND, target: CharacterShapeTarget) ->
         shown: std::cell::Cell::new(0), tab: std::cell::Cell::new(0),
         border_colour: std::cell::Cell::new(frame.and_then(|frame| frame.sides.iter().find(|side| side.0 != 0).map(|side| side.2)).unwrap_or([0, 0, 0])),
         fill_colour: std::cell::Cell::new(frame.and_then(|frame| frame.fill).unwrap_or([255, 255, 0])),
-        pattern_colour: std::cell::Cell::new(frame.filter(|frame| frame.pattern.0 != 0).map_or([0, 0, 0], |frame| frame.pattern.1)),
+        pattern_colour: std::cell::Cell::new(frame.filter(|frame| frame.pattern.0 != 0).map_or([0x99, 0x99, 0x99], |frame| frame.pattern.1)),
         sides: std::cell::Cell::new(frame.map_or([NO_SIDE; 4], |frame| frame.sides)),
         preset_fonts: std::cell::Cell::new(false),
     };

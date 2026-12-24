@@ -296,7 +296,7 @@ pub(crate) fn edit_paragraph_shape(
         initial_decoration: decoration,
         border_colour: Cell::new(decoration.and_then(|frame| frame.sides.iter().find(|side| side.0 != 0).map(|side| side.2)).unwrap_or([0, 0, 0])),
         fill_colour: Cell::new(decoration.and_then(|frame| frame.fill).unwrap_or([229, 229, 229])),
-        pattern_colour: Cell::new(decoration.filter(|frame| frame.pattern.0 != 0).map_or([0, 0, 0], |frame| frame.pattern.1)),
+        pattern_colour: Cell::new(decoration.filter(|frame| frame.pattern.0 != 0).map_or([0x99, 0x99, 0x99], |frame| frame.pattern.1)),
         sides: Cell::new(decoration.map_or([NO_SIDE; 4], |frame| frame.sides)),
         result: RefCell::new(None),
     };

@@ -158,12 +158,12 @@ fn border_fill_id(
     let fill = if fill.is_none() && pattern.0 == 0 {
         Fill::default()
     } else {
-        // 무늬 on no 면 색 lies on white, as Hangul shows it.
+        // 무늬 on no 면 색 keeps no face colour, as Hangul 2024 stores it (faceColor="none", 12-24).
         let pattern_type = if pattern.0 == 0 { -1 } else { i32::from(pattern.0) };
         Fill {
             fill_type: FillType::Solid,
             solid: Some(SolidFill {
-                background_color: colour(fill.unwrap_or([255, 255, 255])), pattern_color: colour(pattern.1), pattern_type,
+                background_color: fill.map_or(0xFFFF_FFFF, colour), pattern_color: colour(pattern.1), pattern_type,
             }),
             ..Fill::default()
         }

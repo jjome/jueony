@@ -200,14 +200,33 @@ pub(crate) fn number_cells(existing: &[(u16, String)], new: &[BasicNumberingPatt
     cells
 }
 
-/// The 문단 번호 grid with Jueony's level schemes between the new patterns and the document's
-/// numberings; the paragraph's own numbering keeps its cell.
+/// The ten shapes of Hangul 2024's 문단 번호 모양 list, in its order: each level's text and number kind
+/// (read 12-24 from the documents Hangul saved after each one was chosen in its own dialog).
+const HANGUL_NUMBERINGS: [[(&str, u8); 10]; 10] = [
+    [("^1.", 0), ("^2.", 8), ("^3)", 0), ("^4)", 8), ("(^5)", 0), ("(^6)", 8), ("^7", 1), ("^8", 9), ("", 0), ("", 0)],
+    [("(^1)", 0), ("(^2)", 8), ("(^3)", 5), ("^4)", 0), ("^5)", 8), ("^6)", 5), ("^7", 1), ("^8", 9), ("^9", 7), ("", 0)],
+    [("^1)", 0), ("^2)", 8), ("^3)", 5), ("(^4)", 0), ("(^5)", 8), ("(^6)", 5), ("^7", 1), ("^8", 9), ("^9", 7), ("", 0)],
+    [("^1", 1), ("(^2)", 10), ("(^3)", 5), ("^4)", 0), ("^5)", 10), ("^6)", 5), ("-", 0), ("", 0), ("", 0), ("", 0)],
+    [("^1)", 8), ("^2)", 5), ("(^3)", 0), ("(^4)", 8), ("(^5)", 5), ("^6", 1), ("-", 0), ("", 0), ("", 0), ("", 0)],
+    [("(^1)", 10), ("(^2)", 0), ("(^3)", 5), ("^4)", 0), ("^5)", 5), ("^6", 1), ("-", 0), ("", 0), ("", 0), ("", 0)],
+    [("^1.", 2), ("^2.", 4), ("^3.", 0), ("^4)", 3), ("^5)", 5), ("^6)", 0), ("^7", 1), ("^8", 7), ("", 0), ("", 0)],
+    [("^1.", 3), ("^2.", 5), ("(^3)", 3), ("(^4)", 5), ("^5)", 3), ("^6)", 5), ("-", 0), ("", 0), ("", 0), ("", 0)],
+    [("^1.", 4), ("^2.", 0), ("^3,", 8), ("(^4)", 5), ("(^5)", 0), ("(^6)", 8), ("^7", 7), ("^8", 1), ("^9", 9), ("", 0)],
+    [("^1.", 0), ("^1.^2.", 0), ("^1.^2.^3.", 0), ("^1.^2.^3.^4.", 0), ("^1.^2.^3.^4.^5.", 0), ("^1.^2.^3.^4.^5.^6.", 0), ("^1.^2.^3.^4.^5.^6.^7.", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9.", 0), ("^1.^2.^3.^4.^5.^6.^7.^8.^9.^:.", 0)],
+];
+
+/// The 문단 번호 grid: (없음), Hangul's ten shapes, then the document's numberings while there is room;
+/// the paragraph's own numbering keeps its cell.
 pub(crate) fn number_grid(existing: &[(u16, String)], new: &[BasicNumberingPattern], current: Option<u16>) -> Vec<Number> {
-    let schemes = [0, 2, 3, 4, 5, 8].into_iter().filter_map(crate::outline_number_dialog::engine_levels).map(|levels| {
-        Number::Scheme(jueony_editor_native::text_format::NumberingSpec::of_seven(levels))
+    // Hangul's own ten shapes come first, in its order; a paragraph that can start a list takes any of them.
+    let _ = new;
+    let schemes = HANGUL_NUMBERINGS.iter().map(|levels| {
+        Number::Scheme(jueony_editor_native::text_format::NumberingSpec {
+            levels: std::array::from_fn(|level| (levels[level].0.to_owned(), levels[level].1)),
+            start: 1,
+        })
     });
     let mut cells = vec![Number::None];
-    cells.extend(new.iter().map(|pattern| Number::New(*pattern)));
     cells.extend(schemes);
     let room = 12_usize.saturating_sub(cells.len());
     let own = existing.iter().filter(|(id, _)| Some(*id) == current);

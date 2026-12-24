@@ -49,12 +49,15 @@ fn numbering(spec: &NumberingSpec, extended: bool) -> Numbering {
         definition.level_formats[level].clone_from(format);
     }
     definition.level_start_numbers[0] = u32::from(spec.start);
-    definition.start_number = if spec.start == 1 { 0 } else { spec.start };
+    // A numbering chosen in Hangul 2024's 문단 번호 모양 list is stored with its start number, 1 too
+    // (12-24); only the numbering Hangul makes by itself for 문단 번호 적용 keeps 0.
+    definition.start_number = spec.start;
     if extended {
         definition.raw_para_heads = Some((0..10).map(|level| {
             let (text, code) = spec.levels.get(level).map_or(("", 0), |(text, code)| (text.as_str(), *code));
             let start = if level == 0 { spec.start } else { 1 };
-            let checkable = u8::from(matches!(code, 1 | 6 | 7 | 9 | 11 | 14));
+            // Hangul 2024 writes 1 for the odd number kinds (① i a ⓐ ㉮ ㉠ 一), as its own lists show (12-24).
+            let checkable = u8::from(code % 2 == 1);
             let attributes = format!(
                 "start=\"{start}\" level=\"{}\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" widthAdjust=\"0\" \
                  textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"{}\" charPrIDRef=\"4294967295\" checkable=\"{checkable}\"",

@@ -112,9 +112,10 @@ mod tests {
 
     #[test]
     fn fixed_and_empty_marks_survive_saving() {
-        let bullets: [(&str, u8); 7] = [("●", 0), ("■", 0), ("▶", 0), ("◆", 0), ("○", 0), ("□", 0), ("▷", 0)];
+        // Hangul 2024's own marks for these two schemes (12-24).
+        let bullets: [(&str, u8); 7] = [("\u{F06C}", 0), ("\u{F06E}", 0), ("▶", 0), ("\u{F09F}", 0), ("\u{F0A7}", 0), ("\u{25B8}", 0), ("-", 0)];
         let none: [(&str, u8); 7] = [("", 0); 7];
-        let chapters: [(&str, u8); 7] = [("제^1장", 0), ("제^2절", 0), ("제^3항", 0), ("-", 0), ("^5.", 0), ("^6.", 8), ("^7)", 0)];
+        let chapters: [(&str, u8); 7] = [("제^1장", 0), ("제^2절", 0), ("제^3항", 0), ("-", 0), ("", 0), ("", 0), ("", 0)];
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             for levels in [bullets, chapters, none] {
                 let seed = new_document(NewDocument::default()).unwrap();

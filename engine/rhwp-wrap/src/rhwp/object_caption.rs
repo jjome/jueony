@@ -265,8 +265,12 @@ impl EngineDocument {
         let texts: Vec<String> = source.paragraphs.iter().map(|paragraph| paragraph.text.clone()).collect();
         let mut staged = original.clone();
         let styles = &staged.doc_info.styles;
-        let style_index = styles.iter().position(|style| style.style_type == 0 && style.local_name == "캡션")
-            .or_else(|| styles.iter().position(|style| style.style_type == 0));
+        // 캡션 넣기 gives the new caption the 캡션 style; a caption made in 표/셀 속성 or 개체 속성 starts in
+        // the first paragraph style (바탕글), as Hangul 2024's own dialog makes it (12-24).
+        let named = if matches!(edit, CaptionEdit::Setting(_)) { None } else {
+            styles.iter().position(|style| style.style_type == 0 && style.local_name == "캡션")
+        };
+        let style_index = named.or_else(|| styles.iter().position(|style| style.style_type == 0));
         let line = style_index.map(|index| {
             let mut line = Paragraph::new_empty();
             line.para_shape_id = styles[index].para_shape_id;
@@ -308,7 +312,8 @@ impl EngineDocument {
                     caption.width = wanted.width;
                     caption.spacing = wanted.gap;
                     caption.include_margin = wanted.wide;
-                    caption.max_width = span;
+                    // A side caption is as wide as its 크기; one above or below spans the object.
+                    caption.max_width = if wanted.place >= 2 { wanted.width } else { span };
                     common.attr |= CAPTION_FLAG;
                 }
                 CaptionEdit::Remove => {

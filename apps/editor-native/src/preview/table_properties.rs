@@ -217,7 +217,11 @@ impl Preview {
                 version = self.editor.set_table_placement(version, table, placement)?;
             }
             // The position comes after the placement: a table floats before it can be placed.
-            if let (Some(position), true) = (after.position, after.position != before.position) {
+            // Hangul 2024's own dialog (12-24) writes 문단 as the 가로 기준 of a 글자처럼 취급 table when
+            // it is applied, whatever the table held.
+            let inline = after.placement.is_some_and(|(treat_as_char, _)| treat_as_char);
+            let wanted = after.position.map(|position| if inline { jueony_editor_native::TablePosition { horz_relative: 3, ..position } } else { position });
+            if let (Some(position), true) = (wanted, wanted != before.position) {
                 version = self.editor.set_table_position(version, table, position)?;
             }
             if let (Some(spacing), true) = (after.cell_spacing, after.cell_spacing != before.cell_spacing) {
@@ -231,7 +235,7 @@ impl Preview {
             }
             if after.caption && !before.caption {
                 version = self.editor.edit_caption(version, BodyObjectAddress { anchor: table.anchor, control: table.control },
-                    &jueony_editor_native::cell_looks::CaptionEdit::Place(1))?;
+                    &jueony_editor_native::cell_looks::CaptionEdit::Setting(jueony_editor_native::cell_looks::CaptionPlace { place: 1, width: 8504, gap: 850, wide: false }))?;
             }
             if let (Some(will), Some(was)) = (after.protection, before.protection) {
                 if will != (was.0 && will.0, was.1 && will.1) {

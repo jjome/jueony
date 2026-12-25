@@ -4059,9 +4059,10 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
         self.host.set_cell_fill(version, cell, color)
     }
 
-    /// Takes every border off a table's cells (label sheets).
-    pub fn make_label_table(&mut self, version: DocumentVersion, table: TableAddress) -> Result<DocumentVersion, DocumentError> {
-        self.host.make_label_table(version, table)
+    /// Takes every border off a table's cells (label sheets). `label` is the label information Hangul keeps
+    /// with such a table, in the order of HWPX `hp:label`'s attributes.
+    pub fn make_label_table(&mut self, version: DocumentVersion, table: TableAddress, label: Option<[i32; 11]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.make_label_table(version, table, label)
     }
 
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.

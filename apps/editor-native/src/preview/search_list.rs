@@ -461,9 +461,16 @@ impl Preview {
         };
         self.apply_page_setup(version, section, setup)?;
         let (version, at) = self.body_insertion()?;
-        let (mut version, table) = self.place_label_table(version, at, columns, rows, size)?;
+        // The label's measures, as Hangul 2024 keeps them with the table (HWPX `hp:label`): top and left
+        // margin, label width and height, the gaps (none here), columns, rows, portrait, paper size.
+        let number = |length: PageLength| i32::try_from(length.0).unwrap_or(i32::MAX);
+        let label = Some([
+            number(margins.1), number(margins.0), number(size.0), number(size.1), 0, 0,
+            i32::from(columns), i32::from(rows), 0, number(paper.0), number(paper.1),
+        ]);
+        let (mut version, table) = self.place_label_table(version, at, columns, rows, size, label)?;
         for _ in 1..pages {
-            version = self.append_label_page(version, at.paragraph.section, columns, rows, size)?.0;
+            version = self.append_label_page(version, at.paragraph.section, columns, rows, size, label)?.0;
         }
         let first = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
         self.publish_cell_caret(version, first);
@@ -473,13 +480,14 @@ impl Preview {
     /// One page of labels: a borderless, top-aligned table at `at`.
     fn place_label_table(
         &mut self, version: DocumentVersion, at: TextPosition, columns: u16, rows: u16, size: (PageLength, PageLength),
+        label: Option<[i32; 11]>,
     ) -> Result<(DocumentVersion, jueony_editor_native::TableAddress), DocumentError> {
         let mut version = self.editor.insert_table(version, at, rows, columns)?;
         let table = match self.editor.tables(version, at.paragraph)?.as_slice() {
             [table] => *table,
             _ => return Err(DocumentError::InvalidRange),
         };
-        version = self.editor.make_label_table(version, table)?;
+        version = self.editor.make_label_table(version, table, label)?;
         // As Hangul 2024 lays a label sheet out (12-24): no margins outside or inside the table, cells
         // with margins of their own set to nothing, split at cells over a page with 제목 줄 반복.
         version = self.editor.set_table_outer_margin(version, table, [0; 4])?;
@@ -518,6 +526,7 @@ impl Preview {
     /// because a table may not be taller than the page body.
     fn append_label_page(
         &mut self, version: DocumentVersion, section: usize, columns: u16, rows: u16, size: (PageLength, PageLength),
+        label: Option<[i32; 11]>,
     ) -> Result<(DocumentVersion, jueony_editor_native::TableAddress), DocumentError> {
         let last = (0..).map(|index| Paragraph { section, index })
             .take_while(|paragraph| self.editor.paragraph(version, *paragraph).is_ok())
@@ -530,7 +539,7 @@ impl Preview {
             let receipt = self.editor.split_paragraph(version, TextPosition { paragraph: last, byte: text_length })?;
             (receipt.version, receipt.caret)
         };
-        self.place_label_table(version, at, columns, rows, size)
+        self.place_label_table(version, at, columns, rows, size, label)
     }
 
     /// 라벨 새 쪽 추가하기: another page of labels shaped like the caret's label table.
@@ -545,7 +554,8 @@ impl Preview {
         let cells = self.editor.table_cell_edges(version, cell.table)?.ok_or(DocumentError::InvalidRange)?;
         let rows = cells.iter().map(|(row, _, _)| row + 1).max().ok_or(DocumentError::InvalidRange)?;
         let columns = cells.iter().map(|(_, column, _)| column + 1).max().ok_or(DocumentError::InvalidRange)?;
-        let (version, table) = self.append_label_page(version, cell.table.anchor.section, columns, rows, size)?;
+        // A page added later has no sheet measures to hand; Hangul's own come with the first table.
+        let (version, table) = self.append_label_page(version, cell.table.anchor.section, columns, rows, size, None)?;
         let first = CellTextPosition { paragraph: CellParagraph { table, row: 0, column: 0, paragraph: 0 }, byte: 0 };
         self.publish_cell_caret(version, first);
         Ok(())

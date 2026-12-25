@@ -2824,7 +2824,7 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn make_label_table(&self, _document: &mut Self::Document, _table: TableAddress) -> Result<bool, DocumentError> {
+    fn make_label_table(&self, _document: &mut Self::Document, _table: TableAddress, _label: Option<[i32; 11]>) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

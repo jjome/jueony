@@ -2383,8 +2383,8 @@ impl DocumentEngine for RhwpWrap {
         document.cell_fill(engine_cell(cell)).map_err(edit_error)
     }
 
-    fn make_label_table(&self, document: &mut Document, table: TableAddress) -> Result<bool, DocumentError> {
-        document.make_label_table(engine_table(table)).map_err(edit_error)
+    fn make_label_table(&self, document: &mut Document, table: TableAddress, label: Option<[i32; 11]>) -> Result<bool, DocumentError> {
+        document.make_label_table(engine_table(table), label).map_err(edit_error)
     }
 
     fn set_table_look(&self, document: &mut Document, table: TableAddress, look: [Option<[u8; 3]>; 4]) -> Result<bool, DocumentError> {

@@ -153,12 +153,31 @@ impl EngineDocument {
 
     /// Makes a table a label sheet: every cell loses its borders (keeping its fill) and writes from
     /// the top. False when it already was one.
-    pub(crate) fn make_label_table(&mut self, address: TableAddress) -> Result<bool, EditDocumentError> {
+    pub(crate) fn make_label_table(&mut self, address: TableAddress, label: Option<[i32; 11]>) -> Result<bool, EditDocumentError> {
         // Hangul 2024's label cells have no lines, and those lines are white (12-24).
-        self.rework_table_cells(address, true, &|_, _, desired| {
+        let changed = self.rework_table_cells(address, true, &|_, _, desired| {
             for border in &mut desired.borders {
                 *border = BorderLine { line_type: BorderLineType::None, width: 0, color: 0x00FF_FFFF };
             }
+        })?;
+        // Hangul 2024 keeps the label's measures with the table (HWPX `hp:label`; 12-25) and marks the
+        // table with bit 28 of its attribute.
+        let Some(label) = label else { return Ok(changed) };
+        if body_table(&self.core, address).ok_or(EditDocumentError::UnsupportedContent)?.label == Some(label) {
+            return Ok(changed);
+        }
+        let anchor = address.anchor;
+        self.atomic_edit(|core| {
+            let section = core.document_mut().sections.get_mut(anchor.section).ok_or(EditDocumentError::EditFailed)?;
+            let Some(Control::Table(table)) = section.paragraphs.get_mut(anchor.paragraph)
+                .and_then(|paragraph| paragraph.controls.get_mut(address.control))
+            else {
+                return Err(EditDocumentError::EditFailed);
+            };
+            table.label = Some(label);
+            table.common.hwp5_gen_shape_attr_bit28 = true;
+            section.raw_stream = None;
+            Ok(true)
         })
     }
 
@@ -530,8 +549,8 @@ mod borderless_tests {
         let body = BodyParagraph { section: 0, paragraph: 0 };
         seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 2, columns: 2 }).unwrap();
         let table = seed.tables_in_paragraph(body).unwrap()[0];
-        assert_eq!(seed.make_label_table(table), Ok(true));
-        assert_eq!(seed.make_label_table(table), Ok(false));
+        assert_eq!(seed.make_label_table(table, None), Ok(true));
+        assert_eq!(seed.make_label_table(table, None), Ok(false));
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
             let model = body_table(&reopened.inner.core, table).unwrap();
@@ -556,7 +575,7 @@ mod label_sheet_tests {
         let body = BodyParagraph { section: 0, paragraph: 0 };
         seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 4, columns: 2 }).unwrap();
         let table = seed.tables_in_paragraph(body).unwrap()[0];
-        seed.make_label_table(table).unwrap();
+        seed.make_label_table(table, None).unwrap();
         for row in 0..4 {
             for column in 0..2 {
                 seed.set_table_cell_size(table, (row, column), (PageLength(18000), PageLength(12000))).unwrap();
@@ -629,12 +648,12 @@ mod label_page_tests {
         let body = BodyParagraph { section: 0, paragraph: 0 };
         seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: body, byte: 0 }, rows: 2, columns: 2 }).unwrap();
         let table = seed.tables_in_paragraph(body).unwrap()[0];
-        seed.make_label_table(table).unwrap();
+        seed.make_label_table(table, None).unwrap();
         assert!(seed.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [false; 4]));
         let next = BodyParagraph { section: 0, paragraph: 1 };
         seed.apply(crate::DocumentEdit::InsertTable { at: TextPosition { paragraph: next, byte: 0 }, rows: 2, columns: 2 }).unwrap();
         let second = seed.tables_in_paragraph(next).unwrap()[0];
-        seed.make_label_table(second).unwrap();
+        seed.make_label_table(second, None).unwrap();
         assert!(seed.table_cell_edges(table).unwrap().iter().all(|(_, _, edges)| *edges == [false; 4]));
     }
 }

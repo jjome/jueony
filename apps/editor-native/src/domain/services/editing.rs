@@ -4036,13 +4036,13 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn make_label_table(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress,
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, label: Option<[i32; 11]>,
     ) -> Result<DocumentVersion, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
         self.record_optional_change(document, |engine, document| {
-            engine.make_label_table(document, table).map(|changed| ((), changed))
+            engine.make_label_table(document, table, label).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

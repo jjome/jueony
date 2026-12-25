@@ -5613,8 +5613,9 @@ impl Document {
     }
 
     /// Makes a table a label sheet: borderless cells that write from the top; false when it already was one.
-    pub fn make_label_table(&mut self, table: TableAddress) -> Result<bool, EditDocumentError> {
-        self.inner.make_label_table(table)
+    /// `label` is Hangul's label information for the table, in the order of HWPX `hp:label`'s attributes.
+    pub fn make_label_table(&mut self, table: TableAddress, label: Option<[i32; 11]>) -> Result<bool, EditDocumentError> {
+        self.inner.make_label_table(table, label)
     }
 
     /// What a rectangle of cells looks like and how it is set.

@@ -3580,9 +3580,9 @@ owner: BodyObjectAddress, original: &str, script: Option<&str>,
     }
 
     /// Takes every border off a table's cells (label sheets).
-    pub(crate) fn make_label_table(&mut self, version: DocumentVersion, table: TableAddress) -> Result<DocumentVersion, DocumentError> {
+    pub(crate) fn make_label_table(&mut self, version: DocumentVersion, table: TableAddress, label: Option<[i32; 11]>) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
-        self.editing.make_label_table(document, version, table)
+        self.editing.make_label_table(document, version, table, label)
     }
 
     /// 표마당: lines, first-row, first-column and banded-row colours for a whole table.

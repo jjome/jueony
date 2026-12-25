@@ -3361,8 +3361,15 @@ fn collect_preview(
         _ => None,
     };
     let (first_run, first_mark) = (page.text.len(), page.note_marks.len());
+    let first_table = page.tables.len();
     for child in &node.children {
         collect_preview(child, core, page, hit_clip, include_content, picture_budget);
+    }
+    // The tables of a 바탕쪽, a header or a footer (a 원고지's squares are one) are not edited in the
+    // body, so they come as their lines and cell colours instead of a frame to draw cells in.
+    if include_content && matches!(node.node_type, RenderNodeType::MasterPage | RenderNodeType::Header | RenderNodeType::Footer) {
+        page.tables.truncate(first_table);
+        story_tables(node, page);
     }
     if include_content && page.text.len() > first_run && page_objects::paints_text(node) {
         page.drawings.own_text.push((first_run, page.text.len()));
@@ -3784,6 +3791,37 @@ fn trim_tab_leaders(runs: &mut [PageTextRun]) {
             runs[index].bounds.width = width;
             runs[index].text = mark.to_string().repeat(count.max(1));
         }
+    }
+}
+
+/// The cell colours and lines of the tables under `node`, as the engine draws them.
+fn story_tables(node: &RenderNode, page: &mut crate::Page) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    match &node.node_type {
+        RenderNodeType::Table(_) => {
+            for rule in node.children.iter().filter_map(page_rule) {
+                if page.rules.len() < 8192 {
+                    page.rules.push(rule);
+                }
+            }
+        }
+        RenderNodeType::TableCell(_) => {
+            for child in &node.children {
+                let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
+                let whole = [child.bbox.x - node.bbox.x, child.bbox.y - node.bbox.y,
+                    child.bbox.width - node.bbox.width, child.bbox.height - node.bbox.height]
+                    .iter().all(|difference| difference.abs() < 0.01);
+                if let Some(color) = rectangle.style.fill_color.filter(|color| whole && child.visible && color >> 24 == 0) {
+                    page.cell_backgrounds.push((page_rect(child.bbox), page_background::rgb(color)));
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in &node.children {
+        story_tables(child, page);
     }
 }
 

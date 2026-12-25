@@ -863,6 +863,21 @@ mod manuscript_tests {
         }
     }
 
+    /// The editing view gets the squares' lines in the sheet's colour, not one frame round them.
+    #[test]
+    fn the_squares_of_a_sheet_are_shown() {
+        let mut sheet = new_document(NewDocument::default()).unwrap();
+        sheet.inner.make_manuscript(20, 10, 2126, [230, 40, 40]).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let page = open_document(&sheet.encode(format).unwrap()).unwrap().layout(crate::PageRange(0..1)).unwrap().pages.remove(0);
+            let red = |upright: bool| page.rules.iter().filter(|rule| rule.color == [230, 40, 40] && (rule.from.0 == rule.to.0) == upright).count();
+            assert!(page.tables.is_empty(), "{format:?} {:?}", page.tables);
+            // Ten rows of squares: nineteen lines between the squares of each at least, and a line
+            // above and below each row and the heading.
+            assert!(red(true) >= 21 && red(false) >= 21, "{format:?} {} {}", red(true), red(false));
+        }
+    }
+
     /// The writing stands on the squares: twenty characters a line, a line a row of squares.
     #[test]
     fn writing_on_a_sheet_takes_a_square_a_character() {

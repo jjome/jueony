@@ -647,6 +647,22 @@ index 73e2434..4ea8fb3 100644
          extra_properties: 0,
          field_id,
          ctrl_id: tags::FIELD_MEMO,
+diff --git a/src/document_core/queries/memo_ops.rs b/src/document_core/queries/memo_ops.rs
+index 4b9e7e3..26d2a71 100644
+--- a/src/document_core/queries/memo_ops.rs
++++ b/src/document_core/queries/memo_ops.rs
+@@ -64,7 +64,10 @@ fn command_time(command: &str) -> Option<u64> {
+ 
+ /// `CreateDateTime` of a memo's command, as HWPX writes it.
+ pub fn memo_created_text(command: &str) -> Option<String> {
+-    let seconds = (command_time(command)? - EPOCH) / 10_000_000;
++    // [Jueony] Hangul 2024 writes the local time here, with a Z all the same: the command's time of
++    // 14:15 UTC comes out as 23:15 on a machine set to Korean time (measured 12-25). Korean time is
++    // the one this follows.
++    let seconds = (command_time(command)? - EPOCH) / 10_000_000 + 9 * 3600;
+     let (days, left) = ((seconds / 86_400) as i64, seconds % 86_400);
+     // Days to a civil date.
+     let z = days + 719_468;
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
 index de17b6e..67953e7 100644
 --- a/src/document_core/queries/rendering.rs
@@ -803,7 +819,7 @@ index 0deae1f..d85d59b 100644
  
  /// 표 쪽 나눔 종류
 diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
-index 3deeff9..b72b903 100644
+index 3deeff9..998f2a9 100644
 --- a/src/parser/body_text.rs
 +++ b/src/parser/body_text.rs
 @@ -44,6 +44,9 @@ struct ParaTextParts {
@@ -842,7 +858,7 @@ index 3deeff9..b72b903 100644
                  para.has_para_text = true;
                  // [#5174] 묶음 빈칸 표기 출처는 **텍스트 축이 권위**다. PARA_HEADER 가 비트
                  // 30 을 빠뜨린 문단이 한컴 원본에도 있어(오라클 실측 9경로), 헤더만 믿으면
-@@ -411,6 +419,14 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+@@ -411,6 +419,24 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
          i += 1;
      }
  
@@ -852,12 +868,22 @@ index 3deeff9..b72b903 100644
 +            if &letters == MEMO_MARK_END_LETTERS && field.command.starts_with("MEMO/") {
 +                field.raw_type = Some("PROOFREADING_MARKS_CHANGE".to_string());
 +            }
++            // [Jueony] A 교정 부호: the header says `%unk` and the markers carry the kind's code.
++            let code = (u32::from(b'%') << 24) | (u32::from(letters[2]) << 16) | (u32::from(letters[1]) << 8) | u32::from(letters[0]);
++            if field.ctrl_id == tags::FIELD_UNKNOWN {
++                if let Some(name) = tags::mark_field_type(code) {
++                    field.ctrl_id = code;
++                    if field.raw_type.is_none() {
++                        field.raw_type = Some(name.to_string());
++                    }
++                }
++            }
 +        }
 +    }
      para.import_track_tags();
      para.import_markpen_range_tags();
      para.seal_native_source_synthetic_rows();
-@@ -483,6 +499,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -483,6 +509,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
      let mut title_marks: Vec<TitleMark> = Vec::new();
      let mut orphan_field_ends: Vec<OrphanFieldEnd> = Vec::new();
      let mut field_end_full_ids = false;
@@ -865,7 +891,7 @@ index 3deeff9..b72b903 100644
      let mut nb_space_control = false;
      let mut pos = 0;
      // 확장 컨트롤(extended) 카운터 → controls[] 인덱스와 1:1 대응
-@@ -573,6 +590,9 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -573,6 +600,9 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
                      if data.get(pos + 5) == Some(&b'%') {
                          field_end_full_ids = true;
                      }
@@ -875,7 +901,7 @@ index 3deeff9..b72b903 100644
                      // HWP5 는 인라인 개체도 char_count 를 전진시키므로(8유닛 슬롯)
                      // 텍스트 축 0길이가 곧 "안쪽이 비었다"를 뜻한다 — 별도 보정 불필요.
                      field_ranges.push(FieldRange {
-@@ -732,6 +752,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -732,6 +762,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
          title_marks,
          orphan_field_ends,
          field_end_full_ids,
@@ -898,19 +924,33 @@ index d1b8801..d4303b8 100644
          if ctrl_data.len() >= 32 {
              table.outer_margin_left = i16::from_le_bytes([ctrl_data[24], ctrl_data[25]]);
 diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
-index 139e0b4..b77636f 100644
+index 139e0b4..33e7234 100644
 --- a/src/parser/control/shape.rs
 +++ b/src/parser/control/shape.rs
-@@ -26,7 +26,7 @@ use crate::parser::tags;
+@@ -26,7 +26,21 @@ use crate::parser::tags;
  /// 그리기 개체 컨트롤 파싱
  pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> Control {
      // CTRL_HEADER에서 공통 개체 속성 파싱
 -    let common = parse_common_obj_attr(ctrl_data);
 +    let mut common = parse_common_obj_attr(ctrl_data);
++    // [Jueony] 문단 첫 글자 장식: the set Hangul 2024 writes right under the header, 1 = 2줄, 2 = 3줄 (12-25).
++    const DROP_CAP_SET: [u8; 20] = [
++        0x1b, 0x02, 0x01, 0x00, 0x00, 0x00, 0x03, 0x30, 0x00, 0x80, 0x03, 0x30, 0x01, 0x00, 0x00, 0x00, 0x01, 0x70, 0x09, 0x00,
++    ];
++    if let Some(kind) = child_records.iter()
++        .find(|record| record.tag_id == tags::HWPTAG_CTRL_DATA && record.data.len() == 24 && record.data[..20] == DROP_CAP_SET)
++        .map(|record| record.data[20])
++    {
++        common.drop_cap_style = match kind {
++            1 => crate::model::shape::DropCapStyle::DoubleLine,
++            2 => crate::model::shape::DropCapStyle::TripleLine,
++            _ => common.drop_cap_style,
++        };
++    }
  
      // 자식 레코드에서 SHAPE_COMPONENT와 개별 도형 태그 찾기
      let mut drawing = DrawingObjAttr::default();
-@@ -84,6 +84,14 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+@@ -84,6 +98,14 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
                  drawing.shadow_offset_y = parsed.shadow_offset_y;
                  drawing.inst_id = parsed.inst_id;
                  drawing.shadow_alpha = parsed.shadow_alpha;
@@ -925,6 +965,30 @@ index 139e0b4..b77636f 100644
              }
              tags::HWPTAG_SHAPE_COMPONENT_CONTAINER if !shape_component_parsed => {
                  shape_component_parsed = true;
+@@ -200,6 +222,11 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+         }
+ 
+         drawing.text_box = Some(text_box);
++        // [Jueony] Bit 19 of the flip word is HWPX rotateimage (Hangul 2024, 12-25: a 문단 첫 글자 장식 box).
++        // Only for a shape with text: a plain rectangle Jueony made carries the bit without the property.
++        if drawing.shape_attr.flip & 0x0008_0000 != 0 {
++            drawing.shape_attr.rotate_image = true;
++        }
+     }
+ 
+     // 캡션을 drawing에 저장 (도형 공통)
+@@ -392,7 +419,10 @@ pub(crate) fn parse_common_obj_attr(ctrl_data: &[u8]) -> CommonObjAttr {
+     // 됐고, 한글이 상호참조 순번을 전부 1 로 재계산했다(07276 상호참조 153중
+     // 101 오염). bit26/28 개별 보존 플래그(hwp5_gen_shape_attr_bit26/28)는
+     // attr verbatim 왕복용으로 그대로 둔다.
+-    common.numbering_type = match (attr >> 26) & 0x7 {
++    // [Jueony] The kind is bits 26-27. Bit 28 is a flag of its own: Hangul 2024 writes TABLE tables
++    // with 0x18 in the top byte and a PICTURE rectangle with 0x14 (measured 12-25), and a label table
++    // carries it too.
++    common.numbering_type = match (attr >> 26) & 0x3 {
+         1 => crate::model::shape::ObjectNumberingType::Picture,
+         2 => crate::model::shape::ObjectNumberingType::Table,
+         3 => crate::model::shape::ObjectNumberingType::Equation,
 diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
 index ab04251..34143c8 100644
 --- a/src/parser/doc_info.rs
@@ -1180,17 +1244,47 @@ index b950cfc..fbf3c90 100644
          assert_eq!(parse_hatch_style("CROSS_DIAGONAL"), Some(6));
          assert_eq!(parse_hatch_style(""), None);
 diff --git a/src/parser/tags.rs b/src/parser/tags.rs
-index 3841623..401a2d3 100644
+index 3841623..69b4146 100644
 --- a/src/parser/tags.rs
 +++ b/src/parser/tags.rs
-@@ -395,6 +395,27 @@ pub const fn is_field_ctrl_id(id: u32) -> bool {
+@@ -395,6 +395,57 @@ pub const fn is_field_ctrl_id(id: u32) -> bool {
  /// HWP 파일에서 ctrl_id는 첫 문자가 MSB에 위치하는 big-endian 문자열 인코딩이다.
  /// 예: "secd" → 0x73656364 ('s'=MSB, 'd'=LSB)
  /// 파일에서는 DWORD(LE)로 저장되므로 바이트 순서: [0x64, 0x63, 0x65, 0x73]
 +/// [Jueony] The code Hangul 2024 puts in the text markers of a 교정 부호 field (`%%*a` 붙임표,
 +/// `%%*P` 칭찬표, ...), while the field's header says `%unk` (measured 12-25 on eight marks).
 +/// A field that carries such a code as its own id, or names the mark in its command, has one.
++/// [Jueony] The 교정 부호 field kinds and the code Hangul 2024 writes for each, as HWPX `fieldid` and in
++/// the HWP text markers (collected 12-25 from every Hangul-made file of the comparison runs). In HWP
++/// the field's header says `%unk` for all of them.
++pub const MARK_FIELD_TYPES: &[(&str, u32)] = &[
++    ("PROOFREADING_MARKS_ATTACH", ctrl_id(b"%%*a")),
++    ("PROOFREADING_MARKS_CLIPPING", ctrl_id(b"%%*C")),
++    ("PROOFREADING_MARKS_DELETE", ctrl_id(b"%%*d")),
++    ("PROOFREADING_MARKS_HYPERLINK", ctrl_id(b"%%*h")),
++    ("PROOFREADING_MARKS_LEFTMOVE", ctrl_id(b"%%*l")),
++    ("PROOFREADING_MARKS_LINE", ctrl_id(b"%%*L")),
++    ("PROOFREADING_MARKS_LINEATTACH", ctrl_id(b"%%*A")),
++    ("PROOFREADING_MARKS_LINETRANSFER", ctrl_id(b"%%*t")),
++    ("PROOFREADING_MARKS_PRAISE", ctrl_id(b"%%*P")),
++    ("PROOFREADING_MARKS_RIGHTMOVE", ctrl_id(b"%%*r")),
++    ("PROOFREADING_MARKS_SAWTOOTH", ctrl_id(b"%%*S")),
++    ("PROOFREADING_MARKS_SIGN", ctrl_id(b"%sig")),
++    ("PROOFREADING_MARKS_SIMPLECHANGE", ctrl_id(b"%%*c")),
++    ("PROOFREADING_MARKS_THINKING", ctrl_id(b"%%*T")),
++    ("PROOFREADING_MARKS_TRANSFER", ctrl_id(b"%%*n")),
++];
++
++/// [Jueony] The 교정 부호 kind a text-marker code names.
++pub fn mark_field_type(code: u32) -> Option<&'static str> {
++    MARK_FIELD_TYPES.iter().find(|(_, id)| *id == code).map(|(name, _)| *name)
++}
++
 +pub fn proof_mark_id(id: u32, command: &str) -> Option<u32> {
++    // Every mark the table knows: its own code in the markers, `%unk` in the header.
++    if mark_field_type(id).is_some() && (id != ctrl_id(b"%sig") || command.starts_with("$RevisionSign")) {
++        return Some(id);
++    }
 +    const BY_COMMAND: [(&str, u8); 9] = [
 +        ("$RevisionClipping", b'C'), ("$RevisionSimpleChange", b'c'), ("$RevisionDelete", b'd'),
 +        ("$RevisionAttach", b'a'), ("$RevisionLineAttach", b'A'), ("$RevisionSawtooth", b'S'),
@@ -2123,7 +2217,7 @@ index 577f853..85eab1c 100644
          Control::Form(_) => (0x000B, tags::CTRL_FORM),
          Control::Unknown(u) => (0x000B, u.ctrl_id),
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..3b4cd6f 100644
+index 6b53e87..47af773 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -118,7 +118,8 @@ pub fn serialize_control(
@@ -2148,7 +2242,7 @@ index 6b53e87..3b4cd6f 100644
              let cmd_utf16: Vec<u16> = f.command.encode_utf16().collect();
              let cmd_len = cmd_utf16.len();
              let mut data = Vec::with_capacity(4 + 4 + 1 + 2 + cmd_len * 2 + 4);
-@@ -139,7 +145,12 @@ pub fn serialize_control(
+@@ -139,7 +145,13 @@ pub fn serialize_control(
                  data.extend_from_slice(&ch.to_le_bytes());
              }
              data.extend_from_slice(&field_id.to_le_bytes());
@@ -2156,13 +2250,14 @@ index 6b53e87..3b4cd6f 100644
 +            // [Jueony] The last number is what HWPX calls `zorder`. Hangul 2024 writes 1 for every
 +            // 교정 부호 (`%%*?` in the text markers); with 0 it reads the field without its end
 +            // (measured 12-25). The HWPX reader does not keep `zorder`, so it is set here.
-+            let is_mark = f.ctrl_id >> 8 == 0x0025_252a || tags::proof_mark_id(f.ctrl_id, &f.command).is_some();
++            // Not 부호 넣음표 and its kin (`%sig`): Hangul writes 0 for those, and drops the end with 1.
++            let is_mark = tags::proof_mark_id(f.ctrl_id, &f.command).unwrap_or(f.ctrl_id) >> 8 == 0x0025_252a;
 +            let last = if is_mark && f.memo_index == 0 { 1 } else { f.memo_index };
 +            data.extend_from_slice(&last.to_le_bytes());
              records.push(Record {
                  tag_id: tags::HWPTAG_CTRL_HEADER,
                  level,
-@@ -254,6 +265,12 @@ pub fn serialize_control(
+@@ -254,6 +266,12 @@ pub fn serialize_control(
          }
      }
  
@@ -2175,7 +2270,7 @@ index 6b53e87..3b4cd6f 100644
      // CTRL_DATA 레코드 복원: 일반 컨트롤은 CTRL_HEADER 바로 다음에 삽입한다.
      // Picture/Shape 컨트롤은 각 serializer가 SHAPE_COMPONENT 자식(level+2)으로 배치한다.
      if let Some(data) = ctrl_data_record {
-@@ -1443,9 +1460,11 @@ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
+@@ -1443,9 +1461,11 @@ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
          return None;
      }
  
@@ -2188,7 +2283,7 @@ index 6b53e87..3b4cd6f 100644
      ])
  }
  
-@@ -1458,16 +1477,23 @@ fn serialize_shape_control(
+@@ -1458,16 +1478,23 @@ fn serialize_shape_control(
      // [Jueony] 원본 CTRL_DATA 가 없고 개체에 링크가 있으면 한글 2024 처럼 링크 집합을
      // 머리 바로 아래와 SHAPE_COMPONENT 아래 두 곳에 쓴다(12-19 실측). 묶음 자신의 링크도
      // 같은 자리다(묶음을 골라 넣은 링크는 안 개체마다 붙는다).
@@ -2214,7 +2309,7 @@ index 6b53e87..3b4cd6f 100644
  
      let emit_top_level_synthesized_ctrl_data = |records: &mut Vec<Record>| {
          if let Some(data) = synthesized_ctrl_data.as_deref() {
-@@ -1865,6 +1891,15 @@ fn serialize_shape_control(
+@@ -1865,6 +1892,15 @@ fn serialize_shape_control(
              });
          }
      }
@@ -2230,7 +2325,7 @@ index 6b53e87..3b4cd6f 100644
  }
  
  /// 그룹('$con') SHAPE_COMPONENT 데이터: 공통 component + 자식 수(u16) +
-@@ -2496,7 +2531,12 @@ pub(crate) fn pack_common_attr_bits(common: &CommonObjAttr) -> u32 {
+@@ -2496,7 +2532,12 @@ pub(crate) fn pack_common_attr_bits(common: &CommonObjAttr) -> u32 {
      a |= (height_criterion_to_bits(common.height_criterion) & 0x03) << 18;
      a |= (text_wrap_to_bits(common.text_wrap) & 0x07) << 21;
      a |= (text_flow_to_bits(common.text_flow) & 0x03) << 24;
@@ -2244,7 +2339,7 @@ index 6b53e87..3b4cd6f 100644
          a |= 1 << 26;
      }
      if common.hwp5_gen_shape_attr_bit28 {
-@@ -2857,8 +2897,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
+@@ -2857,8 +2898,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
      }
  
      let theta = (attr.rotation_angle as f64).to_radians();
@@ -2257,7 +2352,7 @@ index 6b53e87..3b4cd6f 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
-@@ -2928,6 +2970,9 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2928,6 +2971,9 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
      let fill_type_val: u32 = match fill.fill_type {
          FillType::None => 0,
          FillType::Solid => 1,
@@ -2267,7 +2362,7 @@ index 6b53e87..3b4cd6f 100644
          FillType::Image => 2,
          FillType::Gradient => 4,
      };
-@@ -2944,7 +2989,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2944,7 +2990,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color).unwrap();
              w.write_color_ref(solid.pattern_color).unwrap();
@@ -2276,7 +2371,7 @@ index 6b53e87..3b4cd6f 100644
          }
      }
  
-@@ -2978,7 +3023,8 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2978,7 +3024,8 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
                  ImageFillMode::TileHorzBottom => 2,
                  ImageFillMode::TileVertLeft => 3,
                  ImageFillMode::TileVertRight => 4,
@@ -8673,10 +8768,44 @@ index 09824ff..389680a 100644
          .iter()
          .position(|name| *name == token)
 diff --git a/src/serializer/hwpx/field.rs b/src/serializer/hwpx/field.rs
-index 3636ff8..679b994 100644
+index 3636ff8..757eab6 100644
 --- a/src/serializer/hwpx/field.rs
 +++ b/src/serializer/hwpx/field.rs
-@@ -288,6 +288,10 @@ fn bool01(b: bool) -> &'static str {
+@@ -35,13 +35,23 @@ pub fn write_bookmark<W: Write>(w: &mut Writer<W>, bm: &Bookmark) -> Result<(),
+ ///
+ /// [#1391] parameters / memo subList 가 있으면 호출부가 자식을 채우고 `</hp:fieldBegin>`
+ /// 로 닫는다. 없으면 호출부가 `/>` 로 자기닫힘 처리.
++/// [Jueony] The code Hangul 2024 writes as `fieldid` when the field did not come with one: the code of
++/// its kind (`%clk`, `%xrf`, ...), `%%me` for a memo and `%%mr` for a 메모 고침표 (collected 12-25).
++fn field_code(field: &Field) -> Option<u32> {
++    if field.field_type == FieldType::Memo || field.command.starts_with("MEMO/") {
++        let mark = field.raw_type.as_deref() == Some("PROOFREADING_MARKS_CHANGE");
++        return Some(u32::from_be_bytes(if mark { *b"%%mr" } else { *b"%%me" }));
++    }
++    (field.ctrl_id >> 24 == u32::from(b'%') && field.ctrl_id != crate::parser::tags::FIELD_UNKNOWN).then_some(field.ctrl_id)
++}
++
+ pub fn field_begin_open_tag(field: &Field) -> String {
+     let id_str = field.field_id.to_string();
+     let ft = field_type_attr(field);
+     let name = xml_escape_attr(field.ctrl_data_name.as_deref().unwrap_or(""));
+     // [#task-m100] 원본 `fieldid` 속성 보존 — id 와 별개 값일 수 있어(#1512) 생략하면
+     // 왕복 시 영구 손실된다. 없으면(None) 속성 자체를 생략(#1391 자기닫힘 태그 호환).
+-    match field.instance_id {
++    match field.instance_id.or_else(|| field_code(field)) {
+         Some(fieldid) => format!(
+             r#"<hp:fieldBegin id="{}" type="{}" name="{}" editable="{}" dirty="{}" fieldid="{}""#,
+             id_str,
+@@ -83,7 +93,7 @@ fn is_dirty(field: &Field) -> bool {
+ pub fn write_field_begin<W: Write>(w: &mut Writer<W>, field: &Field) -> Result<(), SerializeError> {
+     let id_str = field.field_id.to_string();
+     let ft = field_type_attr(field);
+-    let fieldid_str = field.instance_id.map(|v| v.to_string());
++    let fieldid_str = field.instance_id.or_else(|| field_code(field)).map(|v| v.to_string());
+     let editable_str = bool01(field.is_editable_in_form());
+     let dirty_str = bool01(is_dirty(field));
+     match &fieldid_str {
+@@ -288,6 +298,10 @@ fn bool01(b: bool) -> &'static str {
  /// 3. ctrl_id 실측 대응(`tags::OWPML_EXTRA_FIELD_TYPES`, 예: `%%*d`)
  /// 4. 아무 근거도 없을 때만 본문 보존용 `CROSSREF` 대체
  fn field_type_attr(field: &Field) -> &str {
@@ -8688,7 +8817,7 @@ index 3636ff8..679b994 100644
          return field_type_str(field.field_type);
      }
 diff --git a/src/serializer/hwpx/picture.rs b/src/serializer/hwpx/picture.rs
-index 8848015..7302ee5 100644
+index 8848015..8b2fe55 100644
 --- a/src/serializer/hwpx/picture.rs
 +++ b/src/serializer/hwpx/picture.rs
 @@ -154,6 +154,9 @@ pub fn write_picture<W: Write>(
@@ -8709,7 +8838,17 @@ index 8848015..7302ee5 100644
      write_effects(w, pic)?;
      write_sz(w, &pic.common)?;
      write_pos(w, &pic.common)?;
-@@ -357,11 +359,18 @@ fn picture_alpha_str(transparency: u8) -> String {
+@@ -227,7 +229,8 @@ fn write_rotation_info<W: Write>(
+     let angle = sa.rotation_angle.to_string();
+     let cx = sa.rotation_center.x.to_string();
+     let cy = sa.rotation_center.y.to_string();
+-    let ri = bool01(sa.rotate_image);
++    // [Jueony] Bit 19 of the stored flip word is the same property in HWP (Hangul 2024, 12-25).
++    let ri = bool01(sa.rotate_image || sa.flip & 0x0008_0000 != 0);
+     empty_tag(
+         w,
+         "hp:rotationInfo",
+@@ -357,11 +360,18 @@ fn picture_alpha_str(transparency: u8) -> String {
  }
  
  fn write_effects<W: Write>(w: &mut Writer<W>, pic: &Picture) -> Result<(), SerializeError> {
@@ -8732,14 +8871,93 @@ index 8848015..7302ee5 100644
      Ok(())
  }
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..f6db4fb 100644
+index 5332923..38d7625 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -2881,6 +2881,13 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
+@@ -2881,6 +2881,92 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
              xml_escape(author), xml_escape(shape), created,
          ));
      }
 +    // [Jueony] 한글 2024 는 교정 부호 필드에 Prop 과 Command 를 함께 쓴다(12-23 실측).
++    // [Jueony] A field read from HWP holds only its command. Hangul 2024 writes these parameters for it
++    // when it saves HWPX (measured 12-25 on Hangul's own HWP files): Prop is the byte after the
++    // properties, and the rest come out of the command.
++    {
++        use crate::model::control::FieldType;
++        let space = |value: &str| if value.starts_with(' ') || value.ends_with(' ') || value.contains("  ") { r#" xml:space="preserve""# } else { "" };
++        let string = |name: &str, value: &str| format!(r#"<hp:stringParam name="{}"{}>{}</hp:stringParam>"#, name, space(value), xml_escape(value));
++        let prop = format!(r#"<hp:integerParam name="Prop">{}</hp:integerParam>"#, field.extra_properties);
++        let wrap = |items: Vec<String>| Some(format!(r#"<hp:parameters cnt="{}" name="">{}</hp:parameters>"#, items.len(), items.concat()));
++        match field.field_type {
++            FieldType::Summary => return wrap(vec![prop, string("Command", &field.command), string("Property", &field.command)]),
++            FieldType::Path => return wrap(vec![prop, string("Command", &field.command), string("Format", &field.command)]),
++            // `\:1년 2월 3일;0;` names the format `YYYY년 M월 D일`. Only the three codes measured are
++            // turned into letters; a command with any other digit keeps just Prop and Command.
++            FieldType::Date | FieldType::DocDate => {
++                let body = field.command.trim_start_matches('\\').trim_start_matches(':');
++                let body = body.split(';').next().unwrap_or("");
++                let known = !body.is_empty() && body.chars().all(|ch| !ch.is_ascii_digit() || matches!(ch, '1' | '2' | '3')) && body.contains('1');
++                let mut items = vec![prop, string("Command", &field.command)];
++                if known {
++                    let format = body.replace('1', "YYYY").replace('2', "M").replace('3', "D");
++                    items.push(string("DateNation", "KOR"));
++                    items.push(string("DateFormat", &format));
++                }
++                return wrap(items);
++            }
++            FieldType::CrossRef => {
++                let parts: Vec<&str> = field.command.split(';').collect();
++                let number = |at: usize| parts.get(at).and_then(|part| part.parse::<usize>().ok());
++                const KINDS: [&str; 7] = ["TARGET_TABLE", "TARGET_PICTURE", "TARGET_EQUATION", "TARGET_FOOTNOTE", "TARGET_ENDNOTE", "TARGET_OUTLINE", "TARGET_BOOKMARK"];
++                const CONTENTS: [&str; 4] = ["OBJECT_TYPE_PAGE", "OBJECT_TYPE_NUMBER", "OBJECT_TYPE_CONTENTS", "OBJECT_TYPE_UPDOWNPOS"];
++                const OPENS: [&str; 3] = ["HWPHYPERLINK_JUMP_CURRENTTAB", "HWPHYPERLINK_JUMP_NEWTAB", "HWPHYPERLINK_JUMP_NEWWINDOW"];
++                if let (Some(kind), Some(content), Some(link), Some(open)) = (
++                    number(1).and_then(|kind| KINDS.get(kind)), number(2).and_then(|content| CONTENTS.get(content)),
++                    number(3).filter(|link| *link <= 1), number(4).and_then(|open| OPENS.get(open)),
++                ) {
++                    let mut items = Vec::new();
++                    if field.properties & 0x2 != 0 {
++                        items.push(r#"<hp:booleanParam name="Fiexde">1</hp:booleanParam>"#.to_string());
++                    }
++                    items.push(prop);
++                    items.push(string("Command", &field.command));
++                    items.push(string("RefPath", &format!("{};", parts[0])));
++                    items.push(string("RefType", kind));
++                    items.push(string("RefContentType", content));
++                    items.push(format!(r#"<hp:booleanParam name="RefHyperLink">{}</hp:booleanParam>"#, link == 1));
++                    items.push(string("RefOpenType", open));
++                    return wrap(items);
++                }
++            }
++            FieldType::ClickHere => {
++                // `Clickhere:set:<n>:Direction:wstring:<len>:<text> HelpState:wstring:<len>:<text> ...`
++                let mut items = vec![prop, string("Command", &field.command)];
++                let mut rest: Vec<char> = field.command.strip_prefix("Clickhere:set:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest.chars().collect()).unwrap_or_default();
++                let mut sound = !rest.is_empty();
++                while sound && rest.iter().any(|ch| !ch.is_whitespace()) {
++                    let text: String = rest.iter().collect();
++                    let text = text.trim_start();
++                    let parsed = text.split_once(":wstring:").and_then(|(name, tail)| {
++                        let (count, tail) = tail.split_once(':')?;
++                        let count: usize = count.parse().ok()?;
++                        let value: String = tail.chars().take(count).collect();
++                        (value.chars().count() == count && matches!(name, "Direction" | "HelpState" | "Name")).then(|| (name.to_string(), value, tail.chars().skip(count).collect::<Vec<char>>()))
++                    });
++                    match parsed {
++                        Some((name, value, left)) => {
++                            items.push(string(&name, &value));
++                            rest = left;
++                        }
++                        None => sound = false,
++                    }
++                }
++                if sound {
++                    return wrap(items);
++                }
++            }
++            _ => {}
++        }
++    }
 +    if field.raw_type.as_deref().is_some_and(|raw| raw.starts_with("PROOFREADING_MARKS")) {
 +        return Some(format!(
 +            r#"<hp:parameters cnt="2" name=""><hp:integerParam name="Prop">0</hp:integerParam><hp:stringParam name="Command">{}</hp:stringParam></hp:parameters>"#,
@@ -8749,7 +8967,7 @@ index 5332923..f6db4fb 100644
      Some(format!(
          r#"<hp:parameters cnt="1" name=""><hp:stringParam name="Command">{}</hp:stringParam></hp:parameters>"#,
          xml_escape(&field.command),
-@@ -3247,8 +3254,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
+@@ -3247,8 +3333,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
          3 => "ROMAN_SMALL",
          4 => "LATIN_CAPITAL",
          5 => "LATIN_SMALL",
@@ -8770,7 +8988,7 @@ index 5332923..f6db4fb 100644
          _ => "DIGIT",
      }
  }
-@@ -3870,7 +3887,8 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3870,7 +3966,8 @@ fn render_equation(eq: &Equation) -> String {
      let text_color = color_ref_to_hwpx(eq.color);
      let base_unit = eq.font_size.to_string();
      let font = xml_escape(&eq.font_name);
@@ -8780,7 +8998,7 @@ index 5332923..f6db4fb 100644
      let width = c.width.to_string();
      let height = c.height.to_string();
      let treat = if c.treat_as_char { "1" } else { "0" };
-@@ -3888,7 +3906,7 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3888,7 +3985,7 @@ fn render_equation(eq: &Equation) -> String {
      } else {
          format!(
              "<hp:shapeComment>{}</hp:shapeComment>",
@@ -8789,7 +9007,7 @@ index 5332923..f6db4fb 100644
          )
      };
  
-@@ -3917,9 +3935,12 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3917,9 +4014,12 @@ fn render_equation(eq: &Equation) -> String {
      // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
      // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
      let allow_overlap = if c.allow_overlap { "1" } else { "0" };
@@ -8804,7 +9022,7 @@ index 5332923..f6db4fb 100644
          text_flow_to_hwpx(c.text_flow),
          vert_rel_to_hwpx(c.vert_rel_to),
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..35dd092 100644
+index 4aedada..04eec7c 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -8816,7 +9034,7 @@ index 4aedada..35dd092 100644
              ("href", sa.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &instid),
-@@ -114,11 +114,12 @@ pub fn write_rect<W: Write>(
+@@ -114,11 +114,25 @@ pub fn write_rect<W: Write>(
      write_sz(w, c)?;
      write_pos(w, c)?;
      write_out_margin(w, c)?;
@@ -8824,6 +9042,19 @@ index 4aedada..35dd092 100644
 +    // [Jueony] 한글 2024 는 사각형에 캡션을 달면 shapeComment 다음에 caption 을 쓴다
 +    // (12-23 실측: outMargin → shapeComment → caption).
 +    write_shape_comment(w, c)?;
++    // [Jueony] 문단 첫 글자 장식: Hangul 2024 writes the kind as a parameter set behind the comment
++    // (set 0x21b, list 0x3003, item 0x7001; 1 = 2줄, 2 = 3줄; measured 12-25).
++    let drop_cap = match c.drop_cap_style {
++        crate::model::shape::DropCapStyle::DoubleLine => Some(1),
++        crate::model::shape::DropCapStyle::TripleLine => Some(2),
++        _ => None,
++    };
++    if let Some(kind) = drop_cap.filter(|_| rect.drawing.text_box.is_some()) {
++        let xml = format!(
++            r#"<hp:parameterset cnt="1" name="539"><hp:listParam cnt="1" name="12291"><hp:unsignedintegerParam name="28673">{kind}</hp:unsignedintegerParam></hp:listParam></hp:parameterset>"#
++        );
++        w.get_mut().write_all(xml.as_bytes()).map_err(|e| SerializeError::XmlError(e.to_string()))?;
++    }
      if let Some(cap) = &rect.drawing.caption {
          write_caption(w, cap, ctx)?;
      }
@@ -8831,7 +9062,7 @@ index 4aedada..35dd092 100644
  
      end_tag(w, tag)?;
      Ok(())
-@@ -231,7 +232,7 @@ pub fn write_line<W: Write>(
+@@ -231,7 +245,7 @@ pub fn write_line<W: Write>(
          ("textFlow", text_flow_str(c.text_flow)),
          // [#2840] lock(개체 잠금) — IR 보존 값 방출.
          ("lock", bool01(c.locked)),
@@ -8840,7 +9071,7 @@ index 4aedada..35dd092 100644
          ("href", sa.href.as_deref().unwrap_or("")),
          ("groupLevel", &group_level),
          ("instid", &instid),
-@@ -357,7 +358,7 @@ pub fn write_container_open<W: Write>(
+@@ -357,7 +371,7 @@ pub fn write_container_open<W: Write>(
              ("textFlow", tf),
              // [#2840] lock(개체 잠금) — IR 보존 값 방출.
              ("lock", bool01(common.locked)),
@@ -8849,7 +9080,7 @@ index 4aedada..35dd092 100644
              ("href", sa.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &id_str),
-@@ -451,7 +452,7 @@ pub(crate) fn write_ole<W: Write>(
+@@ -451,7 +465,7 @@ pub(crate) fn write_ole<W: Write>(
              ("textFlow", tf),
              // [#2840] lock(개체 잠금) — IR 보존 값 방출.
              ("lock", bool01(c.locked)),
@@ -8858,7 +9089,7 @@ index 4aedada..35dd092 100644
              ("href", ole.drawing.shape_attr.href.as_deref().unwrap_or("")),
              ("groupLevel", &group_level),
              ("instid", &instid_str),
-@@ -559,7 +560,7 @@ fn write_chart_element<W: Write>(
+@@ -559,7 +573,7 @@ fn write_chart_element<W: Write>(
              ("textWrap", text_wrap_str(c.text_wrap)),
              ("textFlow", text_flow_str(c.text_flow)),
              ("lock", bool01(c.locked)),
@@ -8867,7 +9098,17 @@ index 4aedada..35dd092 100644
              ("chartIDRef", chart_id_ref),
          ],
      )?;
-@@ -838,8 +839,13 @@ fn decode_raw_rendering(raw: &[u8]) -> Option<RenderMatrices> {
+@@ -665,7 +679,8 @@ pub fn write_draw_text<W: Write>(
+ 
+     end_tag(w, "hp:subList")?;
+ 
+-    if tb.margin_left != 0 || tb.margin_right != 0 || tb.margin_top != 0 || tb.margin_bottom != 0 {
++    // [Jueony] Hangul 2024 writes the margins even when all four are 0 (a 문단 첫 글자 장식 box, 12-25).
++    {
+         let ml = tb.margin_left.to_string();
+         let mr = tb.margin_right.to_string();
+         let mt = tb.margin_top.to_string();
+@@ -838,8 +853,13 @@ fn decode_raw_rendering(raw: &[u8]) -> Option<RenderMatrices> {
  fn fmt_matrix_val(v: f64) -> String {
      if v.fract() == 0.0 {
          format!("{}", v as i64)
@@ -8882,7 +9123,7 @@ index 4aedada..35dd092 100644
      }
  }
  
-@@ -1075,6 +1081,8 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+@@ -1075,6 +1095,8 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
      let cy = grad.center_y.to_string();
      let step = grad.blur.to_string();
      let step_center = grad.step_center.to_string();
@@ -8891,7 +9132,7 @@ index 4aedada..35dd092 100644
      let alpha = fill_alpha_str(fill.alpha);
      start_tag_attrs(
          w,
-@@ -1085,6 +1093,7 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+@@ -1085,6 +1107,7 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
              ("centerX", &cx),
              ("centerY", &cy),
              ("step", &step),
@@ -8899,7 +9140,7 @@ index 4aedada..35dd092 100644
              ("stepCenter", &step_center),
              ("alpha", &alpha),
          ],
-@@ -1173,8 +1182,9 @@ fn hatch_style_str(pattern_type: i32) -> &'static str {
+@@ -1173,8 +1196,9 @@ fn hatch_style_str(pattern_type: i32) -> &'static str {
      match pattern_type {
          1 => "HORIZONTAL",
          2 => "VERTICAL",
@@ -8911,7 +9152,7 @@ index 4aedada..35dd092 100644
          5 => "CROSS",
          6 => "CROSS_DIAGONAL",
          // 계약(1~6) 밖의 값은 무늬 정보가 없다는 뜻이므로 임의의 무늬로
-@@ -1238,7 +1248,8 @@ pub(super) fn write_shape_comment<W: Write>(
+@@ -1238,7 +1262,8 @@ pub(super) fn write_shape_comment<W: Write>(
          return Ok(());
      }
      start_tag(w, "hp:shapeComment")?;

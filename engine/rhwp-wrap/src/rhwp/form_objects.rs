@@ -622,6 +622,7 @@ impl EngineDocument {
     pub(crate) fn make_manuscript(
         &mut self, columns: u16, rows: u16, cell: u32, color: [u8; 3],
     ) -> Result<(), EditDocumentError> {
+        use ::rhwp::document_core::PageNumberEdit;
         use ::rhwp::model::header_footer::{HeaderFooterApply, MasterPage};
         let (paper_width, paper_height) = {
             let section = self.core.document().sections.first().ok_or(EditDocumentError::InvalidRange)?;
@@ -653,6 +654,16 @@ impl EngineDocument {
         let table_rows = rows * 2 + 2;
         self.atomic_edit(|core| {
             core.split_paragraph_native(0, 0, 0, None).map_err(|_| EditDocumentError::EditFailed)?;
+            core.split_paragraph_native(0, 1, 0, None).map_err(|_| EditDocumentError::EditFailed)?;
+            // The heading, "No." and the page's number, made as a body paragraph and moved into
+            // its cell below.
+            let [red, green, blue] = color;
+            core.insert_text_native(0, 2, 0, "No.   ").map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_char_format_native(0, 2, 0, 6, &format!(r#"{{"fontSize":{}}}"#, cell / 2)).map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_char_format_native(0, 2, 0, 3, &format!(r##"{{"textColor":"#{red:02x}{green:02x}{blue:02x}"}}"##))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_para_format_native(0, 2, r#"{"alignment":"right"}"#).map_err(|_| EditDocumentError::EditFailed)?;
+            core.edit_beside_page_numbers_native(0, 2, PageNumberEdit::Insert { at: 6, total: false }).map_err(|_| EditDocumentError::EditFailed)?;
             core.create_table_native(0, 1, 0, table_rows, columns).map_err(|_| EditDocumentError::EditFailed)?;
             let control = core.document().sections[0].paragraphs[1].controls.iter()
                 .position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
@@ -709,6 +720,16 @@ impl EngineDocument {
                 shapes.push(shape);
                 u16::try_from(shapes.len() - 1).map_err(|_| EditDocumentError::EditFailed)?
             };
+            let title_shape = {
+                let own = core.document().sections[0].paragraphs.iter().find(|paragraph| paragraph.text.starts_with("No."))
+                    .map(|paragraph| usize::from(paragraph.para_shape_id)).ok_or(EditDocumentError::EditFailed)?;
+                let shapes = &mut core.document_mut().doc_info.para_shapes;
+                let mut shape = shapes.get(own).cloned().ok_or(EditDocumentError::EditFailed)?;
+                shape.raw_data = None;
+                shape.attr1 &= !(1 << 8);
+                shapes.push(shape);
+                u16::try_from(shapes.len() - 1).map_err(|_| EditDocumentError::EditFailed)?
+            };
             core.insert_text_native(0, 0, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
             core.apply_char_format_native(0, 0, 0, 1, &format!(r#"{{"fontSize":{font}}}"#)).map_err(|_| EditDocumentError::EditFailed)?;
             // The writing: one character's first-line indent (kept in half units), on the section's grid.
@@ -719,7 +740,14 @@ impl EngineDocument {
             let model = core.document_mut();
             let section = &mut model.sections[0];
             let mut sheet = section.paragraphs.split_off(1);
+            // A new table leaves an empty paragraph after its own; the heading comes behind it.
+            let title = sheet.iter().position(|paragraph| paragraph.text.starts_with("No.")).ok_or(EditDocumentError::EditFailed)?;
+            let mut title = sheet.remove(title);
             sheet.truncate(1);
+            title.para_shape_id = title_shape;
+            for line in &mut title.line_segs {
+                line.segment_width = i32::try_from(grid_width).unwrap_or(0);
+            }
             let Some(Control::Table(table)) = sheet[0].controls.get_mut(control) else { return Err(EditDocumentError::EditFailed) };
             for item in &mut table.cells {
                 let (height, fill) = match item.row {
@@ -743,6 +771,10 @@ impl EngineDocument {
                         line.segment_width = i32::try_from(item.width).unwrap_or(0);
                     }
                 }
+            }
+            if let Some(heading) = table.cells.iter_mut().find(|item| item.row == 0) {
+                heading.vertical_align = ::rhwp::model::table::VerticalAlign::Bottom;
+                heading.paragraphs = vec![title];
             }
             table.rebuild_grid();
             let common = &mut table.common;
@@ -822,6 +854,10 @@ mod manuscript_tests {
             assert_eq!(definition.master_pages.len(), 1, "{format:?}");
             let Some(Control::Table(table)) = definition.master_pages[0].paragraphs[0].controls.iter().find(|control| matches!(control, Control::Table(_))) else { panic!("{format:?}") };
             assert_eq!((table.row_count, table.col_count), (22, 20), "{format:?}");
+            // The heading: "No." and the page's number.
+            let heading = &table.cells[0].paragraphs[0];
+            assert!(heading.text.starts_with("No."), "{format:?} {heading:?}");
+            assert!(heading.controls.iter().any(|control| matches!(control, Control::AutoNumber(_))), "{format:?}");
             assert_eq!(table.cells.iter().filter(|cell| (cell.width, cell.height) == (2126, 2126)).count(), 200, "{format:?}");
             assert_eq!(reopened.inner.core.document().sections[0].paragraphs.len(), 1, "{format:?}");
         }
@@ -838,6 +874,14 @@ mod manuscript_tests {
         let lines = &sheet.inner.core.document().sections[0].paragraphs[0].line_segs;
         // The first line starts a square in.
         assert_eq!(lines.iter().map(|line| line.text_start).collect::<Vec<_>>(), [0, 19 + 16, 39 + 16], "{lines:?}");
+        // Two small letters or digits share a square, capitals do not (Hangul 2024, 12-26).
+        for (text, second) in [("ab".repeat(30), 38), ("12".repeat(30), 38), ("AB".repeat(15), 19)] {
+            let mut sheet = new_document(NewDocument::default()).unwrap();
+            sheet.inner.make_manuscript(20, 10, 2834, [0, 0, 0]).unwrap();
+            sheet.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+            let lines = &sheet.inner.core.document().sections[0].paragraphs[0].line_segs;
+            assert_eq!(lines[1].text_start, second + 16, "{text} {lines:?}");
+        }
     }
 }
 

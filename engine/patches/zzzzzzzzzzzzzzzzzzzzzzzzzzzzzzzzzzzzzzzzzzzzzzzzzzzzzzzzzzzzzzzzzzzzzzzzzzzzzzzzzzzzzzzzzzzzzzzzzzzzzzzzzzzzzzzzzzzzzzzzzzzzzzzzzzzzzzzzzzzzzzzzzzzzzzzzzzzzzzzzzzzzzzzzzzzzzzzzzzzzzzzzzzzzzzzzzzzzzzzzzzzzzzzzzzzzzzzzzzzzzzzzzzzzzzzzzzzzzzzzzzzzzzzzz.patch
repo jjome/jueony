@@ -214,7 +214,7 @@ index c19f377..4044bfe 100644
                  vert_rel_to: VertRelTo::Paper,
                  horz_rel_to: HorzRelTo::Paper,
 diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
-index b5da2b3..5289d96 100644
+index b5da2b3..01481a7 100644
 --- a/src/document_core/commands/object_ops/shape.rs
 +++ b/src/document_core/commands/object_ops/shape.rs
 @@ -105,6 +105,9 @@ impl DocumentCore {
@@ -262,6 +262,15 @@ index b5da2b3..5289d96 100644
              }
              // 대칭(flip)
              if let Some(v) = json_bool(props_json, "horzFlip") {
+@@ -719,7 +725,7 @@ impl DocumentCore {
+             || common.width_criterion != SizeCriterion::Absolute
+             || common.height_criterion != SizeCriterion::Absolute
+             || rectangle.drawing.text_box.is_some() || rectangle.drawing.caption.is_some()
+-            || transform.rotation_angle != 0 || transform.rotate_image || transform.group_level != 0
++            || transform.rotation_angle != 0 || transform.group_level != 0
+             || transform.offset_x != 0 || transform.offset_y != 0
+             || transform.flip & 0b11 != 0 || transform.horz_flip || transform.vert_flip
+             || [transform.render_sx, transform.render_b, transform.render_tx,
 @@ -1007,6 +1013,7 @@ impl DocumentCore {
              }
              if let Some(v) = json_i32(props_json, "rotationAngle") {
@@ -270,7 +279,16 @@ index b5da2b3..5289d96 100644
              }
              if let Some(v) = json_bool(props_json, "horzFlip") {
                  d.shape_attr.horz_flip = v;
-@@ -2352,6 +2359,9 @@ impl DocumentCore {
+@@ -1550,6 +1557,8 @@ impl DocumentCore {
+                 // it alone makes freshly generated HWP text boxes unreadable.
+                 // Existing parsed shapes and non-textbox/group flags stay intact.
+                 flip: if has_textbox { 0x0100_0000 } else { 0x0008_0000 },
++                // [Jueony] Bit 19 is rotateimage; the two say the same thing in both formats.
++                rotate_image: !has_textbox,
+                 rotation_center: crate::model::Point {
+                     x: (width / 2) as i32,
+                     y: (height / 2) as i32,
+@@ -2352,6 +2361,9 @@ impl DocumentCore {
              // 그룹 내 로컬 좌표 계산
              let new_horz = at_x as u32;
              let new_vert = at_y as u32;
@@ -280,7 +298,7 @@ index b5da2b3..5289d96 100644
              child.common_mut().horizontal_offset = new_horz;
              child.common_mut().vertical_offset = new_vert;
  
-@@ -2438,6 +2448,13 @@ impl DocumentCore {
+@@ -2438,6 +2450,13 @@ impl DocumentCore {
  
          // 첫 번째 삽입 위치 (원래 개체 중 가장 앞에 있는 것)
          let insert_target = *targets.iter().min().unwrap();
@@ -294,7 +312,7 @@ index b5da2b3..5289d96 100644
  
          for &(pi, ci) in &sorted_targets {
              let para = &mut self.document.sections[section_idx].paragraphs[pi];
-@@ -2523,7 +2540,10 @@ impl DocumentCore {
+@@ -2523,7 +2542,10 @@ impl DocumentCore {
              // 깨졌다(커서 이동/컨트롤 조회 시 위치 오탐).
              let text_positions = crate::document_core::helpers::find_control_text_positions(para);
              let text_len = para.text.chars().count();
@@ -306,7 +324,7 @@ index b5da2b3..5289d96 100644
  
              para.controls
                  .insert(ctrl_insert, Control::Shape(Box::new(group_obj)));
-@@ -2687,11 +2707,14 @@ impl DocumentCore {
+@@ -2687,11 +2709,14 @@ impl DocumentCore {
          // [Jueony] 한글 2024 실측(12-14): 풀린 자식은 묶음의 z 순서 자리에서 담긴 순서대로
          // 쌓인다(첫 자식이 맨 아래). 묶음보다 위에 있던 개체는 그만큼 위로 밀린다.
          let group_z = group_shape.common.z_order;
@@ -321,7 +339,7 @@ index b5da2b3..5289d96 100644
              // [Jueony] 한글 2024 실측(12-14): 묶음 자식은 설명을 담지 않으므로(HWP 자식에는 자리가
              // 없고 HWPX 자식에는 hp:shapeComment 를 쓰지 않는다) 풀린 개체는 새 개체의 설명을 받는다.
              if child.common().description.is_empty() {
-@@ -2832,8 +2855,40 @@ impl DocumentCore {
+@@ -2832,8 +2857,40 @@ impl DocumentCore {
              }
          }
  
@@ -364,7 +382,7 @@ index b5da2b3..5289d96 100644
              for (pi, para) in self.document.sections[section_idx].paragraphs.iter_mut().enumerate() {
                  for (ci, ctrl) in para.controls.iter_mut().enumerate() {
                      if pi == para_idx && ci >= control_idx && ci < control_idx + child_count as usize {
-@@ -4250,3 +4305,17 @@ mod char_shape_inherit_tests {
+@@ -4250,3 +4307,17 @@ mod char_shape_inherit_tests {
          );
      }
  }
@@ -505,10 +523,16 @@ index 2a1d51b..feddee9 100644
          self.refresh_page_number_sections(section_idx);
  
 diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
-index 6a59f65..b792ce7 100644
+index 6a59f65..3d24b9f 100644
 --- a/src/document_core/converters/hwpx_to_hwp.rs
 +++ b/src/document_core/converters/hwpx_to_hwp.rs
-@@ -228,6 +228,15 @@ fn convert_to_hwp_ir(doc: &mut Document, source_is_hwpx: bool) -> AdapterReport
+@@ -225,9 +225,21 @@ fn convert_to_hwp_ir(doc: &mut Document, source_is_hwpx: bool) -> AdapterReport
+     // 진짜 `bin_data_id` 를 봐야 remap 이 맞는다.
+     fold_hwpx_chart_ole_for_hwp(doc, &mut report);
+     normalize_picture_geometry_for_hwp(doc, source_is_hwpx);
++    if source_is_hwpx {
++        caption_last_widths_for_hwp(doc);
++    }
      normalize_doc_properties_for_hwp(doc, &mut report);
      materialize_hwp5_bin_data_order(doc, &mut report);
      normalize_bin_data_for_hwp(doc, &mut report);
@@ -524,7 +548,7 @@ index 6a59f65..b792ce7 100644
  
      // Stage 4: SectionDef 컨트롤 삽입 (HWPX 파서가 만들지 않으므로 직렬화기가 PAGE_DEF 출력 못 함)
      // [#5249] secd tail 길이는 저장될 FileHeader 버전이 정한다. 위
-@@ -507,7 +516,9 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+@@ -507,7 +519,9 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
  
          let expected_attr = match bin_data.data_type {
              BinDataType::Embedding if has_storage => 0x0001,
@@ -535,7 +559,7 @@ index 6a59f65..b792ce7 100644
              BinDataType::Storage => 0x0002,
              BinDataType::Link => continue,
          };
-@@ -518,7 +529,7 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+@@ -518,7 +532,7 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
  
          let expected_status = match bin_data.data_type {
              BinDataType::Embedding if has_storage => BinDataStatus::NotAccessed,
@@ -544,7 +568,80 @@ index 6a59f65..b792ce7 100644
              BinDataType::Storage => BinDataStatus::NotAccessed,
              BinDataType::Link => continue,
          };
-@@ -1078,7 +1089,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -880,6 +894,56 @@ fn shape_attr_mut(
+     })
+ }
+ 
++/// [Jueony] Hangul 2024 writes a caption's last width anew when it saves HWPX as HWP: the object's
++/// width for a caption above or below it, the caption's own width for one beside it (measured
++/// 2026-12-25 on pictures, a table and a shape; HWPX from Hangul says 4294967295 there).
++fn caption_last_widths_for_hwp(doc: &mut Document) {
++    use crate::model::shape::{Caption, CaptionDirection};
++    fn set(caption: &mut Option<Caption>, owner: u32) {
++        if let Some(caption) = caption {
++            caption.max_width = match caption.direction {
++                CaptionDirection::Left | CaptionDirection::Right => caption.width,
++                _ => owner,
++            };
++        }
++    }
++    fn walk(paragraphs: &mut [Paragraph]) {
++        for para in paragraphs {
++            for control in &mut para.controls {
++                match control {
++                    Control::Picture(pic) => {
++                        let width = pic.common.width;
++                        set(&mut pic.caption, width);
++                    }
++                    Control::Table(table) => {
++                        let width = table.common.width;
++                        set(&mut table.caption, width);
++                        for cell in &mut table.cells {
++                            walk(&mut cell.paragraphs);
++                        }
++                    }
++                    Control::Equation(equation) => {
++                        let width = equation.common.width;
++                        set(&mut equation.caption, width);
++                    }
++                    Control::Shape(shape) => {
++                        let width = shape.common().width;
++                        if let ShapeObject::Picture(pic) = &mut **shape {
++                            set(&mut pic.caption, width);
++                        } else if let Some(drawing) = shape.drawing_mut() {
++                            set(&mut drawing.caption, width);
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++    }
++    for section in &mut doc.sections {
++        walk(&mut section.paragraphs);
++    }
++}
++
+ /// [#3676] 그림 개체의 사각형 4점과 자르기 정보가 비어 있으면 크기에서 채운다.
+ ///
+ /// `HWPTAG_SHAPE_COMPONENT_PICTURE` 는 개체의 네 꼭짓점을 (x,y) 쌍 4개로 담는다.
+@@ -909,12 +973,9 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+                 .extend_from_slice(&pic.instance_id.to_le_bytes());
+             pic.raw_picture_extra
+                 .extend_from_slice(&crate::serializer::picture_effects::encode(&pic.effects));
+-            // [Jueony] 묶이지 않은 그림을 잘랐으면 자르기의 기준 크기도 남긴다(없으면 다시 열 때 배율을 모른다).
+-            let cut = pic.shape_attr.group_level == 0
+-                && pic.img_dim.0 > 0 && pic.img_dim.1 > 0
+-                && (pic.crop.left, pic.crop.top, pic.crop.right, pic.crop.bottom)
+-                    != (0, 0, pic.img_dim.0 as i32, pic.img_dim.1 as i32);
+-            let (wide, tall) = if cut { pic.img_dim } else { (0, 0) };
++            // [Jueony] Hangul 2024 writes imgDim here for every picture, cut or not, in a group or not
++            // (measured 2026-12-25 on its own HWPX to HWP saves: 75, 150, 180 and 3000 wide).
++            let (wide, tall) = pic.img_dim;
+             pic.raw_picture_extra.extend_from_slice(&wide.to_le_bytes());
+             pic.raw_picture_extra.extend_from_slice(&tall.to_le_bytes());
+             pic.raw_picture_extra
+@@ -1078,7 +1139,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                  // (크롤 스윕 29218 문단 이등분 COM 실측: p588 plain rect 가 발동체).
                  let has_text_box = rect.drawing.text_box.is_some();
                  let sa = &mut rect.drawing.shape_attr;
@@ -556,7 +653,7 @@ index 6a59f65..b792ce7 100644
                      sa.flip = if has_text_box {
                          0x0108_0000
                      } else {
-@@ -1131,7 +1145,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -1131,7 +1195,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                      // 근거가 없는 값은 건드리지 않는다.
                      let has_text_box = drawing.text_box.is_some();
                      let sa = &mut drawing.shape_attr;
@@ -568,7 +665,7 @@ index 6a59f65..b792ce7 100644
                          sa.flip = if has_text_box {
                              0x0108_0000
                          } else {
-@@ -2441,10 +2458,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
+@@ -2441,10 +2508,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
      // 상태로 저장된다. HWP5 TABLE attr bit 26을 함께 켜야 해당 여백이
      // 조판 계약에 참여한다. 공식 5.0 문서에는 이 상위 비트가 명시되어
      // 있지 않아 aift 정답 HWP와의 교차 검증으로 보존한다.
@@ -1066,7 +1163,7 @@ index d1b8801..da6cec2 100644
      caption.vert_align = match (_list_attr >> 21) & 0x03 {
          1 => CaptionVertAlign::Center,
 diff --git a/src/parser/control/shape.rs b/src/parser/control/shape.rs
-index 139e0b4..64cd2da 100644
+index 139e0b4..45b97be 100644
 --- a/src/parser/control/shape.rs
 +++ b/src/parser/control/shape.rs
 @@ -26,7 +26,21 @@ use crate::parser::tags;
@@ -1092,7 +1189,19 @@ index 139e0b4..64cd2da 100644
  
      // 자식 레코드에서 SHAPE_COMPONENT와 개별 도형 태그 찾기
      let mut drawing = DrawingObjAttr::default();
-@@ -84,12 +98,24 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+@@ -76,6 +90,11 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+                 shape_component_parsed = true;
+                 let parsed = parse_shape_component_full(&record.data);
+                 drawing.shape_attr = parsed.attr;
++                // [Jueony] Bit 19 of the flip word is HWPX rotateimage for every shape (Hangul 2024,
++                // 12-25: its own plain rectangle and group carry the bit and say rotateimage="1").
++                if drawing.shape_attr.flip & 0x0008_0000 != 0 {
++                    drawing.shape_attr.rotate_image = true;
++                }
+                 drawing.border_line = parsed.border;
+                 drawing.fill = parsed.fill;
+                 drawing.shadow_type = parsed.shadow_type;
+@@ -84,12 +103,24 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
                  drawing.shadow_offset_y = parsed.shadow_offset_y;
                  drawing.inst_id = parsed.inst_id;
                  drawing.shadow_alpha = parsed.shadow_alpha;
@@ -1117,7 +1226,7 @@ index 139e0b4..64cd2da 100644
              }
              tags::HWPTAG_SHAPE_COMPONENT_LINE
              | tags::HWPTAG_SHAPE_COMPONENT_RECTANGLE
-@@ -200,6 +226,11 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
+@@ -200,6 +231,11 @@ pub(crate) fn parse_gso_control(ctrl_data: &[u8], child_records: &[Record]) -> C
          }
  
          drawing.text_box = Some(text_box);
@@ -1129,7 +1238,7 @@ index 139e0b4..64cd2da 100644
      }
  
      // 캡션을 drawing에 저장 (도형 공통)
-@@ -392,7 +423,10 @@ pub(crate) fn parse_common_obj_attr(ctrl_data: &[u8]) -> CommonObjAttr {
+@@ -392,7 +428,10 @@ pub(crate) fn parse_common_obj_attr(ctrl_data: &[u8]) -> CommonObjAttr {
      // 됐고, 한글이 상호참조 순번을 전부 1 로 재계산했다(07276 상호참조 153중
      // 101 오염). bit26/28 개별 보존 플래그(hwp5_gen_shape_attr_bit26/28)는
      // attr verbatim 왕복용으로 그대로 둔다.
@@ -9499,7 +9608,7 @@ index 5332923..1645b05 100644
          text_flow_to_hwpx(c.text_flow),
          vert_rel_to_hwpx(c.vert_rel_to),
 diff --git a/src/serializer/hwpx/shape.rs b/src/serializer/hwpx/shape.rs
-index 4aedada..04eec7c 100644
+index 4aedada..aedad95 100644
 --- a/src/serializer/hwpx/shape.rs
 +++ b/src/serializer/hwpx/shape.rs
 @@ -79,7 +79,7 @@ pub fn write_rect<W: Write>(
@@ -9585,7 +9694,18 @@ index 4aedada..04eec7c 100644
          let ml = tb.margin_left.to_string();
          let mr = tb.margin_right.to_string();
          let mt = tb.margin_top.to_string();
-@@ -838,8 +853,13 @@ fn decode_raw_rendering(raw: &[u8]) -> Option<RenderMatrices> {
+@@ -781,7 +796,9 @@ fn write_rotation_info<W: Write>(
+             ("angle", &angle),
+             ("centerX", &cx),
+             ("centerY", &cy),
+-            ("rotateimage", bool01(sa.rotate_image)),
++            // [Jueony] Bit 19 of the HWP flip word is this property (Hangul 2024, 12-25: its own rectangle
++            // and group carry the bit and say rotateimage="1").
++            ("rotateimage", bool01(sa.rotate_image || sa.flip & 0x0008_0000 != 0)),
+         ],
+     )
+ }
+@@ -838,8 +855,13 @@ fn decode_raw_rendering(raw: &[u8]) -> Option<RenderMatrices> {
  fn fmt_matrix_val(v: f64) -> String {
      if v.fract() == 0.0 {
          format!("{}", v as i64)
@@ -9600,7 +9720,7 @@ index 4aedada..04eec7c 100644
      }
  }
  
-@@ -1075,6 +1095,8 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+@@ -1075,6 +1097,8 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
      let cy = grad.center_y.to_string();
      let step = grad.blur.to_string();
      let step_center = grad.step_center.to_string();
@@ -9609,7 +9729,7 @@ index 4aedada..04eec7c 100644
      let alpha = fill_alpha_str(fill.alpha);
      start_tag_attrs(
          w,
-@@ -1085,6 +1107,7 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
+@@ -1085,6 +1109,7 @@ fn write_gradation<W: Write>(w: &mut Writer<W>, fill: &Fill) -> Result<(), Seria
              ("centerX", &cx),
              ("centerY", &cy),
              ("step", &step),
@@ -9617,7 +9737,7 @@ index 4aedada..04eec7c 100644
              ("stepCenter", &step_center),
              ("alpha", &alpha),
          ],
-@@ -1173,8 +1196,9 @@ fn hatch_style_str(pattern_type: i32) -> &'static str {
+@@ -1173,8 +1198,9 @@ fn hatch_style_str(pattern_type: i32) -> &'static str {
      match pattern_type {
          1 => "HORIZONTAL",
          2 => "VERTICAL",
@@ -9629,7 +9749,7 @@ index 4aedada..04eec7c 100644
          5 => "CROSS",
          6 => "CROSS_DIAGONAL",
          // 계약(1~6) 밖의 값은 무늬 정보가 없다는 뜻이므로 임의의 무늬로
-@@ -1238,7 +1262,8 @@ pub(super) fn write_shape_comment<W: Write>(
+@@ -1238,7 +1264,8 @@ pub(super) fn write_shape_comment<W: Write>(
          return Ok(());
      }
      start_tag(w, "hp:shapeComment")?;

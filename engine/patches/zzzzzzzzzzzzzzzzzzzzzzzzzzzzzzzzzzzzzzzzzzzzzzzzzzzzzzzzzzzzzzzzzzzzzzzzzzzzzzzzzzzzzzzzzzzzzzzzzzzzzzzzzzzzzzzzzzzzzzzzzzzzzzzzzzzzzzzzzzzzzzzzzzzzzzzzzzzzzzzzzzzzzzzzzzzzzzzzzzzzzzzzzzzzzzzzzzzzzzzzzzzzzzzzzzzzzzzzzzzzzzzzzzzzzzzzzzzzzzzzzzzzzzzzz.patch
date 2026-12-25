@@ -490,10 +490,30 @@ index 2a1d51b..feddee9 100644
          self.refresh_page_number_sections(section_idx);
  
 diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
-index 6a59f65..84f67d8 100644
+index 6a59f65..eb54229 100644
 --- a/src/document_core/converters/hwpx_to_hwp.rs
 +++ b/src/document_core/converters/hwpx_to_hwp.rs
-@@ -1078,7 +1078,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -507,7 +507,9 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+ 
+         let expected_attr = match bin_data.data_type {
+             BinDataType::Embedding if has_storage => 0x0001,
+-            BinDataType::Embedding => 0x0101,
++            // [Jueony] Hangul 2024 writes 0x0001 for a plain embedded picture too (measured 12-25);
++            // with 0x0101 it fills in the crop and size of a picture that has none in HWPX.
++            BinDataType::Embedding => 0x0001,
+             BinDataType::Storage => 0x0002,
+             BinDataType::Link => continue,
+         };
+@@ -518,7 +520,7 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+ 
+         let expected_status = match bin_data.data_type {
+             BinDataType::Embedding if has_storage => BinDataStatus::NotAccessed,
+-            BinDataType::Embedding => BinDataStatus::Success,
++            BinDataType::Embedding => BinDataStatus::NotAccessed,
+             BinDataType::Storage => BinDataStatus::NotAccessed,
+             BinDataType::Link => continue,
+         };
+@@ -1078,7 +1080,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                  // (크롤 스윕 29218 문단 이등분 COM 실측: p588 plain rect 가 발동체).
                  let has_text_box = rect.drawing.text_box.is_some();
                  let sa = &mut rect.drawing.shape_attr;
@@ -505,7 +525,7 @@ index 6a59f65..84f67d8 100644
                      sa.flip = if has_text_box {
                          0x0108_0000
                      } else {
-@@ -1131,7 +1134,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -1131,7 +1136,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                      // 근거가 없는 값은 건드리지 않는다.
                      let has_text_box = drawing.text_box.is_some();
                      let sa = &mut drawing.shape_attr;
@@ -517,7 +537,7 @@ index 6a59f65..84f67d8 100644
                          sa.flip = if has_text_box {
                              0x0108_0000
                          } else {
-@@ -2441,10 +2447,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
+@@ -2441,10 +2449,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
      // 상태로 저장된다. HWP5 TABLE attr bit 26을 함께 켜야 해당 여백이
      // 조판 계약에 참여한다. 공식 5.0 문서에는 이 상위 비트가 명시되어
      // 있지 않아 aift 정답 HWP와의 교차 검증으로 보존한다.
@@ -696,7 +716,7 @@ index bdb895d..0bc6aaf 100644
  #[derive(Debug, Default, Clone, serde::Serialize)]
  pub struct DrawingObjAttr {
 diff --git a/src/model/style.rs b/src/model/style.rs
-index 255ae49..2495eea 100644
+index 255ae49..4507b1d 100644
 --- a/src/model/style.rs
 +++ b/src/model/style.rs
 @@ -609,7 +609,9 @@ impl Bullet {
@@ -710,6 +730,35 @@ index 255ae49..2495eea 100644
          Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, char_shape_id, ..Default::default() }
      }
  
+@@ -781,6 +783,8 @@ impl CenterLine {
+         match (slash_crooked, backslash_crooked) {
+             (true, false) => Self::Vertical,
+             (false, true) => Self::Horizontal,
++            // [Jueony] Bit 13 alone is 세로 in Hangul 2024.
++            (false, false) => Self::Vertical,
+             _ => Self::Cross,
+         }
+     }
+@@ -797,7 +801,8 @@ impl CenterLine {
+     pub fn hwp_attr_bits(self) -> u16 {
+         match self {
+             Self::None => 0,
+-            Self::Vertical => (1 << 13) | (0x03 << 8),
++            // [Jueony] Hangul 2024 stores 세로 as bit 13 alone (attr 0x2000, measured 12-25).
++            Self::Vertical => 1 << 13,
+             Self::Horizontal => (1 << 13) | (1 << 10),
+             Self::Cross => (1 << 13) | (0x03 << 8) | (1 << 10),
+         }
+@@ -806,7 +811,8 @@ impl CenterLine {
+     pub fn hwp_binary_attr_bits(self) -> u16 {
+         match self {
+             Self::None => 0,
+-            Self::Vertical => (1 << 13) | (0x03 << 8),
++            // [Jueony] Hangul 2024 stores 세로 as bit 13 alone (attr 0x2000, measured 12-25).
++            Self::Vertical => 1 << 13,
+             Self::Horizontal => (1 << 13) | (1 << 10),
+             Self::Cross => (1 << 13) | (0x03 << 8) | (1 << 10),
+         }
 diff --git a/src/model/table.rs b/src/model/table.rs
 index 0deae1f..d85d59b 100644
 --- a/src/model/table.rs
@@ -2074,7 +2123,7 @@ index 577f853..85eab1c 100644
          Control::Form(_) => (0x000B, tags::CTRL_FORM),
          Control::Unknown(u) => (0x000B, u.ctrl_id),
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..8392478 100644
+index 6b53e87..3b4cd6f 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -118,7 +118,8 @@ pub fn serialize_control(
@@ -2208,7 +2257,17 @@ index 6b53e87..8392478 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
-@@ -2944,7 +2986,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2928,6 +2970,9 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+     let fill_type_val: u32 = match fill.fill_type {
+         FillType::None => 0,
+         FillType::Solid => 1,
++        // [Jueony] A picture fill that keeps its colour is colour and picture together: Hangul 2024
++        // writes 3 and the colour before the picture (measured 12-25).
++        FillType::Image if fill.solid.is_some() => 3,
+         FillType::Image => 2,
+         FillType::Gradient => 4,
+     };
+@@ -2944,7 +2989,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color).unwrap();
              w.write_color_ref(solid.pattern_color).unwrap();
@@ -2217,6 +2276,16 @@ index 6b53e87..8392478 100644
          }
      }
  
+@@ -2978,7 +3023,8 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+                 ImageFillMode::TileHorzBottom => 2,
+                 ImageFillMode::TileVertLeft => 3,
+                 ImageFillMode::TileVertRight => 4,
+-                ImageFillMode::Total => 0,
++                // [Jueony] HWPX TOTAL is 크기에 맞추어, 5 in HWP (Hangul 2024, 12-25), as in the header's fills.
++                ImageFillMode::Total => 5,
+                 ImageFillMode::FitToSize | ImageFillMode::Zoom => 5,
+                 ImageFillMode::Center => 6,
+                 ImageFillMode::CenterTop => 7,
 diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
 index 47410ac..402cc09 100644
 --- a/src/serializer/doc_info.rs

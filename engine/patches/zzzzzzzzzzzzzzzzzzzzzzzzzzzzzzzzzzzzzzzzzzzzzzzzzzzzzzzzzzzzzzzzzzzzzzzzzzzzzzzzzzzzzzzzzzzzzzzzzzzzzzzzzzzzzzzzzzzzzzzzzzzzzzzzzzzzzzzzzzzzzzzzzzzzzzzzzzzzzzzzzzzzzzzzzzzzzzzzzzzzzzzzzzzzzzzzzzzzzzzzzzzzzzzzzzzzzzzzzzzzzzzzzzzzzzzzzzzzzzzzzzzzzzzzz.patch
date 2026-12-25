@@ -873,7 +873,7 @@ index 0deae1f..d85d59b 100644
  
  /// 표 쪽 나눔 종류
 diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
-index 3deeff9..998f2a9 100644
+index 3deeff9..7fde759 100644
 --- a/src/parser/body_text.rs
 +++ b/src/parser/body_text.rs
 @@ -44,6 +44,9 @@ struct ParaTextParts {
@@ -886,7 +886,15 @@ index 3deeff9..998f2a9 100644
      /// [#5174] PARA_TEXT 에 묶음 빈칸 **제어코드**(0x001E)가 실제로 있었는가.
      ///
      /// 리터럴 `a0 00` 과 갈라야 저장에서 원본 표기를 되돌릴 수 있다. PARA_HEADER 의
-@@ -279,6 +282,9 @@ impl Drop for SectionDepthGuard {
+@@ -221,6 +224,7 @@ fn link_orphan_field_ends_with(paragraphs: &mut [Paragraph], open_fields: &mut V
+ /// 진짜로 짝이 없는 종료 마커는 여전히 `begin_id_ref == 0` 으로 남아 `#5252` 가드가
+ /// 그대로 버린다 — 07276·02899 의 본문 폐기 방지는 유지된다.
+ pub fn link_orphan_field_ends_across_sections(sections: &mut [crate::model::document::Section]) {
++    memo_tail::attach_across(sections);
+     let mut open_fields: Vec<(u32, u32)> = Vec::new();
+     for section in sections.iter_mut() {
+         link_orphan_field_ends_with(&mut section.paragraphs, &mut open_fields);
+@@ -279,6 +283,9 @@ impl Drop for SectionDepthGuard {
  /// 문단 레코드 그룹에서 Paragraph 구성
  ///
  /// records[0] = PARA_HEADER, records[1..] = 자식 레코드
@@ -896,7 +904,7 @@ index 3deeff9..998f2a9 100644
  pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
      // [#4827] 문단↔표↔셀 상호재귀 깊이 상한 — 위 `SectionDepthGuard` 참고. 진입 즉시 +1,
      // 반환(오류·조기 반환 포함) 시 -1. 상한 초과 시 `parse_paragraph_list` 의 `if let Ok(..)`
-@@ -290,6 +296,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+@@ -290,6 +297,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
      }
  
      let mut para = parse_para_header(&records[0].data);
@@ -904,7 +912,7 @@ index 3deeff9..998f2a9 100644
      let base_level = records[0].level;
  
      let mut i = 1;
-@@ -312,6 +319,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+@@ -312,6 +320,7 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
                  para.title_marks = parts.title_marks;
                  para.orphan_field_ends = parts.orphan_field_ends;
                  para.field_end_full_ids = parts.field_end_full_ids;
@@ -912,7 +920,7 @@ index 3deeff9..998f2a9 100644
                  para.has_para_text = true;
                  // [#5174] 묶음 빈칸 표기 출처는 **텍스트 축이 권위**다. PARA_HEADER 가 비트
                  // 30 을 빠뜨린 문단이 한컴 원본에도 있어(오라클 실측 9경로), 헤더만 믿으면
-@@ -411,6 +419,24 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
+@@ -411,6 +420,24 @@ pub fn parse_paragraph(records: &[Record]) -> Result<Paragraph, BodyTextError> {
          i += 1;
      }
  
@@ -937,7 +945,7 @@ index 3deeff9..998f2a9 100644
      para.import_track_tags();
      para.import_markpen_range_tags();
      para.seal_native_source_synthetic_rows();
-@@ -483,6 +509,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -483,6 +510,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
      let mut title_marks: Vec<TitleMark> = Vec::new();
      let mut orphan_field_ends: Vec<OrphanFieldEnd> = Vec::new();
      let mut field_end_full_ids = false;
@@ -945,7 +953,7 @@ index 3deeff9..998f2a9 100644
      let mut nb_space_control = false;
      let mut pos = 0;
      // 확장 컨트롤(extended) 카운터 → controls[] 인덱스와 1:1 대응
-@@ -573,6 +600,9 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -573,6 +601,9 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
                      if data.get(pos + 5) == Some(&b'%') {
                          field_end_full_ids = true;
                      }
@@ -955,7 +963,7 @@ index 3deeff9..998f2a9 100644
                      // HWP5 는 인라인 개체도 char_count 를 전진시키므로(8유닛 슬롯)
                      // 텍스트 축 0길이가 곧 "안쪽이 비었다"를 뜻한다 — 별도 보정 불필요.
                      field_ranges.push(FieldRange {
-@@ -732,6 +762,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
+@@ -732,6 +763,7 @@ fn parse_para_text(data: &[u8]) -> ParaTextParts {
          title_marks,
          orphan_field_ends,
          field_end_full_ids,
@@ -963,6 +971,77 @@ index 3deeff9..998f2a9 100644
          nb_space_control,
      }
  }
+@@ -937,6 +969,11 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
+     if ctrl_data.len() > consumed {
+         sd.raw_ctrl_extra = ctrl_data[consumed..].to_vec();
+     }
++    // [Jueony] 메모 모양: Hangul 2024 keeps the section's memo shape number after the language and
++    // four more bytes (measured 2026-12-25: memoShapeIDRef="1" is `01 00` there).
++    if let Some(number) = sd.raw_ctrl_extra.get(6..8) {
++        sd.memo_shape_id = u16::from_le_bytes([number[0], number[1]]);
++    }
+     // [Jueony -zzzzzzd] 줄 번호
+     sd.line_numbers = crate::model::line_number_store::read(sd.flags, &sd.raw_ctrl_extra);
+ 
+diff --git a/src/parser/body_text/memo_tail.rs b/src/parser/body_text/memo_tail.rs
+index e7238dd..bb9597e 100644
+--- a/src/parser/body_text/memo_tail.rs
++++ b/src/parser/body_text/memo_tail.rs
+@@ -57,6 +57,54 @@ fn list_at(records: &[Record], at: usize) -> Result<Option<(u32, Vec<Paragraph>,
+     Ok(Some((index, paragraphs, place)))
+ }
+ 
++/// [Jueony] Hangul 2024 keeps the memo lists of every section under the last section's last body
++/// paragraph (measured 2026-12-25). Gives the lists found there to the memos of the other sections.
++pub(crate) fn attach_across(sections: &mut [crate::model::document::Section]) {
++    if sections.len() < 2 {
++        return;
++    }
++    let Some(data) = sections.last().and_then(|section| section.raw_stream.as_deref()) else { return };
++    let Ok(records) = Record::read_all(data) else { return };
++    let Some(body) = records.iter().rposition(|record| record.tag_id == tags::HWPTAG_PARA_HEADER && record.level == 0) else { return };
++    let Ok((_, mut lists)) = split(&records[body..]) else { return };
++    fn fill(paragraphs: &mut [Paragraph], lists: &mut MemoLists) {
++        for para in paragraphs {
++            for ctrl in &mut para.controls {
++                match ctrl {
++                    Control::Field(field) => {
++                        let memo = field.field_type == FieldType::Memo
++                            || (field.ctrl_id == tags::FIELD_UNKNOWN && field.command.starts_with("MEMO/"));
++                        if memo && field.memo_paragraphs.is_empty() {
++                            if let Some(paragraphs) = lists.remove(&field.memo_index) {
++                                field.memo_paragraphs = paragraphs;
++                                field.field_type = FieldType::Memo;
++                                field.ctrl_id = tags::FIELD_MEMO;
++                                field.properties &= !0x8000;
++                            }
++                        } else if memo {
++                            lists.remove(&field.memo_index);
++                        }
++                    }
++                    Control::Table(table) => {
++                        for cell in &mut table.cells { fill(&mut cell.paragraphs, lists); }
++                    }
++                    Control::Shape(shape) => crate::serializer::memo_shapes::visit_mut(shape, &mut |paragraphs| fill(paragraphs, lists)),
++                    _ => {}
++                }
++            }
++        }
++    }
++    // The last section's own memos first: they already hold their lists.
++    let (last, earlier) = sections.split_last_mut().expect("two sections");
++    fill(&mut last.paragraphs, &mut lists);
++    for section in earlier {
++        if lists.is_empty() {
++            return;
++        }
++        fill(&mut section.paragraphs, &mut lists);
++    }
++}
++
+ /// Gives each memo field of the section its list.
+ pub(super) fn attach(body: &mut [Paragraph], mut lists: MemoLists) -> bool {
+     // Resolve first. No partial mutation when a duplicate or orphan is found.
 diff --git a/src/parser/control.rs b/src/parser/control.rs
 index d1b8801..da6cec2 100644
 --- a/src/parser/control.rs
@@ -2339,10 +2418,48 @@ index 6a46316..3933c53 100644
      table.rebuild_grid();
  
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
-index 577f853..85eab1c 100644
+index 577f853..199285d 100644
 --- a/src/serializer/body_text.rs
 +++ b/src/serializer/body_text.rs
-@@ -1314,7 +1314,8 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
+@@ -216,6 +216,37 @@ fn serialize_master_page_tail(section: &Section, records: &mut Vec<Record>) {
+     }
+ }
+ 
++/// [Jueony] Hangul 2024 keeps the memo lists of every section under the last section's last body
++/// paragraph, and shows an empty document when an earlier section holds its own (measured
++/// 2026-12-25). Moves the lists of the earlier section streams to the last one, before its own.
++pub(crate) fn gather_memo_tails(streams: &mut [Vec<u8>]) {
++    fn first_list(records: &[Record]) -> Option<usize> {
++        let body = records.iter().rposition(|record| record.tag_id == tags::HWPTAG_PARA_HEADER && record.level == 0)?;
++        (body..records.len()).find(|&at| {
++            let record = &records[at];
++            record.tag_id == tags::HWPTAG_MEMO_LIST && record.level == 1 && record.data.len() == 4
++        })
++    }
++    let Some((last, earlier)) = streams.split_last_mut() else { return };
++    if earlier.is_empty() {
++        return;
++    }
++    let Ok(mut target) = Record::read_all(last) else { return };
++    let mut moved = Vec::new();
++    for stream in earlier {
++        let Ok(records) = Record::read_all(stream) else { continue };
++        let Some(first) = first_list(&records) else { continue };
++        moved.extend_from_slice(&records[first..]);
++        *stream = write_records(&records[..first]);
++    }
++    if moved.is_empty() {
++        return;
++    }
++    let at = first_list(&target).unwrap_or(target.len());
++    target.splice(at..at, moved);
++    *last = write_records(&target);
++}
++
+ fn collect_memo_lists(section: &Section) -> Vec<(u32, Vec<Paragraph>)> {
+     let mut memo_lists = Vec::new();
+     fn collect(paragraphs: &[Paragraph], memo_lists: &mut Vec<(u32, Vec<Paragraph>)>) {
+@@ -1314,7 +1345,8 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
                  || field.command.starts_with("MEMO/") =>
          {
              FieldEndMarker {
@@ -2352,7 +2469,7 @@ index 577f853..85eab1c 100644
                  memo_index: memo_field_index(field),
                  form_editable: 0,
              }
-@@ -1330,6 +1331,12 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
+@@ -1330,6 +1362,12 @@ fn field_end_marker(ctrl: &Control, full_ids: bool) -> FieldEndMarker {
          {
              FieldEndMarker { ctrl_id: field.ctrl_id, memo_index: 0, form_editable: 0 }
          }
@@ -2365,7 +2482,7 @@ index 577f853..85eab1c 100644
          Control::Field(field) => FieldEndMarker {
              ctrl_id: (field.ctrl_id & 0x00ff_ffff) | ((field.extra_properties as u32) << 24),
              memo_index: 0,
-@@ -1350,8 +1357,11 @@ fn parse_memo_index_from_command(command: &str) -> Option<u32> {
+@@ -1350,8 +1388,11 @@ fn parse_memo_index_from_command(command: &str) -> Option<u32> {
      command.split('/').nth(2)?.parse().ok()
  }
  
@@ -2378,7 +2495,7 @@ index 577f853..85eab1c 100644
          // Hancom writes MEMO field end with a distinct 8-code-unit marker:
          //   04 00 65 6d 25 00 01 ff ff 00 01 00 00 00 04 00
          // The sixth code unit is the memo index. Hard-coding `1` only
-@@ -1361,7 +1371,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+@@ -1361,7 +1402,8 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
          // unapplied.
          code_units.extend_from_slice(&[
              0x0004,
@@ -2388,7 +2505,7 @@ index 577f853..85eab1c 100644
              0x0025,
              0xff01,
              0x00ff,
-@@ -1373,6 +1384,10 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
+@@ -1373,6 +1415,10 @@ fn push_field_end_ctrl(code_units: &mut Vec<u16>, marker: FieldEndMarker) {
          push_extended_ctrl(code_units, 0x0004, marker.ctrl_id);
          let slot = code_units.len() - 5;
          code_units[slot] = marker.form_editable;
@@ -2399,7 +2516,7 @@ index 577f853..85eab1c 100644
      }
  }
  
-@@ -1549,7 +1564,9 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+@@ -1549,7 +1595,9 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
          // 통째로 버린다(0자·1쪽). `CTRL_CHAR_OVERLAP` 상수는 이름과 달리 'tdut'(덧말)이다.
          Control::Ruby(_) => (0x0017, tags::CTRL_CHAR_OVERLAP),
          Control::CharOverlap(_) => (0x0017, tags::CTRL_TCPS),
@@ -2410,8 +2527,35 @@ index 577f853..85eab1c 100644
          Control::Equation(_) => (0x000B, tags::CTRL_EQUATION),
          Control::Form(_) => (0x000B, tags::CTRL_FORM),
          Control::Unknown(u) => (0x000B, u.ctrl_id),
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index d986b01..b381a5d 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -179,6 +179,8 @@ fn serialize_hwp_inner(
+         }
+     }
+ 
++    super::body_text::gather_memo_tails(&mut section_bytes_list);
++
+     // 2. DocInfo 직렬화 — DOCUMENT_PROPERTIES.section_count 는 **실제로 방출한
+     // BodyText/SectionN 스트림 수**로 확정한다 (#6156).
+     //
+@@ -254,11 +256,12 @@ fn serialize_hwp_inner(
+     // 2026-12-20). One with a password keeps the whole body in BodyText, which is what its reader opens.
+     let stand_ins = if doc.saves_track_changes() && password.is_none() {
+         let finished = crate::document_core::track_changes::final_sections(doc);
+-        let stand_ins = doc.sections.iter().enumerate().map(|(index, section)| {
++        let mut stand_ins = doc.sections.iter().enumerate().map(|(index, section)| {
+             let stand_in = finished.as_ref().and_then(|sections| sections.get(index)).cloned()
+                 .unwrap_or_else(|| track_change_stand_in(section));
+             serialize_section_for_version(&stand_in, output_version)
+         }).collect::<Vec<_>>();
++        super::body_text::gather_memo_tails(&mut stand_ins);
+         (stand_ins.len() == section_bytes_list.len()).then_some(stand_ins)
+     } else {
+         None
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 6b53e87..6276a76 100644
+index 6b53e87..5551b99 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -118,7 +118,8 @@ pub fn serialize_control(
@@ -2464,7 +2608,31 @@ index 6b53e87..6276a76 100644
      // CTRL_DATA 레코드 복원: 일반 컨트롤은 CTRL_HEADER 바로 다음에 삽입한다.
      // Picture/Shape 컨트롤은 각 serializer가 SHAPE_COMPONENT 자식(level+2)으로 배치한다.
      if let Some(data) = ctrl_data_record {
-@@ -846,7 +864,8 @@ fn serialize_caption(caption: &Caption, level: u16, records: &mut Vec<Record>) {
+@@ -357,14 +375,21 @@ fn serialize_section_def(
+     //   UINT16 대표Language (5.0.1.5 이상)
+     // 한컴 정답지는 26 byte payload + 8 byte zero (확장 영역) = 34 byte payload + 4 byte ctrl_id = 38 byte CTRL_HEADER.
+     // 원본 추가 바이트 복원 (라운드트립용)
++    // [Jueony] 메모 모양: the section's memo shape number, where Hangul 2024 keeps it (2026-12-25).
++    let with_memo_shape = |mut tail: Vec<u8>| {
++        if let Some(number) = tail.get_mut(6..8) {
++            number.copy_from_slice(&sd.memo_shape_id.to_le_bytes());
++        }
++        tail
++    };
+     if !sd.raw_ctrl_extra.is_empty() {
+         let tail = crate::model::line_number_store::write_tail(sd, &sd.raw_ctrl_extra);
+-        w.write_bytes(&crate::model::line_number_store::write_direction(sd, tail)).unwrap();
++        w.write_bytes(&with_memo_shape(crate::model::line_number_store::write_direction(sd, tail))).unwrap();
+     } else {
+         // HWPX 출처: 한컴 default 10 byte (Language 0 + zero 8): 대표Language = 0 (Application 지정)
+         // 과 추가 zero padding (관찰된 한컴 정답지 패턴). 줄 번호가 있으면 그 자리까지 쓴다.
+         let tail = crate::model::line_number_store::write_tail(sd, &[0u8; 10]);
+-        w.write_bytes(&crate::model::line_number_store::write_direction(sd, tail)).unwrap();
++        w.write_bytes(&with_memo_shape(crate::model::line_number_store::write_direction(sd, tail))).unwrap();
+     }
+ 
+     records.push(make_ctrl_record(
+@@ -846,7 +871,8 @@ fn serialize_caption(caption: &Caption, level: u16, records: &mut Vec<Record>) {
          CaptionVertAlign::Center => 1,
          CaptionVertAlign::Bottom => 2,
      };
@@ -2474,7 +2642,7 @@ index 6b53e87..6276a76 100644
      w.write_u32(list_attr).unwrap();
      w.write_u16(0).unwrap(); // width_ref
  
-@@ -1443,9 +1462,11 @@ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
+@@ -1443,9 +1469,11 @@ fn synthesize_hwpx_shape_ctrl_data(shape: &ShapeObject) -> Option<Vec<u8>> {
          return None;
      }
  
@@ -2487,7 +2655,7 @@ index 6b53e87..6276a76 100644
      ])
  }
  
-@@ -1458,16 +1479,23 @@ fn serialize_shape_control(
+@@ -1458,16 +1486,23 @@ fn serialize_shape_control(
      // [Jueony] 원본 CTRL_DATA 가 없고 개체에 링크가 있으면 한글 2024 처럼 링크 집합을
      // 머리 바로 아래와 SHAPE_COMPONENT 아래 두 곳에 쓴다(12-19 실측). 묶음 자신의 링크도
      // 같은 자리다(묶음을 골라 넣은 링크는 안 개체마다 붙는다).
@@ -2513,7 +2681,7 @@ index 6b53e87..6276a76 100644
  
      let emit_top_level_synthesized_ctrl_data = |records: &mut Vec<Record>| {
          if let Some(data) = synthesized_ctrl_data.as_deref() {
-@@ -1865,6 +1893,15 @@ fn serialize_shape_control(
+@@ -1865,6 +1900,15 @@ fn serialize_shape_control(
              });
          }
      }
@@ -2529,7 +2697,7 @@ index 6b53e87..6276a76 100644
  }
  
  /// 그룹('$con') SHAPE_COMPONENT 데이터: 공통 component + 자식 수(u16) +
-@@ -2496,7 +2533,12 @@ pub(crate) fn pack_common_attr_bits(common: &CommonObjAttr) -> u32 {
+@@ -2496,7 +2540,12 @@ pub(crate) fn pack_common_attr_bits(common: &CommonObjAttr) -> u32 {
      a |= (height_criterion_to_bits(common.height_criterion) & 0x03) << 18;
      a |= (text_wrap_to_bits(common.text_wrap) & 0x07) << 21;
      a |= (text_flow_to_bits(common.text_flow) & 0x03) << 24;
@@ -2543,7 +2711,7 @@ index 6b53e87..6276a76 100644
          a |= 1 << 26;
      }
      if common.hwp5_gen_shape_attr_bit28 {
-@@ -2857,8 +2899,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
+@@ -2857,8 +2906,10 @@ fn shape_rotation_matrix(attr: &ShapeComponentAttr) -> [f64; 6] {
      }
  
      let theta = (attr.rotation_angle as f64).to_radians();
@@ -2556,7 +2724,7 @@ index 6b53e87..6276a76 100644
      let (tx, ty) = shape_rotation_positive_correction(attr);
  
      [
-@@ -2928,6 +2972,9 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2928,6 +2979,9 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
      let fill_type_val: u32 = match fill.fill_type {
          FillType::None => 0,
          FillType::Solid => 1,
@@ -2566,7 +2734,7 @@ index 6b53e87..6276a76 100644
          FillType::Image => 2,
          FillType::Gradient => 4,
      };
-@@ -2944,7 +2991,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2944,7 +2998,7 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color).unwrap();
              w.write_color_ref(solid.pattern_color).unwrap();
@@ -2575,7 +2743,7 @@ index 6b53e87..6276a76 100644
          }
      }
  
-@@ -2978,7 +3025,8 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
+@@ -2978,7 +3032,8 @@ fn serialize_shape_fill(w: &mut ByteWriter, fill: &Fill) {
                  ImageFillMode::TileHorzBottom => 2,
                  ImageFillMode::TileVertLeft => 3,
                  ImageFillMode::TileVertRight => 4,
@@ -9134,7 +9302,7 @@ index 8848015..8b2fe55 100644
      Ok(())
  }
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 5332923..41a78d2 100644
+index 5332923..1645b05 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
 @@ -187,8 +187,8 @@ fn replace_secpr_scalars(xml: &str, sd: &SectionDef) -> String {
@@ -9170,7 +9338,7 @@ index 5332923..41a78d2 100644
      // HWP5 stores these three strings in a single command. HWPX exposes
      // them separately in addition to the command (tac-img-02.hwp/.hwpx).
      if field.field_type == crate::model::control::FieldType::Formula {
-@@ -2881,6 +2896,92 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
+@@ -2881,6 +2896,103 @@ fn generated_field_parameters(field: &Field) -> Option<String> {
              xml_escape(author), xml_escape(shape), created,
          ));
      }
@@ -9225,6 +9393,17 @@ index 5332923..41a78d2 100644
 +                    return wrap(items);
 +                }
 +            }
++            // 메일 머지: Hangul 2024 puts 고정 (bit 1 of the properties) first, as it does for a 상호 참조,
++            // and makes the remaining parameters out of the command when it opens the file (12-25).
++            FieldType::MailMerge => {
++                let mut items = Vec::new();
++                if field.properties & 0x2 != 0 {
++                    items.push(r#"<hp:booleanParam name="Fiexde">1</hp:booleanParam>"#.to_string());
++                }
++                items.push(prop);
++                items.push(string("Command", &field.command));
++                return wrap(items);
++            }
 +            FieldType::ClickHere => {
 +                // `Clickhere:set:<n>:Direction:wstring:<len>:<text> HelpState:wstring:<len>:<text> ...`
 +                let mut items = vec![prop, string("Command", &field.command)];
@@ -9263,7 +9442,7 @@ index 5332923..41a78d2 100644
      Some(format!(
          r#"<hp:parameters cnt="1" name=""><hp:stringParam name="Command">{}</hp:stringParam></hp:parameters>"#,
          xml_escape(&field.command),
-@@ -3247,8 +3348,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
+@@ -3247,8 +3359,18 @@ fn page_num_format_to_str(fmt: u8) -> &'static str {
          3 => "ROMAN_SMALL",
          4 => "LATIN_CAPITAL",
          5 => "LATIN_SMALL",
@@ -9284,7 +9463,7 @@ index 5332923..41a78d2 100644
          _ => "DIGIT",
      }
  }
-@@ -3870,7 +3981,10 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3870,7 +3992,10 @@ fn render_equation(eq: &Equation) -> String {
      let text_color = color_ref_to_hwpx(eq.color);
      let base_unit = eq.font_size.to_string();
      let font = xml_escape(&eq.font_name);
@@ -9296,7 +9475,7 @@ index 5332923..41a78d2 100644
      let width = c.width.to_string();
      let height = c.height.to_string();
      let treat = if c.treat_as_char { "1" } else { "0" };
-@@ -3888,7 +4002,7 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3888,7 +4013,7 @@ fn render_equation(eq: &Equation) -> String {
      } else {
          format!(
              "<hp:shapeComment>{}</hp:shapeComment>",
@@ -9305,7 +9484,7 @@ index 5332923..41a78d2 100644
          )
      };
  
-@@ -3917,9 +4031,12 @@ fn render_equation(eq: &Equation) -> String {
+@@ -3917,9 +4042,12 @@ fn render_equation(eq: &Equation) -> String {
      // [#2782] 개체 겹침 허용(allowOverlap) — 종전 하드코딩 "0" 제거, IR 값을 방출.
      // 같은 요소의 treatAsChar·flowWithText 는 이미 IR 기반이었다.
      let allow_overlap = if c.allow_overlap { "1" } else { "0" };

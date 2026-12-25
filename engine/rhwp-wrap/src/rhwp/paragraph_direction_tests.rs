@@ -39,12 +39,13 @@ fn assert_direction(document: &EngineDocument, direction: &Option<ParagraphTextD
 fn hwpx_paragraph_text_direction_round_trip_and_hwp_loss_boundary() {
     use ParagraphTextDirection::{Auto, Ltr, Rtl, Unknown};
 
-    for (direction, bits, hwp_supported) in [
-        (None, 0x00, true),
-        (Some(Ltr), 0x08, true),
-        (Some(Rtl), 0x04, true),
-        (Some(Auto), 0x00, false),
-        (Some(Unknown("FutureDirection".into())), 0x00, false),
+    // Hangul 2024 saves AUTO and a missing textDir to HWP with the LTR bits.
+    for (direction, bits, in_hwp) in [
+        (None, 0x00, Some((Some(Ltr), 0x08))),
+        (Some(Ltr), 0x08, Some((Some(Ltr), 0x08))),
+        (Some(Rtl), 0x04, Some((Some(Rtl), 0x04))),
+        (Some(Auto), 0x00, Some((Some(Ltr), 0x08))),
+        (Some(Unknown("FutureDirection".into())), 0x00, None),
     ] {
         let source = hwpx_fixture(direction.clone());
         let document = EngineDocument::open(&source).unwrap();
@@ -54,13 +55,13 @@ fn hwpx_paragraph_text_direction_round_trip_and_hwp_loss_boundary() {
         assert_eq!(layout.pages.len(), 1);
 
         let hwp = document.encode(DocumentFormat::Hwp);
-        if hwp_supported {
+        if let Some((hwp_direction, hwp_bits)) = in_hwp {
             let reopened = EngineDocument::open(&hwp.unwrap()).unwrap();
-            assert_direction(&reopened, &direction, bits);
+            assert_direction(&reopened, &hwp_direction, hwp_bits);
             assert_eq!(reopened.layout(PageRange(0..1)).unwrap(), layout, "{direction:?}");
             let returned = reopened.encode(DocumentFormat::Hwpx).unwrap();
             let returned = EngineDocument::open(&returned).unwrap();
-            assert_direction(&returned, &direction, bits);
+            assert_direction(&returned, &hwp_direction, hwp_bits);
             assert_eq!(returned.layout(PageRange(0..1)).unwrap(), layout, "{direction:?}");
         } else {
             assert!(matches!(hwp, Err(EncodeDocumentError::ContentLoss)), "{direction:?}");

@@ -38,6 +38,9 @@ fn has_unrepresentable_field_data(control: &Control) -> bool {
         };
         match name.as_deref() {
             Some("Command" | "Number") => false,
+            // A block bookmark has no command: HWP keeps its name and its property byte, as Hangul
+            // 2024 saves one.
+            Some("Prop") if field.field_type == FieldType::Bookmark => false,
             // Hangul 2024 also writes the parts of a field's command as parameters of their own
             // (every field of the files it made, 12-20): HWP keeps the command, and they follow
             // from it again.

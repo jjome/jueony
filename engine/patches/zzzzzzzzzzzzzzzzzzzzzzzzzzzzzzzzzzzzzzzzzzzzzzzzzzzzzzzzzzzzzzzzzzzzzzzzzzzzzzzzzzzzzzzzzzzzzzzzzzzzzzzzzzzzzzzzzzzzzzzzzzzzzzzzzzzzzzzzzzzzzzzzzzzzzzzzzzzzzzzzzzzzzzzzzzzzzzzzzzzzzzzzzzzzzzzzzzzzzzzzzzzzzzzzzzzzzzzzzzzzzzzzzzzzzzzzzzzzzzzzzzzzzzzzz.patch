@@ -44,6 +44,21 @@ index d97fba1..d2cebd5 100644
              "borderSpacing"=>{if !val.as_array().is_some_and(|a|a.len()==4&&a.iter().all(|n|n.as_i64().is_some_and(|n|(0..=5669).contains(&n)))){return Err(fail("Invalid border spacing"));}}
              "borderConnect"|"borderIgnoreMargin"=>{if !val.is_boolean(){return Err(fail("Invalid border flag"));}}
              _=>return Err(fail("Unsupported decoration property")),
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 63b672b..970ca65 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -2244,8 +2244,9 @@ impl DocumentCore {
+     pub fn create_blank_document_native(&mut self) -> Result<String, HwpError> {
+         const BLANK_TEMPLATE: &[u8] = include_bytes!("../../../saved/blank2010.hwp");
+ 
+-        let document = crate::parser::parse_hwp(BLANK_TEMPLATE)
++        let mut document = crate::parser::parse_hwp(BLANK_TEMPLATE)
+             .map_err(|e| HwpError::InvalidFile(e.to_string()))?;
++        document.provenance.blank_template = true;
+ 
+         let composed = document
+             .sections
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
 index c188b9a..4d50ca2 100644
 --- a/src/document_core/commands/formatting.rs
@@ -490,10 +505,26 @@ index 2a1d51b..feddee9 100644
          self.refresh_page_number_sections(section_idx);
  
 diff --git a/src/document_core/converters/hwpx_to_hwp.rs b/src/document_core/converters/hwpx_to_hwp.rs
-index 6a59f65..eb54229 100644
+index 6a59f65..b792ce7 100644
 --- a/src/document_core/converters/hwpx_to_hwp.rs
 +++ b/src/document_core/converters/hwpx_to_hwp.rs
-@@ -507,7 +507,9 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+@@ -228,6 +228,15 @@ fn convert_to_hwp_ir(doc: &mut Document, source_is_hwpx: bool) -> AdapterReport
+     normalize_doc_properties_for_hwp(doc, &mut report);
+     materialize_hwp5_bin_data_order(doc, &mut report);
+     normalize_bin_data_for_hwp(doc, &mut report);
++    // Hangul saves an HWPX paragraph shape whose textDir is AUTO or missing with the LTR bits.
++    if source_is_hwpx {
++        use crate::model::style::ParagraphTextDirection;
++        for shape in &mut doc.doc_info.para_shapes {
++            if matches!(shape.hwpx_text_direction, None | Some(ParagraphTextDirection::Auto)) && shape.attr2 & 0x0c == 0 {
++                shape.attr2 |= 0x08;
++            }
++        }
++    }
+ 
+     // Stage 4: SectionDef 컨트롤 삽입 (HWPX 파서가 만들지 않으므로 직렬화기가 PAGE_DEF 출력 못 함)
+     // [#5249] secd tail 길이는 저장될 FileHeader 버전이 정한다. 위
+@@ -507,7 +516,9 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
  
          let expected_attr = match bin_data.data_type {
              BinDataType::Embedding if has_storage => 0x0001,
@@ -504,7 +535,7 @@ index 6a59f65..eb54229 100644
              BinDataType::Storage => 0x0002,
              BinDataType::Link => continue,
          };
-@@ -518,7 +520,7 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
+@@ -518,7 +529,7 @@ fn normalize_bin_data_for_hwp(doc: &mut Document, report: &mut AdapterReport) {
  
          let expected_status = match bin_data.data_type {
              BinDataType::Embedding if has_storage => BinDataStatus::NotAccessed,
@@ -513,7 +544,7 @@ index 6a59f65..eb54229 100644
              BinDataType::Storage => BinDataStatus::NotAccessed,
              BinDataType::Link => continue,
          };
-@@ -1078,7 +1080,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -1078,7 +1089,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                  // (크롤 스윕 29218 문단 이등분 COM 실측: p588 plain rect 가 발동체).
                  let has_text_box = rect.drawing.text_box.is_some();
                  let sa = &mut rect.drawing.shape_attr;
@@ -525,7 +556,7 @@ index 6a59f65..eb54229 100644
                      sa.flip = if has_text_box {
                          0x0108_0000
                      } else {
-@@ -1131,7 +1136,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
+@@ -1131,7 +1145,10 @@ fn normalize_picture_geometry_for_hwp(doc: &mut Document, source_is_hwpx: bool)
                      // 근거가 없는 값은 건드리지 않는다.
                      let has_text_box = drawing.text_box.is_some();
                      let sa = &mut drawing.shape_attr;
@@ -537,7 +568,7 @@ index 6a59f65..eb54229 100644
                          sa.flip = if has_text_box {
                              0x0108_0000
                          } else {
-@@ -2441,10 +2449,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
+@@ -2441,10 +2458,14 @@ fn materialize_table_record_attr(table: &mut Table, report: &mut AdapterReport)
      // 상태로 저장된다. HWP5 TABLE attr bit 26을 함께 켜야 해당 여백이
      // 조판 계약에 참여한다. 공식 5.0 문서에는 이 상위 비트가 명시되어
      // 있지 않아 aift 정답 HWP와의 교차 검증으로 보존한다.
@@ -700,6 +731,19 @@ index 016e536..27cd96f 100644
      }
  }
  
+diff --git a/src/model/provenance.rs b/src/model/provenance.rs
+index 89c5d5b..4e938a5 100644
+--- a/src/model/provenance.rs
++++ b/src/model/provenance.rs
+@@ -41,6 +41,8 @@ pub struct SourceProvenance {
+     /// 저장한 파일 등 — 을 위해 `DocumentCore` 가 로드 시 한 번 판정한다
+     /// (`renderer::hft_ascii_evidence`). 파서는 `false` 로 둔다.
+     pub hft_ascii_halfwidth_witnessed: bool,
++    /// [Jueony] The document was made from the built-in blank template, not read from a file.
++    pub blank_template: bool,
+ }
+ 
+ /// 레이아웃 호환 정책 질의 표면.
 diff --git a/src/model/shape.rs b/src/model/shape.rs
 index bdb895d..0b18f8a 100644
 --- a/src/model/shape.rs
@@ -1037,6 +1081,18 @@ index ab04251..34143c8 100644
          });
      }
  
+diff --git a/src/parser/hml/adapter.rs b/src/parser/hml/adapter.rs
+index 2f97f1f..dd1bd69 100644
+--- a/src/parser/hml/adapter.rs
++++ b/src/parser/hml/adapter.rs
+@@ -24,6 +24,7 @@ pub(crate) fn into_document(mut source: HmlSource) -> Result<Document, HmlError>
+             hwp3_lineage: false,
+             hwpx_lineage: false,
+             hft_ascii_halfwidth_witnessed: false,
++            blank_template: false,
+         },
+         ..Default::default()
+     };
 diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
 index df859a5..567044e 100644
 --- a/src/parser/hwpx/header.rs
@@ -1120,8 +1176,20 @@ index df859a5..567044e 100644
                                          "CIRCLE" => 7,
                                          _ => 0,
                                      };
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index d4fc57f..c1706c1 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -736,6 +736,7 @@ pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
+             hwp3_lineage: false,
+             hwpx_lineage: false,
+             hft_ascii_halfwidth_witnessed: false,
++            blank_template: false,
+         },
+     };
+     // HWP3-origin 마커가 있으면 계보를 복원한다 — 직파싱 HWP3 와 같은
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index acae605..bd4252e 100644
+index acae605..5528540 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -479,6 +479,15 @@ fn parse_grid(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef) {
@@ -1241,7 +1309,18 @@ index acae605..bd4252e 100644
              .unwrap_or(0),
      };
      // ClickHere 의 extra_properties 정답지 관찰값: 0x09
-@@ -7906,6 +7970,16 @@ fn parse_hp_chart_element(
+@@ -6825,7 +6889,9 @@ fn parse_field_parameters(
+         }
+         buf.clear();
+     }
+-    if field.field_type == FieldType::Formula {
++    // [Jueony] Prop is the byte after the properties in HWP for every field Hangul 2024 writes (a block
++    // bookmark has 2). 누름틀 keeps the value set where the field is made.
++    if field.field_type != FieldType::ClickHere {
+         for item in &field.parameters.items {
+             if let Parameter::Integer { name, value } = item {
+                 if name.as_deref() == Some("Prop") {
+@@ -7906,6 +7972,16 @@ fn parse_hp_chart_element(
              // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
              // 되돌아가 차트 개체의 잠금 상태가 유실됐다.
              b"lock" => common.locked = attr_str(&attr) == "1",
@@ -1258,7 +1337,7 @@ index acae605..bd4252e 100644
              _ => {}
          }
      }
-@@ -8050,6 +8124,16 @@ fn parse_hp_ole_element(
+@@ -8050,6 +8126,16 @@ fn parse_hp_ole_element(
              // [#2931] 개체 잠금(lock) — 종전 미파싱으로 직렬화 시 항상 "0"으로
              // 되돌아가 OLE 개체의 잠금 상태가 유실됐다.
              b"lock" => common.locked = attr_str(&attr) == "1",
@@ -1303,6 +1382,61 @@ index b950cfc..fbf3c90 100644
          assert_eq!(parse_hatch_style("CROSS"), Some(5));
          assert_eq!(parse_hatch_style("CROSS_DIAGONAL"), Some(6));
          assert_eq!(parse_hatch_style(""), None);
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index 632870c..d43a709 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -549,6 +549,7 @@ fn parse_hwp_with_cfb(
+             hwp3_lineage: false,
+             hwpx_lineage: is_hwpx_variant,
+             hft_ascii_halfwidth_witnessed: false,
++            blank_template: false,
+         },
+     };
+ 
+@@ -1082,6 +1083,7 @@ fn parse_hwp_with_lenient(
+             hwp3_lineage: false,
+             hwpx_lineage: false,
+             hft_ascii_halfwidth_witnessed: false,
++            blank_template: false,
+         },
+     };
+ 
+@@ -1335,6 +1337,20 @@ pub fn assign_auto_numbers(doc: &mut Document) {
+     }
+ }
+ 
++/// [Jueony] A note's own number mark keeps the number the file stores for the note. With 쪽마다 새로
++/// 시작 Hangul 2024 stores 1, 2, 1, 2 where the count through the document is 1, 2, 3, 4, and writes
++/// the stored number as the HWPX `autoNum num` (measured 12-25). The number shown stays the count.
++fn keep_stored_note_number(
++    paragraphs: &mut [crate::model::paragraph::Paragraph], stored: u16, kind: crate::model::control::AutoNumberType,
++) {
++    if stored == 0 { return; }
++    for control in paragraphs.iter_mut().flat_map(|paragraph| paragraph.controls.iter_mut()) {
++        if let crate::model::control::Control::AutoNumber(number) = control {
++            if number.number_type == kind { number.number = stored; }
++        }
++    }
++}
++
+ fn assign_auto_numbers_in_controls(
+     controls: &mut [crate::model::control::Control],
+     counters: &mut [u16; 6],
+@@ -1527,11 +1543,13 @@ fn assign_auto_numbers_in_controls(
+                 for para in &mut fn_.paragraphs {
+                     assign_auto_numbers_in_controls(&mut para.controls, counters, counter_index);
+                 }
++                keep_stored_note_number(&mut fn_.paragraphs, fn_.number, crate::model::control::AutoNumberType::Footnote);
+             }
+             Control::Endnote(en) => {
+                 for para in &mut en.paragraphs {
+                     assign_auto_numbers_in_controls(&mut para.controls, counters, counter_index);
+                 }
++                keep_stored_note_number(&mut en.paragraphs, en.number, crate::model::control::AutoNumberType::Endnote);
+             }
+             Control::NewNumber(nn) => {
+                 if let Some(idx) = counter_index(nn.number_type) {
 diff --git a/src/parser/tags.rs b/src/parser/tags.rs
 index 3841623..69b4146 100644
 --- a/src/parser/tags.rs
@@ -8849,6 +8983,19 @@ index 09824ff..389680a 100644
      OUTLINE_TYPE_HWPX
          .iter()
          .position(|name| *name == token)
+diff --git a/src/serializer/hwpx/current_frame_rows.rs b/src/serializer/hwpx/current_frame_rows.rs
+index a9db30a..507a306 100644
+--- a/src/serializer/hwpx/current_frame_rows.rs
++++ b/src/serializer/hwpx/current_frame_rows.rs
+@@ -88,7 +88,7 @@ pub(super) fn document_digest157(doc:&Document,resource:[u8;32],generation:[u8;3
+  let sections:Vec<_>=sections.iter().map(|Section{section_def,paragraphs,raw_stream,raw_provenance:_}|
+   (section_def,paragraphs,raw_stream)).collect();
+  let preview=preview.as_ref().map(|Preview{image,text}|(text,image.as_ref().map(|PreviewImage{format,data}|(image_format(format),data))));
+- let crate::model::provenance::SourceProvenance{format,hwp3_lineage,hwpx_lineage,hft_ascii_halfwidth_witnessed}=provenance;
++ let crate::model::provenance::SourceProvenance{format,hwp3_lineage,hwpx_lineage,hft_ascii_halfwidth_witnessed,blank_template:_}=provenance;
+  let format=match format{crate::model::provenance::SourceFormat::Hwp5=>0u8,crate::model::provenance::SourceFormat::Hwpx=>1,
+   crate::model::provenance::SourceFormat::Hwp3=>2,crate::model::provenance::SourceFormat::Hml=>3};
+  digest(&(("current-frame-standard-rows-130",resource,generation),
 diff --git a/src/serializer/hwpx/field.rs b/src/serializer/hwpx/field.rs
 index 3636ff8..757eab6 100644
 --- a/src/serializer/hwpx/field.rs
@@ -8898,6 +9045,40 @@ index 3636ff8..757eab6 100644
      if field.field_type != FieldType::Unknown {
          return field_type_str(field.field_type);
      }
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 2467aa9..423db3e 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -88,6 +88,9 @@ pub fn write_header(doc: &Document, ctx: &SerializeContext) -> Result<Vec<u8>, S
+         &mut w,
+         &doc.doc_info,
+         ctx,
++        // [Jueony] Hangul 2024 reads an HWP paragraph shape with no direction bits as textDir="AUTO"
++        // (measured 12-25). A document made here from the blank template keeps the attribute out.
++        doc.provenance.format == crate::model::provenance::SourceFormat::Hwp5 && !doc.provenance.blank_template,
+         doc.hwpx_aux_entry("version.xml")
+             .and_then(|bytes| std::str::from_utf8(bytes).ok())
+             .is_none_or(crate::parser::hwpx::physical_para_margin_units_from_version),
+@@ -1078,6 +1081,7 @@ fn write_para_properties<W: Write>(
+     w: &mut Writer<W>,
+     doc_info: &DocInfo,
+     ctx: &SerializeContext,
++    hwp_directions: bool,
+     physical_margin_units: bool,
+ ) -> Result<(), SerializeError> {
+     let _ = ctx;
+@@ -1090,6 +1094,11 @@ fn write_para_properties<W: Write>(
+         &[("itemCnt", &doc_info.para_shapes.len().to_string())],
+     )?;
+     for (idx, ps) in doc_info.para_shapes.iter().enumerate() {
++        let directed;
++        let ps = if hwp_directions && ps.hwpx_text_direction.is_none() && ps.attr2 & 0x0c == 0 {
++            directed = ParaShape { hwpx_text_direction: Some(crate::model::style::ParagraphTextDirection::Auto), ..ps.clone() };
++            &directed
++        } else { ps };
+         if !physical_margin_units && !ps.hwpx_plain_para_margin {
+             // 구판 case는 IR 값, default는 그 두 배다. 기존 switch 작성기의
+             // 반감 규칙에 역단위를 전달해 읽기·재저장 결과를 보존한다.
 diff --git a/src/serializer/hwpx/picture.rs b/src/serializer/hwpx/picture.rs
 index 8848015..8b2fe55 100644
 --- a/src/serializer/hwpx/picture.rs
@@ -9320,3 +9501,21 @@ index 081f655..e36e21e 100644
              ("vertAlign", vert_align),
              ("linkListIDRef", "0"),
              ("linkListNextIDRef", "0"),
+diff --git a/src/serializer/paragraph_metadata_loss.rs b/src/serializer/paragraph_metadata_loss.rs
+index fa900b0..d7667b4 100644
+--- a/src/serializer/paragraph_metadata_loss.rs
++++ b/src/serializer/paragraph_metadata_loss.rs
+@@ -13,11 +13,11 @@ fn paragraphs<'a>(stack:&mut Vec<Node<'a>>,items:&'a [Paragraph],path:&str){for(
+ fn caption<'a>(stack:&mut Vec<Node<'a>>,value:Option<&'a crate::model::shape::Caption>,path:&str){if let Some(c)=value{paragraphs(stack,&c.paragraphs,&format!("{path}/caption"));}}
+ fn drawing<'a>(stack:&mut Vec<Node<'a>>,value:&'a crate::model::shape::DrawingObjAttr,path:&str){caption(stack,value.caption.as_ref(),path);if let Some(t)=&value.text_box{paragraphs(stack,&t.paragraphs,&format!("{path}/textbox"));}}
+ pub(super) fn record(doc:&Document,report:&mut ContentLossReport){
+-    // Explicit AUTO and unknown XML values require a lossless HWPX copy.
++    // Unknown XML values require a lossless HWPX copy; AUTO is saved as Hangul saves it.
+     // Include unused resources, since a style can be applied after reopening.
+     if report.output_format()==super::content_loss::SerializedFormat::Hwp {
+         for(i,shape)in doc.doc_info.para_shapes.iter().enumerate(){
+-            if shape.hwpx_text_direction.as_ref().is_some_and(|d| d.encode_attr2(shape.attr2).is_none()){report.record(ContentLoss{
++            if matches!(shape.hwpx_text_direction,Some(crate::model::style::ParagraphTextDirection::Unknown(_))){report.record(ContentLoss{
+                 code:ContentLossCode::MetadataReduced,subject:ContentLossSubject::ParagraphProperties,
+                 path:format!("docInfo/paraShape/{i}/textDir"),reason:ContentLossReason::SerializerNotImplemented,resource_id:None,
+             });}

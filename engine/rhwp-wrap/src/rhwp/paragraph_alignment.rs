@@ -2973,7 +2973,8 @@ fn portable_paragraph_shapes(
         _ => return Err(unsupported),
     };
     if !raw_shape_can_rebuild(para) || para.attr1 & !(PARA_BITS | OUTLINE_BITS) != 0
-        || para.attr2 & !0x30 != 0 || para.hwpx_text_direction.is_some()
+        // LTR is what Hangul 2024 writes for an ordinary paragraph; the package leaves it out.
+        || para.attr2 & !0x38 != 0 || !matches!(para.hwpx_text_direction, None | Some(ParagraphTextDirection::Ltr))
         || para.suppress_line_numbers || para.numbering_id != 0 || para.line_spacing_type != LineSpacingType::Percent
         || para.attr3 & !3 != 0 || !(0..=1000).contains(&para.line_spacing)
         || para.line_spacing_v2 != 0 && para.line_spacing_v2 != para.line_spacing as u32

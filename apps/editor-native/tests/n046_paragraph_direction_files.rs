@@ -2,8 +2,8 @@
 //!
 //! The wrapper's `paragraph_direction_tests` check the HWP5 `attr2` bits in memory. These tests
 //! take the same directions through the product: verified disk saves in both formats, a fresh
-//! editor and a new process reopening them, the refusal of AUTO and unknown values in HWP before
-//! any byte is written, a recovery draft that outlives its editor, and a locked source.
+//! editor and a new process reopening them, the refusal of unknown values in HWP before any byte
+//! is written, AUTO and a missing value saved to HWP as LTR the way Hangul 2024 saves them, a recovery draft that outlives its editor, and a locked source.
 //!
 //! An input is a document the editor authored and encoded as HWPX, with `textDir` added to every
 //! paragraph shape, as `native_r10_context_boundary` builds its RTL input. A direction is read
@@ -83,7 +83,7 @@ fn digest(bytes: &[u8]) -> String {
 #[test]
 fn n046_explicit_directions_survive_verified_saves_and_a_fresh_editor_in_both_formats() {
     let scratch = tempfile::tempdir().unwrap();
-    for direction in [None, Some("LTR"), Some("RTL")] {
+    for direction in [None, Some("AUTO"), Some("LTR"), Some("RTL")] {
         let name = direction.unwrap_or("omitted");
         let input = directed_hwpx(direction);
         assert_eq!(hwpx_direction(&input).as_deref(), direction);
@@ -98,6 +98,11 @@ fn n046_explicit_directions_survive_verified_saves_and_a_fresh_editor_in_both_fo
 
         for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let copy = scratch.path().join(format!("{name}-copy.{extension}"));
+            // Hangul 2024 writes the LTR bits to HWP for AUTO and for a missing textDir.
+            let direction = match (format, direction) {
+                (DocumentFormat::Hwp, None | Some("AUTO")) => Some("LTR"),
+                _ => direction,
+            };
             let encoded = editor.encode_document(opened, format).unwrap();
             // The same revision encodes to the same bytes, and the save publishes exactly them.
             assert_eq!(editor.encode_document(opened, format).unwrap(), encoded);
@@ -123,9 +128,9 @@ fn n046_explicit_directions_survive_verified_saves_and_a_fresh_editor_in_both_fo
 }
 
 #[test]
-fn n046_auto_and_unknown_directions_refuse_hwp_before_writing_and_keep_hwpx() {
+fn n046_unknown_directions_refuse_hwp_before_writing_and_keep_hwpx() {
     let scratch = tempfile::tempdir().unwrap();
-    for direction in ["AUTO", "FutureDirection"] {
+    for direction in ["FutureDirection"] {
         let input = directed_hwpx(Some(direction));
         let source = scratch.path().join(format!("{direction}.hwpx"));
         let existing = scratch.path().join(format!("{direction}-existing.hwp"));
@@ -246,6 +251,8 @@ fn n046_directions_reopen_in_a_new_process() {
                 let version = editor.open_file(path.clone()).unwrap();
                 assert_eq!(version.revision, 0);
                 assert_eq!(editor.paragraph(version, BODY), Ok(TEXT));
+                // A missing textDir is saved to HWP with the LTR bits, as Hangul 2024 saves it.
+                let direction = if name == "omitted.hwp" { Some("LTR") } else { direction };
                 assert_eq!(direction_of(&editor, version).as_deref(), direction, "{name}");
                 assert_eq!(editor.save_new_file(version, path.clone()), Err(FileError::TargetExists));
                 assert_eq!(fs::read(path).unwrap(), bytes);

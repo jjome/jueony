@@ -413,30 +413,34 @@ impl Preview {
         found
     }
 
-    /// 원고지 on a blank document: `paper` (width, height in 1/7200 inch), then a grid of
-    /// `columns` cells across the body and up to `rows` rows that fit, ruled in `color`; the
-    /// caret goes to the first cell.
+    /// 원고지 on a blank document: `paper` (width, height in 1/7200 inch), then a sheet of
+    /// `columns` squares by `rows` lines ruled in `color` on the 바탕쪽; the caret goes to the
+    /// first line.
     pub(crate) fn build_manuscript(
         &mut self, paper: (PageLength, PageLength), columns: u16, rows: u16, color: [u8; 3],
     ) -> Result<(), DocumentError> {
         let (version, section, mut setup) = self.current_page_setup()?;
         setup.paper_width = paper.0;
         setup.paper_height = paper.1;
-        setup.orientation = jueony_editor_native::PageOrientation::Portrait;
-        let margins = setup.margins;
-        let body_width = paper.0.0.saturating_sub(margins.left.0 + margins.right.0 + margins.gutter.0);
-        let body_height = paper.1.0.saturating_sub(margins.top.0 + margins.bottom.0 + margins.header.0 + margins.footer.0);
-        // Every square of the sheet is on the page: the cells shrink to the tighter side and the
-        // grid stands in the middle of the paper. A little height is left for the line after it.
+        // A 200자 sheet is wider than high and lies on its paper's long side, as in Hangul 2024.
+        let lying = u32::from(columns) * 5 > u32::from(rows) * 7;
+        setup.orientation = if lying { jueony_editor_native::PageOrientation::Landscape } else { jueony_editor_native::PageOrientation::Portrait };
+        let (wide, high) = if lying { (paper.1.0, paper.0.0) } else { (paper.0.0, paper.1.0) };
+        // Hangul's squares are 10 mm (2834); every square of the sheet is on the page, away from
+        // its edges, so they shrink to the tighter side of a small paper. A line of squares with
+        // the row under it is 1.4 squares high, the heading row above them 2.2 (the engine sets
+        // the margins around them).
+        const SQUARE: u32 = 2834;
+        const SIDE: u32 = 4252;
+        const TOP: u32 = 2000;
         let rows = rows.max(1);
-        let cell = (body_width / u32::from(columns.max(1))).min(body_height.saturating_sub(600) / u32::from(rows));
-        let side = paper.0.0.saturating_sub(margins.gutter.0 + cell * u32::from(columns)) / 2;
-        setup.margins.left = PageLength(side);
-        setup.margins.right = PageLength(side);
+        let cell = (wide.saturating_sub(SIDE * 2) / u32::from(columns.max(1)))
+            .min(high.saturating_sub(TOP * 2) * 5 / (7 * u32::from(rows) + 11))
+            .min(SQUARE);
         self.apply_page_setup(version, section, setup)?;
         let updated = self.editor.make_manuscript(self.version, columns, rows, PageLength(cell), color)?;
         self.cancel_pending_input();
-        let caret = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 };
+        let caret = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
         self.apply_edit(Ok(EditReceipt { version: updated, caret }));
         Ok(())
     }

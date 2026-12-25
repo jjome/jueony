@@ -45,10 +45,31 @@ index d97fba1..d2cebd5 100644
              "borderConnect"|"borderIgnoreMargin"=>{if !val.is_boolean(){return Err(fail("Invalid border flag"));}}
              _=>return Err(fail("Unsupported decoration property")),
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 63b672b..970ca65 100644
+index 63b672b..89462e6 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -2244,8 +2244,9 @@ impl DocumentCore {
+@@ -587,7 +587,9 @@ impl DocumentCore {
+ 
+         for section in &mut document.sections {
+             let section_styles =
+-                styles.with_section_tab_spacing(section.section_def.default_tab_spacing, dpi);
++                styles.with_section_tab_spacing(section.section_def.default_tab_spacing, dpi)
++                    // [Jueony] A paragraph saved without lines breaks on the section's 글자 격자.
++                    .with_section_char_grid(section.section_def.char_grid);
+             let styles = &section_styles;
+             // [#4898] 이 구역의 저장 lineseg 가 배치 권위를 갖는지 먼저 판정한다 —
+             // 권위가 있으면 0높이 lineseg(한컴이 접어 둔 숨은 블록)를 재조판하지 않는다.
+@@ -2062,7 +2064,8 @@ impl DocumentCore {
+ 
+         for section in &mut self.document.sections {
+             let styles =
+-                styles.with_section_tab_spacing(section.section_def.default_tab_spacing, dpi);
++                styles.with_section_tab_spacing(section.section_def.default_tab_spacing, dpi)
++                    .with_section_char_grid(section.section_def.char_grid);
+             let page_def = &section.section_def.page_def;
+             let column_def = Self::find_initial_column_def(&section.paragraphs);
+             let layout = PageLayoutInfo::from_page_def(page_def, &column_def, dpi);
+@@ -2244,8 +2247,9 @@ impl DocumentCore {
      pub fn create_blank_document_native(&mut self) -> Result<String, HwpError> {
          const BLANK_TEMPLATE: &[u8] = include_bytes!("../../../saved/blank2010.hwp");
  
@@ -1739,6 +1760,30 @@ index 3841623..69b4146 100644
  const fn ctrl_id(s: &[u8; 4]) -> u32 {
      ((s[0] as u32) << 24) | ((s[1] as u32) << 16) | ((s[2] as u32) << 8) | (s[3] as u32)
  }
+diff --git a/src/renderer/compat_line_metrics.rs b/src/renderer/compat_line_metrics.rs
+index 1aa2d1d..480f3c3 100644
+--- a/src/renderer/compat_line_metrics.rs
++++ b/src/renderer/compat_line_metrics.rs
+@@ -1256,6 +1256,19 @@ pub(crate) fn char_grid_line_width(styles: &ResolvedStyleSet, width: i32) -> Opt
+     (width >= pitch).then(|| width / pitch * pitch)
+ }
+ 
++/// 글자 격자 (한글 문서): a first-line indent of `indent` px takes whole cells, so the first
++/// character stands in a cell too (Hangul 2024's 원고지, 12-25: 1920 on 2863 is one cell).
++pub(crate) fn char_grid_indent(styles: &ResolvedStyleSet, indent: f64, dpi: f64) -> f64 {
++    match char_grid(styles) {
++        Some(grid) if grid.word_extra.is_none() && grid.pitch > 0 && indent > 0.0 => {
++            let pitch = f64::from(grid.pitch) * dpi / 7200.0;
++            // A rounding's worth over whole cells is not one more.
++            (indent / pitch - 0.01).ceil().max(1.0) * pitch
++        }
++        _ => indent,
++    }
++}
++
+ /// 글자 격자 (한글 문서): the room before a centred (`center`) or right aligned line of
+ /// characters `text` px wide in `available` px. Hangul 2024 aligns in whole cells of the line's
+ /// whole cells (12-18, page images at 150 dpi: 가나다라 on 1200 in 35 cells centred 15 cells in,
 diff --git a/src/renderer/equation/hancom_size.rs b/src/renderer/equation/hancom_size.rs
 new file mode 100644
 index 0000000..f85f10a
@@ -2340,6 +2385,32 @@ index 595ea2a..e5bd1a9 100644
      None
  }
  
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index c230b1f..bbc50a8 100644
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -5040,6 +5040,9 @@ impl LayoutEngine {
+         vertical_spacing: Option<ParagraphVerticalSpacing>,
+         current_fresh_wrap_policy: Option<crate::renderer::current_suffix_wrap148::CurrentPlainWrap148>,
+     ) -> f64 {
++        // [Jueony] 글자 격자 only for paragraphs with 편집 용지의 줄 격자 사용, in cells too.
++        let grid_styles = para.map(|para| crate::renderer::compat_line_metrics::styles_for_char_grid(para, styles));
++        let styles: &ResolvedStyleSet = grid_styles.as_deref().unwrap_or(styles);
+         // [Jueony] 현재 쪽·전체 쪽수 are drawn with the numbers of this page.
+         // A 각주/미주 number in body text (a note being edited on its own) is drawn too; a note's
+         // own paragraphs are numbered by their callers.
+@@ -6070,6 +6073,11 @@ impl LayoutEngine {
+                 composed.lines.len(),
+                 cell_ctx.is_none(),
+             );
++            let line_indent = if indent > 0.0 {
++                crate::renderer::compat_line_metrics::char_grid_indent(styles, line_indent, self.dpi)
++            } else {
++                line_indent
++            };
+             let styled_margin_left = margin_left + line_indent;
+ 
+             // [Task #489] Picture/Shape Square wrap (어울림) 시 LINE_SEG.cs/sw 적용.
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
 index 39f9246..1e610c9 100644
 --- a/src/renderer/layout/table_layout.rs
@@ -2521,7 +2592,7 @@ index 0000000..e4d820a
 +    }
 +}
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index bd16171..68128d1 100644
+index bd16171..2d5d4dd 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
 @@ -48,6 +48,7 @@ pub mod inline_flow;
@@ -2532,7 +2603,19 @@ index bd16171..68128d1 100644
  pub(crate) mod layout_frame;
  pub mod page_layout;
  pub mod page_number;
-@@ -3096,6 +3097,32 @@ pub fn format_number(number: u16, format: NumberFormat) -> String {
+@@ -543,6 +544,11 @@ impl TextStyle {
+         if !layout_cluster_advance.is_finite() || !self.extra_char_spacing.is_finite() {
+             return None;
+         }
++        // [Jueony] On the 글자 격자 the advance is the character's cells, not its glyph's width: a
++        // glyph fitted to it is stretched sideways (Hangul draws letters at their own width).
++        if self.char_grid.is_some() {
++            return None;
++        }
+         if self.extra_char_spacing > 0.0 {
+             Some((layout_cluster_advance - self.extra_char_spacing).max(0.0))
+         } else {
+@@ -3096,6 +3102,32 @@ pub fn format_number(number: u16, format: NumberFormat) -> String {
      }
  }
  
@@ -2565,6 +2648,24 @@ index bd16171..68128d1 100644
  /// 원 문자 변환 (① ~ ⑳, 이후 숫자)
  fn format_circled_digit(n: u16) -> String {
      const CIRCLED: [char; 20] = [
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 150b1a7..acef57f 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -542,6 +542,13 @@ impl ResolvedStyleSet {
+         }
+         styles
+     }
++
++    /// [Jueony] These styles on a section's 글자 격자 of `pitch` HWPUNIT (none when 0 or less).
++    pub(crate) fn with_section_char_grid(mut self, pitch: i16) -> Self {
++        self.char_grid = i32::from(pitch).max(0);
++        self.layout_switches.char_cells = self.char_grid > 0 && !self.layout_switches.char_spacing_on_grid;
++        self
++    }
+ }
+ 
+ /// A missing/zero SectionDef distance keeps the existing 40pt default. Avoid signed casts
 diff --git a/src/scaffold/builder.rs b/src/scaffold/builder.rs
 index 6a46316..3933c53 100644
 --- a/src/scaffold/builder.rs

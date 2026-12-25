@@ -614,46 +614,57 @@ mod shape_tests {
 
 impl EngineDocument {
     /// 원고지: turns a blank one-paragraph section 0 into a manuscript sheet of `columns` by
-    /// `rows` square cells of `cell` (1/7200 inch) ruled in `color`. Text is sized and spaced
-    /// so each full-width character takes one cell and each line one row; the grid is a
-    /// table behind the text from the body top.
+    /// `rows` square cells of `cell` (1/7200 inch) ruled in `color`, built the way Hangul 2024
+    /// builds its own (measured 12-24/25): the section carries the 줄 격자, the 글자 격자 and the
+    /// 원고지 형식 mark, the squares are a table on the 바탕쪽, and the body is one empty paragraph
+    /// whose characters take a square each. Above the squares is a row for the page's heading,
+    /// between two rows of squares a lower row for corrections.
     pub(crate) fn make_manuscript(
         &mut self, columns: u16, rows: u16, cell: u32, color: [u8; 3],
-    ) -> Result<crate::TableAddress, EditDocumentError> {
-        let anchor = crate::BodyParagraph { section: 0, paragraph: 0 };
-        {
+    ) -> Result<(), EditDocumentError> {
+        use ::rhwp::model::header_footer::{HeaderFooterApply, MasterPage};
+        let (paper_width, paper_height) = {
             let section = self.core.document().sections.first().ok_or(EditDocumentError::InvalidRange)?;
-            if section.paragraphs.len() != 1 || !section.paragraphs[0].text.is_empty() || cell < 1000 {
+            if section.paragraphs.len() != 1 || !section.paragraphs[0].text.is_empty() || cell < 1000 || columns == 0 || rows == 0
+                || !section.section_def.master_pages.is_empty()
+            {
                 return Err(EditDocumentError::UnsupportedContent);
             }
+            super::story_screens::paper(&section.section_def.page_def)
+        };
+        // Hangul's 200자 sheet: squares of 2834, 1133 between two rows, 5669 above the first.
+        const SLIVER: u32 = 40;
+        let gap = cell * 2 / 5;
+        let head = cell * 2;
+        let pitch = cell + gap;
+        let grid_width = cell * u32::from(columns);
+        let grid_height = pitch * u32::from(rows);
+        // The body is exactly the squares wide and `rows` lines high (with less than a line to
+        // spare), in the middle of the paper with the heading row above it.
+        let left = paper_width.checked_sub(grid_width).ok_or(EditDocumentError::UnsupportedContent)? / 2;
+        let spare = paper_height.checked_sub(grid_height + head + gap).ok_or(EditDocumentError::UnsupportedContent)?;
+        let top = head + gap + spare / 2;
+        let bottom = paper_height - top - grid_height - pitch / 2;
+        if i16::try_from(pitch).is_err() || bottom > paper_height {
+            return Err(EditDocumentError::UnsupportedContent);
         }
-        // A full-width character advances by its size; 50% spacing makes that 1.5 times it.
+        // A full-width character is two thirds of its square (Hangul: 1920 in 2834).
         let font = cell * 2 / 3;
+        let table_rows = rows * 2 + 2;
         self.atomic_edit(|core| {
-            core.create_table_native(0, 0, 0, rows, columns).map_err(|_| EditDocumentError::EditFailed)?;
-            // The writing goes in the empty paragraph after the table: its characters and lines
-            // get the cell's size.
-            let text_paragraph = core.document().sections[0].paragraphs.len().checked_sub(1).filter(|index| *index > 0)
-                .ok_or(EditDocumentError::EditFailed)?;
-            // The table's own paragraph shrinks to a 1 pt line: the core lays an empty paragraph
-            // holding only a floating table out with no height, Hangul with its line's.
-            core.insert_text_native(0, 0, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
-            core.apply_char_format_native(0, 0, 0, 1, r#"{"fontSize":100}"#).map_err(|_| EditDocumentError::EditFailed)?;
-            core.apply_para_format_native(0, 0, r#"{"lineSpacing":200,"lineSpacingType":"Fixed","spacingBefore":0,"spacingAfter":0}"#)
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            core.delete_text_native(0, 0, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
-            core.insert_text_native(0, text_paragraph, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
-            core.apply_char_format_native(0, text_paragraph, 0, 1, &format!(r#"{{"fontSize":{font},"spacings":[50,50,50,50,50,50,50]}}"#))
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            // A fixed line spacing is kept in half units.
-            let pitch = cell * 2;
-            core.apply_para_format_native(0, text_paragraph, &format!(r#"{{"lineSpacing":{pitch},"lineSpacingType":"Fixed"}}"#))
-                .map_err(|_| EditDocumentError::EditFailed)?;
-            core.delete_text_native(0, text_paragraph, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
-            let page = core.document().sections[0].section_def.page_def.clone();
-            // The ruling: thin solid lines in the sheet's colour on every cell edge, as a new
-            // border fill made from the one the core gave the cells.
-            let first_fill = core.document().sections[0].paragraphs[0].controls.iter().find_map(|control| match control {
+            core.split_paragraph_native(0, 0, 0, None).map_err(|_| EditDocumentError::EditFailed)?;
+            core.create_table_native(0, 1, 0, table_rows, columns).map_err(|_| EditDocumentError::EditFailed)?;
+            let control = core.document().sections[0].paragraphs[1].controls.iter()
+                .position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
+            // The heading row and the rows between the lines are one cell each.
+            for row in (0..table_rows).filter(|row| *row == 0 || row % 2 == 1) {
+                if columns > 1 {
+                    core.merge_table_cells_native(0, 1, control, row, 0, row, columns - 1).map_err(|_| EditDocumentError::EditFailed)?;
+                }
+            }
+            // The ruling: thin solid lines in the sheet's colour, on every edge of the squares and
+            // of the rows between them, under the heading row only.
+            let first_fill = core.document().sections[0].paragraphs[1].controls.iter().find_map(|control| match control {
                 Control::Table(table) => table.cells.first().map(|item| item.border_fill_id),
                 _ => None,
             }).ok_or(EditDocumentError::EditFailed)?;
@@ -661,97 +672,172 @@ impl EngineDocument {
                 .cloned().ok_or(EditDocumentError::EditFailed)?;
             ruling.raw_data = None;
             let [r, g, b] = color;
+            let line = ::rhwp::model::style::BorderLine {
+                line_type: ::rhwp::model::style::BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]),
+            };
+            let mut heading = ruling.clone();
             for border in &mut ruling.borders {
+                *border = line;
+            }
+            for (index, border) in heading.borders.iter_mut().enumerate() {
+                // Left, right, top, bottom.
                 *border = ::rhwp::model::style::BorderLine {
-                    line_type: ::rhwp::model::style::BorderLineType::Solid, width: 0, color: u32::from_le_bytes([r, g, b, 0]),
+                    line_type: if index == 3 { ::rhwp::model::style::BorderLineType::Solid } else { ::rhwp::model::style::BorderLineType::None },
+                    ..line
                 };
             }
             core.document_mut().doc_info.border_fills.push(ruling);
             let ruling_id = u16::try_from(core.document().doc_info.border_fills.len()).map_err(|_| EditDocumentError::EditFailed)?;
-            let paragraph = &mut core.document_mut().sections[0].paragraphs[0];
-            let Some(Control::Table(table)) = paragraph.controls.iter_mut().find(|control| matches!(control, Control::Table(_))) else {
-                return Err(EditDocumentError::EditFailed);
+            core.document_mut().doc_info.border_fills.push(heading);
+            let heading_id = ruling_id + 1;
+            // The cells hold a 1 pt line each, so a row is as high as it is told to be.
+            let small = {
+                let shapes = &mut core.document_mut().doc_info.char_shapes;
+                let mut shape = shapes.first().cloned().ok_or(EditDocumentError::EditFailed)?;
+                shape.raw_data = None;
+                shape.base_size = 100;
+                shapes.push(shape);
+                u32::try_from(shapes.len() - 1).map_err(|_| EditDocumentError::EditFailed)?
             };
+            // The squares' own paragraphs stay off the section's grids (Hangul's do too): on them, a
+            // row lower than a line of the grid grows to a whole line.
+            let off_grid = {
+                let shapes = &mut core.document_mut().doc_info.para_shapes;
+                let mut shape = shapes.first().cloned().ok_or(EditDocumentError::EditFailed)?;
+                shape.raw_data = None;
+                shape.attr1 &= !(1 << 8);
+                shapes.push(shape);
+                u16::try_from(shapes.len() - 1).map_err(|_| EditDocumentError::EditFailed)?
+            };
+            core.insert_text_native(0, 0, 0, "가").map_err(|_| EditDocumentError::EditFailed)?;
+            core.apply_char_format_native(0, 0, 0, 1, &format!(r#"{{"fontSize":{font}}}"#)).map_err(|_| EditDocumentError::EditFailed)?;
+            // The writing: one character's first-line indent (kept in half units), on the section's grid.
+            let indent = font * 2;
+            core.apply_para_format_native(0, 0, &format!(r#"{{"indent":{indent},"spacingBefore":0,"spacingAfter":0}}"#))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            core.delete_text_native(0, 0, 0, 1).map_err(|_| EditDocumentError::EditFailed)?;
+            let model = core.document_mut();
+            let section = &mut model.sections[0];
+            let mut sheet = section.paragraphs.split_off(1);
+            sheet.truncate(1);
+            let Some(Control::Table(table)) = sheet[0].controls.get_mut(control) else { return Err(EditDocumentError::EditFailed) };
             for item in &mut table.cells {
-                item.border_fill_id = ruling_id;
+                let (height, fill) = match item.row {
+                    0 => (head, heading_id),
+                    row if row % 2 == 1 => (gap, ruling_id),
+                    _ => (cell, ruling_id),
+                };
+                item.width = cell * u32::from(item.col_span.max(1));
+                item.height = height;
+                item.border_fill_id = fill;
+                item.padding = Default::default();
+                item.set_apply_inner_margin(true);
+                for paragraph in &mut item.paragraphs {
+                    paragraph.para_shape_id = off_grid;
+                    for run in &mut paragraph.char_shapes {
+                        run.char_shape_id = small;
+                    }
+                    // A line of that 1 pt size (Hangul shows an empty document for cells without lines).
+                    for line in &mut paragraph.line_segs {
+                        (line.line_height, line.text_height, line.baseline_distance, line.line_spacing) = (100, 100, 85, 60);
+                        line.segment_width = i32::try_from(item.width).unwrap_or(0);
+                    }
+                }
             }
+            table.rebuild_grid();
             let common = &mut table.common;
             common.treat_as_char = false;
             common.vert_rel_to = ::rhwp::model::shape::VertRelTo::Paper;
             common.horz_rel_to = ::rhwp::model::shape::HorzRelTo::Paper;
             common.text_wrap = ::rhwp::model::shape::TextWrap::BehindText;
             common.allow_overlap = true;
-            // The grid starts at the body top with the first written line, moved so each
-            // character sits in the middle of its cell: spacing leaves the gap after each glyph.
-            common.vertical_offset = (page.margin_top + page.margin_header + cell * 2 / 5).saturating_sub(1500);
-            common.horizontal_offset = page.margin_left.saturating_sub(cell / 5);
+            // The first row of squares stands around the first line: a line is drawn in the middle
+            // of its pitch, so the square starts half a gap below the body's top.
+            common.vertical_offset = top + gap / 2 - gap - head;
+            common.horizontal_offset = left;
             common.attr = (common.attr & !(0x1 | 0x18 | 0x300 | 0xE0_0000)) | (1 << 14) | (4 << 21);
+            (common.width, common.height) = (grid_width, head + gap + grid_height);
+            // HWP places the table by its own margins, so it has none.
+            common.margin = Default::default();
+            (table.outer_margin_left, table.outer_margin_right, table.outer_margin_top, table.outer_margin_bottom) = (0, 0, 0, 0);
             // The header bytes kept from creation would win over these fields when saved as HWP.
             table.raw_ctrl_data.clear();
             table.raw_ctrl_seal = None;
-            Ok(())
-        })?;
-        let control = self.core.document().sections[0].paragraphs[0].controls.iter()
-            .position(|control| matches!(control, Control::Table(_))).ok_or(EditDocumentError::EditFailed)?;
-        let address = crate::TableAddress { anchor, control };
-        // Every cell becomes `cell` square in one resize.
-        let updates: Vec<serde_json::Value> = {
-            let section = &self.core.document().sections[0];
-            let Some(Control::Table(table)) = section.paragraphs[0].controls.get(control) else { return Err(EditDocumentError::EditFailed) };
-            table.cells.iter().enumerate().map(|(index, item)| {
-                serde_json::json!({ "cellIdx": index, "widthDelta": i64::from(cell) - i64::from(item.width), "heightDelta": i64::from(cell) - i64::from(item.height) })
-            }).collect()
-        };
-        let updates = serde_json::Value::Array(updates).to_string();
-        self.atomic_edit(|core| {
-            core.resize_table_cells_by_cell_path_native(0, 0, &[(control, 0, 0)], &updates).map_err(|_| EditDocumentError::EditFailed)?;
-            // A new table keeps the core's default line height per row in its whole height; the
-            // last row would take up what is over.
-            let Some(Control::Table(table)) = core.document_mut().sections[0].paragraphs[0].controls.get_mut(control) else {
-                return Err(EditDocumentError::EditFailed);
+            // The section's own definition and the one its first paragraph holds: the same changes
+            // to both (each keeps fields the other does not).
+            let right = (paper_width - left - grid_width).saturating_sub(SLIVER);
+            let char_pitch = i16::try_from(cell).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            let master = MasterPage {
+                apply_to: HeaderFooterApply::Both,
+                paragraphs: sheet,
+                text_width: grid_width + SLIVER,
+                text_height: grid_height + pitch / 2,
+                ..MasterPage::default()
             };
-            (table.common.width, table.common.height) = (cell * u32::from(columns), cell * u32::from(rows));
-            table.raw_ctrl_data.clear();
-            table.raw_ctrl_seal = None;
-            core.relayout_objects_native(&[(0, 0)], false);
+            let mut set = |definition: &mut ::rhwp::model::document::SectionDef| {
+                let page = &mut definition.page_def;
+                (page.margin_left, page.margin_right, page.margin_top, page.margin_bottom) = (left, right, top, bottom);
+                (page.margin_header, page.margin_footer, page.margin_gutter) = (0, 0, 0);
+                definition.line_grid = pitch as i16;
+                definition.char_grid = char_pitch;
+                // 원고지 형식 is bit 22; Hangul 2024 writes it with bit 29, which its own sections carry.
+                definition.flags |= 1 << 22 | 1 << 29;
+                definition.master_pages = vec![master.clone()];
+                definition.raw_master_pages_seal = None;
+            };
+            set(&mut section.section_def);
+            for control in &mut section.paragraphs[0].controls {
+                if let Control::SectionDef(own) = control {
+                    set(own);
+                }
+            }
+            section.raw_stream = None;
+            // An empty page request makes the engine take the section's new page and grids; the
+            // body is then laid out on them.
+            core.set_page_def_native(0, "{}").map_err(|_| EditDocumentError::EditFailed)?;
+            core.relayout_section_body_native(0);
             Ok(())
-        })?;
-        Ok(address)
+        })
     }
 }
+
 
 #[cfg(test)]
 mod manuscript_tests {
     use crate::{BodyParagraph, DocumentEdit, DocumentFormat, NewDocument, TextRange, new_document, open_document};
+    use ::rhwp::model::control::Control;
 
     #[test]
     fn a_manuscript_sheet_takes_writing_and_survives_saving() {
         let mut seed = new_document(NewDocument::default()).unwrap();
-        let table = seed.inner.make_manuscript(20, 20, 2126, [230, 40, 40]).unwrap();
-        let text_paragraph = BodyParagraph { section: 0, paragraph: 1 };
+        seed.inner.make_manuscript(20, 10, 2126, [230, 40, 40]).unwrap();
+        let text_paragraph = BodyParagraph { section: 0, paragraph: 0 };
         seed.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph: text_paragraph, bytes: 0..0 }, replacement: "가나다라마바사아자차카타파하가나다라마바사아자" }).unwrap();
-        assert_eq!(seed.table_line_color(table), Some([230, 40, 40]));
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let reopened = open_document(&seed.encode(format).unwrap()).unwrap();
             assert!(reopened.paragraph_text(text_paragraph).unwrap().starts_with("가나다"), "{format:?}");
+            // Hangul's build: the grids and the 원고지 형식 mark on the section, the squares on the 바탕쪽.
+            let definition = &reopened.inner.core.document().sections[0].section_def;
+            assert_eq!((definition.char_grid, definition.line_grid, definition.flags >> 22 & 1), (2126, 2126 + 850, 1), "{format:?}");
+            assert_eq!(definition.master_pages.len(), 1, "{format:?}");
+            let Some(Control::Table(table)) = definition.master_pages[0].paragraphs[0].controls.iter().find(|control| matches!(control, Control::Table(_))) else { panic!("{format:?}") };
+            assert_eq!((table.row_count, table.col_count), (22, 20), "{format:?}");
+            assert_eq!(table.cells.iter().filter(|cell| (cell.width, cell.height) == (2126, 2126)).count(), 200, "{format:?}");
+            assert_eq!(reopened.inner.core.document().sections[0].paragraphs.len(), 1, "{format:?}");
         }
     }
 
-    /// 200자 and 400자 sheets alike: every square is as high as it is wide.
+    /// The writing stands on the squares: twenty characters a line, a line a row of squares.
     #[test]
-    fn every_square_of_a_sheet_is_square() {
-        for rows in [10, 20] {
-            let mut sheet = new_document(NewDocument::default()).unwrap();
-            sheet.inner.make_manuscript(20, rows, 2100, [0, 0, 0]).unwrap();
-            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-                let sheet = open_document(&sheet.encode(format).unwrap()).unwrap();
-                let cells = sheet.layout(crate::PageRange(0..1)).unwrap().pages.remove(0).table_cells;
-                assert_eq!(cells.len(), 20 * usize::from(rows));
-                for cell in cells {
-                    assert!((cell.bounds.width - 28.0).abs() < 0.6 && (cell.bounds.height - 28.0).abs() < 0.6, "{rows} {format:?} {cell:?}");
-                }
-            }
-        }
+    fn writing_on_a_sheet_takes_a_square_a_character() {
+        let mut sheet = new_document(NewDocument::default()).unwrap();
+        sheet.inner.make_manuscript(20, 10, 2126, [0, 0, 0]).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        let text = "가".repeat(45);
+        sheet.apply(DocumentEdit::ReplaceText { range: TextRange { paragraph, bytes: 0..0 }, replacement: &text }).unwrap();
+        let lines = &sheet.inner.core.document().sections[0].paragraphs[0].line_segs;
+        // The first line starts a square in.
+        assert_eq!(lines.iter().map(|line| line.text_start).collect::<Vec<_>>(), [0, 19 + 16, 39 + 16], "{lines:?}");
     }
 }
 
